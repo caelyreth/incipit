@@ -44,10 +44,11 @@ var Policy = policy.Define("markdown", func(p *policy.P) {
 	}
 	p.Analyze(policy.Lines, analyzeRuns(inline, k), k.all(), policy.Config(inline))
 
-	mk := policy.Facts[marker](p, "marker")
+	// A block's marker and a rule's line are markdown's while they are
+	// typed: rewrites spare them, so "1." before CJK text stays a marker.
+	mk := policy.Facts[marker](p, "marker", policy.Provides(bindSyntax[marker], vocab.RoleSyntax))
 	fk := policy.Facts[fence](p, "fence")
-	// A rule's line is markdown's while it is typed: rewrites spare it.
-	sk := policy.Facts[rule](p, "rule", policy.Provides(bindRule, vocab.RoleSyntax))
+	sk := policy.Facts[rule](p, "rule", policy.Provides(bindSyntax[rule], vocab.RoleSyntax))
 	p.Analyze(policy.Slots, analyzeBlocks(blocks, mk, fk, sk), []policy.FactID{mk.Kind(), fk.Kind(), sk.Kind()},
 		policy.Config(blocks), policy.Where(func(u *policy.Unit) bool {
 			return u.Owner.Kind() == profile.Paragraph || u.Owner.Kind() == profile.Item
@@ -161,8 +162,13 @@ func openMark(mark doc.MarkKind) func(*policy.Ctx, vocab.Type, policy.At[run]) p
 
 // blockMarker turns a typed space after a block prefix into structure.
 func blockMarker(_ *policy.Ctx, _ vocab.Type, at policy.At[marker]) policy.Result {
-	mark, block := at.Data, at.Node
-	strip := vocab.Ops(doc.EditText{At: at.Slot, From: at.Fact.Outer.From.At, To: at.Fact.Outer.To.At})
+	return markerEdits(at.Node, at.Slot, at.Fact.Outer.From.At, at.Fact.Outer.To.At, at.Data)
+}
+
+// markerEdits makes block what its marker spells, the spelling, between
+// from and to, taken out.
+func markerEdits(block *doc.Node, slot doc.SlotRef, from, to int, mark marker) policy.Result {
+	strip := vocab.Ops(doc.EditText{At: slot, From: from, To: to})
 	switch mark.Kind {
 	case markHeading:
 		attrs := doc.MakeAttrs(doc.Field{Num: profile.FieldLevel, Value: doc.Int(int64(mark.Level))})

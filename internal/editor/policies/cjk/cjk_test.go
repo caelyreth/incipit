@@ -133,26 +133,6 @@ func TestDecimalsAndURLsAreExceptions(t *testing.T) {
 	h.want("中文 https://example.com，中文")
 }
 
-// An ordered list's marker at a line's start is structure, not sentence
-// punctuation: "1." keeps its width whether CJK follows at once, after the
-// space that makes it a list, or in one IME commit. Off the line's start the
-// same spelling is not a marker and takes the line's width.
-func TestOrderedListMarkersKeepTheirWidth(t *testing.T) {
-	for _, typed := range []string{"1.二三三", "1)二三三", "12.中文", "1. 二三三"} {
-		h := newHarness(t, nil)
-		h.typeText(typed)
-		h.want(typed)
-	}
-
-	h := newHarness(t, nil)
-	h.do(vocab.Input{Intent: vocab.Type{Text: "1.二三三"}})
-	h.want("1.二三三")
-
-	h = newHarness(t, nil)
-	h.typeText("共1.五")
-	h.want("共 1。五")
-}
-
 func TestIMECommitRunsTheRewrite(t *testing.T) {
 	h := newHarness(t, nil)
 	h.do(vocab.Input{Intent: vocab.Type{Text: "中文,English"}})

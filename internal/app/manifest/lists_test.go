@@ -347,3 +347,26 @@ func TestTheCaretStandsAfterLinesPastedAtABlocksEnd(t *testing.T) {
 	p.want("page(paragraph(abone) paragraph(two))")
 	p.wantShown("two|")
 }
+
+// An ordered list's marker is markdown's while it is typed: the CJK
+// policy spares it, so "1." stays a marker whether CJK text follows at
+// once, after the space that makes it a list, or in one commit. Where no
+// marker stands, past a paragraph's start or after inline code, the same
+// spelling takes the line's width.
+func TestOrderedListMarkersKeepTheirWidth(t *testing.T) {
+	for _, c := range []struct{ typed, want string }{
+		{"1.二三三", "page(paragraph(1.二三三))"},
+		{"1)二三三", "page(paragraph(1)二三三))"},
+		{"12.中文", "page(paragraph(12.中文))"},
+		{"1. 二三三", "page(list(item(二三三|)))"},
+		{"共1.五", "page(paragraph(共 1。五))"},
+		{"`a`1.五", "page(paragraph(<a>1。五))"},
+	} {
+		p := open(t)
+		p.typeText(c.typed)
+		p.want(c.want)
+	}
+	p := open(t)
+	p.do(vocab.Type{Text: "1.二三三"})
+	p.want("page(paragraph(1.二三三))")
+}
