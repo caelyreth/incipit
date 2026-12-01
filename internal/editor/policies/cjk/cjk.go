@@ -111,11 +111,12 @@ var fullwidth = map[rune]rune{
 
 // punctuationWidth changes ASCII punctuation only outside URLs. A numeric
 // separator, and a possible decimal or clock punctuation at a line's end,
-// is left for the next character to settle.
+// is left for the next character to settle. An ordered list's marker at the
+// line's start is structure, not sentence punctuation, and keeps its width.
 func punctuationWidth(cells vocab.Runes, urls []span) vocab.Runes {
 	for i, cell := range cells {
 		want, ok := fullwidth[cell.R]
-		if !ok || inSpans(urls, i) || numericException(cells, i) || deferredException(cells, i) {
+		if !ok || inSpans(urls, i) || numericException(cells, i) || deferredException(cells, i) || markerException(cells, i) {
 			continue
 		}
 		cells[i].R = want
@@ -150,6 +151,21 @@ func deferredException(cells vocab.Runes, i int) bool {
 		return false
 	}
 	return i+1 == len(cells) || cells[i+1].R == '/'
+}
+
+// markerException keeps an ordered list's marker — one to nine digits then
+// a "." or ")" opening the line, the spelling markdown recognises — at
+// its ASCII width: "1。" is a marker no parser reads.
+func markerException(cells vocab.Runes, i int) bool {
+	if i == 0 || i > 9 || cells[i].R != '.' && cells[i].R != ')' {
+		return false
+	}
+	for j := 0; j < i; j++ {
+		if cells[j].R < '0' || cells[j].R > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // cjkLatinSpacing inserts one space at either direction of CJK/Latin
