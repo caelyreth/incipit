@@ -95,6 +95,14 @@ var Policy = policy.Define("markdown", func(p *policy.P) {
 	// Block prefixes and fences, right behind the caret, written in prose:
 	// typed in inline code, they are code.
 	policy.On(p, "block-marker", policy.Typed(" "), mk.Behind(), blockMarker).When(policy.Prose)
+	// Text that arrives at once, as an input method's ". " after "1",
+	// writes a marker's space without the keystroke rule seeing it: the
+	// structure phase reads it, as that rule would have.
+	p.Rewrite("block-marker-written", policy.PhaseStructure).
+		Trigger(policy.Trigger{Kinds: []doc.RecordKind{doc.RecordTextInserted}, Classes: []doc.OriginClass{doc.OriginTyping}}).
+		Extent(policy.ChangedRanges).
+		Produces(doc.RecordTextInserted, doc.RecordTextDeleted, doc.RecordNodeChanged, doc.RecordNodesInserted, doc.RecordNodesRemoved, doc.RecordNodeMoved, doc.RecordTransferred).
+		Do(func(c *policy.Ctx, site policy.Site) policy.Result { return writtenMarker(c, site, mk) })
 	policy.On(p, "fence", policy.Intent[vocab.Break](), fk.Behind(), fenceBlock).When(policy.Prose)
 
 	// The card's demonstration, played by the engine itself.
@@ -163,6 +171,31 @@ func openMark(mark doc.MarkKind) func(*policy.Ctx, vocab.Type, policy.At[run]) p
 // blockMarker turns a typed space after a block prefix into structure.
 func blockMarker(_ *policy.Ctx, _ vocab.Type, at policy.At[marker]) policy.Result {
 	return markerEdits(at.Node, at.Slot, at.Fact.Outer.From.At, at.Fact.Outer.To.At, at.Data)
+}
+
+// writtenMarker makes a block what its marker spells when the text a
+// site wrote holds the space after the marker, in prose.
+func writtenMarker(c *policy.Ctx, site policy.Site, mk *policy.FactKind[marker]) policy.Result {
+	block, ok := c.Doc().Node(site.Slot.Node)
+	in, ok2 := c.Inline(site.Slot)
+	if !ok || !ok2 {
+		return policy.Swallow
+	}
+	if spec, ok := vocab.SlotSpec(c.Doc(), site.Slot); !ok || spec.Literal {
+		return policy.Swallow
+	}
+	flat := in.Flat()
+	for _, f := range c.Facts(site.Slot, mk.Kind()) {
+		end := f.Outer.To.At
+		if end < site.From || end >= site.To || end >= len(flat) || flat[end] != ' ' ||
+			c.Doc().Schema().Literal(in.MarksAt(end+1)) {
+			continue
+		}
+		if mark, ok := f.Data.(marker); ok {
+			return markerEdits(block, site.Slot, f.Outer.From.At, end+1, mark)
+		}
+	}
+	return policy.Swallow
 }
 
 // markerEdits makes block what its marker spells, the spelling, between

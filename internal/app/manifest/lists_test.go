@@ -370,3 +370,21 @@ func TestOrderedListMarkersKeepTheirWidth(t *testing.T) {
 	p.do(vocab.Type{Text: "1.二三三"})
 	p.want("page(paragraph(1.二三三))")
 }
+
+// A block's marker and its space written at once, as an input method
+// commits ". " after "1", make the block what the marker spells, as the
+// space typed alone does.
+func TestAMarkersSpaceWrittenAtOnceMakesItsBlock(t *testing.T) {
+	for _, c := range []struct{ before, commit, want string }{
+		{"1", ". ", "page(list(item(|)))"},
+		{"1", ". 二三", "page(list(item(二三|)))"},
+		{"", "- ", "page(list(item(|)))"},
+		{"", "## ", "page(heading())"},
+		{"", "> 引", "page(quote(paragraph(引)))"},
+	} {
+		p := open(t)
+		p.typeText(c.before)
+		p.do(vocab.Type{Text: c.commit})
+		p.want(c.want)
+	}
+}
