@@ -2,6 +2,8 @@ package window
 
 import (
 	"bytes"
+	"image"
+	"image/color"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,6 +11,7 @@ import (
 	"time"
 
 	"github.com/caelyreth/incipit/internal/app/export"
+	"github.com/caelyreth/incipit/internal/app/themes"
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/ui/pdf"
@@ -142,6 +145,40 @@ func TestAnExportPreviewsItsPages(t *testing.T) {
 	l, err := app.exportLayout()(snap, "Tide")
 	if err != nil || l.Paper() != pdf.Letter {
 		t.Fatalf("laid out on %+v: %v", l.Paper(), err)
+	}
+}
+
+// A PDF is dark ink on white paper whatever the theme, or in the light or
+// the dark theme chosen, to its pages' edges.
+func TestAnExportIsInTheColorsChosen(t *testing.T) {
+	app, err := NewAppState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.exportPDF = true
+	app.Product.Appearance.LightTheme, app.Product.Appearance.DarkTheme = "gruvbox-light", "nord"
+	snap, err := profile.EmptyPage(1, 1, doc.NewInterner())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for colors, id := range map[exportColors]string{colorsPrint: "", colorsLight: "gruvbox-light", colorsDark: "nord"} {
+		want := color.RGBA{R: 255, G: 255, B: 255, A: 255}
+		if id != "" {
+			entry, _ := themes.Builtin(id)
+			want = color.RGBA(entry.Palette.Page)
+		}
+		app.setExportColors(colors)
+		l, err := app.exportLayout()(snap, "Tide")
+		if err != nil {
+			t.Fatal(err)
+		}
+		img := l.Image(0, 200)
+		// In the margin, and where the text stands.
+		for _, at := range []image.Point{{X: 2, Y: 2}, {X: 100, Y: 26}} {
+			if got := img.RGBAAt(at.X, at.Y); got != want {
+				t.Errorf("%q: %v is %v, not %v", id, at, got, want)
+			}
+		}
 	}
 }
 

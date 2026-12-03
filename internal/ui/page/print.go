@@ -26,12 +26,15 @@ import (
 //   - Marks read by their letters: strong is bold, emphasis slanted, what is
 //     struck has a line through it, with none of the washes that set them
 //     off on a screen.
-//   - Text is inked darker, its lines wrapped are set to the column's both
-//     edges, and headings and code are set closer.
+//   - Lines wrapped are set to the column's both edges, and headings and
+//     code are set closer.
 //   - Nothing is past what shows: code wraps, a table wider than the column
 //     is set smaller, and a picture shows whole, on one page.
 //
-// What a page may be cut at is told with the drawing (printing.flow).
+// Its colors are a theme's own, on the theme's page, or on white paper
+// inked darker (Inked).
+//
+// What a page may be cut at is told with the drawing (flowOf).
 
 const (
 	// printIndent is how far a list level or a quote steps in, over the
@@ -77,7 +80,8 @@ type printing struct {
 
 // Print lays e's page out as it prints, width DIPs wide and tall on a sheet
 // of paper, in the colors and prose given, and returns what it draws, as
-// vectors (ui.Record), and where it may be cut: still and unfocused, so no
+// vectors (ui.Record), over nothing, so the paper shows, and where it may
+// be cut: still and unfocused, so no
 // caret, hint or guide shows, nothing moving, every picture read as it is
 // drawn.
 func Print(e *engine.Engine, colors theme.Theme, prose theme.ProseStyle, pictures *Pictures, width, tall float32) (*ui.Drawing, *pdf.Flow) {
@@ -85,7 +89,7 @@ func Print(e *engine.Engine, colors theme.Theme, prose theme.ProseStyle, picture
 	defer ed.Close()
 	el := NewElement(ed)
 	el.focusPending = false
-	el.Theme, el.Prose, el.print = printColors(colors), prose, &printing{tall: tall}
+	el.Theme, el.Prose, el.print = colors, prose, &printing{tall: tall}
 	if pictures != nil {
 		pictures.Sync = true
 		el.Pictures = pictures
@@ -94,6 +98,7 @@ func Print(e *engine.Engine, colors theme.Theme, prose theme.ProseStyle, picture
 	// a first recording only lays it out.
 	var height float32
 	ui.Record(func(c *ui.Context) {
+		c.Root().Background(ui.Transparent)
 		ui.Box(c).Width(width).Height(1).Draw(func(*ui.Painter, ui.Rect) {
 			_, height = el.Still(width)
 		})
@@ -101,6 +106,7 @@ func Print(e *engine.Engine, colors theme.Theme, prose theme.ProseStyle, picture
 	h := int(math.Ceil(float64(height))) + 1
 	flow := &pdf.Flow{}
 	return ui.Record(func(c *ui.Context) {
+		c.Root().Background(ui.Transparent)
 		ui.Box(c).Width(width).Height(float32(h)).Draw(func(p *ui.Painter, r ui.Rect) {
 			el.Still(width)
 			el.paint(p, r, false)
@@ -118,8 +124,9 @@ func Folios(pages int, colors theme.Theme, prose theme.ProseStyle, width float32
 	}
 	size := prose.FontSize * 0.82
 	row := float32(math.Ceil(float64(size * 2)))
-	ink := printColors(colors).Text.Muted
+	ink := colors.Text.Muted
 	return ui.Record(func(c *ui.Context) {
+		c.Root().Background(ui.Transparent)
 		ui.Box(c).Width(width).Height(row * float32(pages)).Draw(func(p *ui.Painter, r ui.Rect) {
 			for i := range pages {
 				lay := ui.ShapeRichTextWith([]ui.Span{{Text: strconv.Itoa(i + 1), Font: prose.Family, Size: size}},
@@ -131,9 +138,9 @@ func Folios(pages int, colors theme.Theme, prose theme.ProseStyle, width float32
 	}, int(math.Ceil(float64(width))), int(row)*pages)
 }
 
-// printColors are t's as ink on white paper: text darker than a screen's,
+// Inked is t, a light theme, as ink on white paper: text darker than a screen's,
 // which lights its own ground, and panels lighter.
-func printColors(t theme.Theme) theme.Theme {
+func Inked(t theme.Theme) theme.Theme {
 	black, white := ui.Color{A: 255}, ui.Color{R: 255, G: 255, B: 255, A: 255}
 	t.Surface.Page, t.Surface.Background = white, white
 	t.Surface.Inset = components.Blend(t.Surface.Inset, white, 0.5)

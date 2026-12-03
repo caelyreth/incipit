@@ -19,11 +19,12 @@ import (
 // The export window shows what an export will write before it is written,
 // as it will be: a header naming it, its format and what it adds up to;
 // the files, every folder, sheet and picture by the name it will have in
-// the folder chosen, which heads the list and is chosen there; the
-// preview of the file chosen in the list, a sheet's text line by line as
-// it will be written, front matter included, or the pages of its PDF
-// (export_pages.go), a picture as it is, a folder by what it holds; the options, which change the preview as they change;
-// and a foot saying where it goes, how far writing has come, or why it
+// the folder chosen, which heads the list and is chosen there; under them
+// the options, which change the preview as they change; beside both, as
+// tall as the window lets it be, the preview of the file chosen in the
+// list, a sheet's text line by line as it will be written, front matter
+// included, or the pages of its PDF (export_pages.go), a picture as it is,
+// a folder by what it holds; and a foot saying where it goes, how far writing has come, or why it
 // stopped, beside Cancel and Export.
 
 // exportPreviewLines is how many lines of a sheet the preview shows.
@@ -71,11 +72,11 @@ func (a *AppState) exportView(c *ui.Context) {
 		Padding(m.pad, m.pad, m.pad, m.pad).Gap(theme.Space16.DIPs(m.scale)).Children(func() {
 		a.exportHeader(c, semantic, m, job)
 		ui.Row(c).Grow(1).MinHeight(0).Gap(m.gap).AlignItems(ui.Stretch).Children(func() {
-			a.exportFiles(c, semantic, m, job)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(m.gap).Children(func() {
-				a.exportPreview(c, semantic, m, job)
-				a.exportOptions(c, semantic, job)
+			ui.Column(c).Width(320 * m.k).Shrink(0).MinHeight(0).Gap(m.gap).Children(func() {
+				a.exportFiles(c, semantic, m, job)
+				a.exportOptions(c, semantic, m, job)
 			})
+			a.exportPreview(c, semantic, m, job)
 		})
 		a.exportFoot(c, semantic, m, job)
 	})
@@ -174,7 +175,7 @@ func panelHead(c *ui.Context, semantic theme.Theme, m exportMetrics, children fu
 // exportFiles lists what will be written, under the folder it goes into,
 // which is chosen at its head.
 func (a *AppState) exportFiles(c *ui.Context, semantic theme.Theme, m exportMetrics, job *exportJob) {
-	panel(c, semantic, m, "export-files").Width(320 * m.k).Shrink(0).Children(func() {
+	panel(c, semantic, m, "export-files").Grow(1).WidthPercent(100).Children(func() {
 		panelHead(c, semantic, m, func() {
 			components.Label(c, locales.ExportFiles(), theme.TextSmall, semantic.Text.Muted).Grow(1).MinWidth(0).SingleLine()
 			a.exportPlace(c, semantic, m, job)
@@ -303,7 +304,7 @@ func fileMeasure(p export.Plan, f export.File) string {
 
 // exportPreview shows the file chosen in the list as it will be written.
 func (a *AppState) exportPreview(c *ui.Context, semantic theme.Theme, m exportMetrics, job *exportJob) {
-	panel(c, semantic, m, "export-preview").Grow(1).WidthPercent(100).Children(func() {
+	panel(c, semantic, m, "export-preview").Grow(1).Children(func() {
 		f, ok := shownFile(job)
 		if !ok {
 			ui.Box(c).Grow(1)
@@ -436,34 +437,55 @@ func previewFolder(c *ui.Context, semantic theme.Theme, m exportMetrics, f expor
 
 // exportOptions are the choices of how the files are written, each
 // shown in the preview as it is changed.
-func (a *AppState) exportOptions(c *ui.Context, semantic theme.Theme, job *exportJob) {
+func (a *AppState) exportOptions(c *ui.Context, semantic theme.Theme, m exportMetrics, job *exportJob) {
+	choice := func(key, label string, options ...components.SegmentOption) func() {
+		return func() {
+			components.Segmented{Key: key, Label: label, Animate: true, Options: options}.View(c, semantic)
+		}
+	}
 	components.SettingGroup{Key: "export-options", Label: locales.ExportOptions(), Children: func() {
-		components.SettingRow{Label: locales.ExportFormat(), Description: locales.ExportFormatNote(),
-			Control: func() {
-				components.Segmented{Key: "export-format", Label: locales.ExportFormat(), Animate: true, Options: []components.SegmentOption{
-					{Key: "markdown", Label: locales.Markdown(), Selected: !a.exportPDF, Action: func() { a.setExportPDF(false) }},
-					{Key: "pdf", Label: locales.Pdf(), Selected: a.exportPDF, Action: func() { a.setExportPDF(true) }},
-				}}.View(c, semantic)
-			}}.View(c, semantic)
+		exportOption(c, semantic, m, locales.ExportFormat(), locales.ExportFormatNote(), choice("export-format", locales.ExportFormat(),
+			components.SegmentOption{Key: "markdown", Label: locales.Markdown(), Selected: !a.exportPDF, Action: func() { a.setExportPDF(false) }},
+			components.SegmentOption{Key: "pdf", Label: locales.Pdf(), Selected: a.exportPDF, Action: func() { a.setExportPDF(true) }}))
+		components.HorizontalDivider(c, semantic, components.VariantDivider)
 		// A PDF is the sheet as it reads, on paper: no front matter to put in
 		// it.
-		if a.exportPDF {
-			letter := a.exportPaper() == pdf.Letter
-			components.SettingRow{Label: locales.ExportPaper(), Description: locales.ExportPaperNote(), Last: true,
-				Control: func() {
-					components.Segmented{Key: "export-paper", Label: locales.ExportPaper(), Animate: true, Options: []components.SegmentOption{
-						{Key: "a4", Label: locales.PaperA4(), Selected: !letter, Action: func() { a.setExportPaper(pdf.A4) }},
-						{Key: "letter", Label: locales.PaperLetter(), Selected: letter, Action: func() { a.setExportPaper(pdf.Letter) }},
-					}}.View(c, semantic)
-				}}.View(c, semantic)
-		} else {
-			components.SettingRow{Label: locales.ExportFrontMatter(), Description: locales.ExportFrontMatterNote(), Last: true,
-				Control: func() {
-					components.Switch{Key: "front-matter", Label: locales.ExportFrontMatter(), Selected: a.exportFrontMatter,
-						Disabled: job.writing, Animate: true, Action: a.setExportFrontMatter}.View(c, semantic)
-				}}.View(c, semantic)
+		if !a.exportPDF {
+			exportOption(c, semantic, m, locales.ExportFrontMatter(), locales.ExportFrontMatterNote(), func() {
+				components.Switch{Key: "front-matter", Label: locales.ExportFrontMatter(), Selected: a.exportFrontMatter,
+					Disabled: job.writing, Animate: true, Action: a.setExportFrontMatter}.View(c, semantic)
+			})
+			return
 		}
+		colors := func(key, label string, colors exportColors) components.SegmentOption {
+			return components.SegmentOption{Key: key, Label: label, Selected: a.exportColors == colors,
+				Action: func() { a.setExportColors(colors) }}
+		}
+		exportOption(c, semantic, m, locales.ExportColors(), locales.ExportColorsNote(), choice("export-colors", locales.ExportColors(),
+			colors("print", locales.ExportColorsPrint(), colorsPrint),
+			colors("light", locales.ThemeLight(), colorsLight),
+			colors("dark", locales.ThemeDark(), colorsDark)))
+		components.HorizontalDivider(c, semantic, components.VariantDivider)
+		letter := a.exportPaper() == pdf.Letter
+		exportOption(c, semantic, m, locales.ExportPaper(), "", choice("export-paper", locales.ExportPaper(),
+			components.SegmentOption{Key: "a4", Label: locales.PaperA4(), Selected: !letter, Action: func() { a.setExportPaper(pdf.A4) }},
+			components.SegmentOption{Key: "letter", Label: locales.PaperLetter(), Selected: letter, Action: func() { a.setExportPaper(pdf.Letter) }}))
 	}}.View(c, semantic).Shrink(0)
+}
+
+// exportOption is one option, set for a narrow column: its name beside its
+// control, and what it does, where it needs telling, under both.
+func exportOption(c *ui.Context, semantic theme.Theme, m exportMetrics, label, note string, control func()) {
+	ui.Column(c).WidthPercent(100).MinWidth(0).Shrink(0).Padding(m.inset, m.inset, m.inset, m.inset).
+		Gap(theme.Space06.DIPs(m.scale)).Children(func() {
+		ui.Row(c).WidthPercent(100).MinWidth(0).Gap(m.gap).AlignItems(ui.Center).Children(func() {
+			components.Label(c, label, theme.TextDefault, semantic.Text.Default).Grow(1).MinWidth(0)
+			ui.Box(c).Shrink(0).Children(control)
+		})
+		if note != "" {
+			components.Label(c, note, theme.TextSmall, semantic.Text.Muted).WidthPercent(100).MinWidth(0)
+		}
+	})
 }
 
 // exportFoot says where the export goes, how far writing has come or why

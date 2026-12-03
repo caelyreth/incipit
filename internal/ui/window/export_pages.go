@@ -165,7 +165,8 @@ func (job *exportJob) dropPages() {
 	job.pages, job.pagesOf = nil, ""
 }
 
-// previewPages shows a sheet's PDF as its pages, on the window's ground.
+// previewPages shows a sheet's PDF as its pages, in the colors they are in,
+// on the window's ground.
 func (a *AppState) previewPages(c *ui.Context, semantic theme.Theme, m exportMetrics, job *exportJob, f export.File) {
 	pages, paper := a.exportPages(job, f), a.exportPaper()
 	if err := pages.failed(); err != nil {
@@ -175,12 +176,13 @@ func (a *AppState) previewPages(c *ui.Context, semantic theme.Theme, m exportMet
 		return
 	}
 	gap := theme.Space16.DIPs(m.scale)
-	white := ui.Color{R: 255, G: 255, B: 255, A: 255}
+	look := a.exportLook()
+	ground, dark := look.Surface.Page, look.Dark && semantic.Dark
 	ui.Scroll(c.Key("pages:" + f.Path)).Grow(1).MinHeight(0).WidthPercent(100).Background(semantic.Surface.Background).Children(func() {
 		ui.Column(c).WidthPercent(100).Padding(gap, gap, gap, gap).Gap(gap).AlignItems(ui.Center).Children(func() {
 			for i := range f.Pages {
 				ui.Box(c.Key(i)).WidthPercent(100).MaxWidth(exportPageWidth*m.k).AspectRatio(paper.Width/paper.Height).Shrink(0).
-					Background(white).Radius(2*m.k).Shadow(0, 1*m.k, 6*m.k, 0, ui.RGBA(0, 0, 0, 0.16)).
+					Background(ground).Radius(2*m.k).Shadow(0, 1*m.k, 6*m.k, 0, ui.RGBA(0, 0, 0, 0.16)).
 					Role(ui.RoleImage).Label(locales.ExportPage(components.Thousands(i+1), components.Thousands(f.Pages))).
 					Draw(func(p *ui.Painter, r ui.Rect) {
 						seen := p.Visible()
@@ -189,6 +191,10 @@ func (a *AppState) previewPages(c *ui.Context, semantic theme.Theme, m exportMet
 						}
 						if b := pages.page(i, int(r.W*p.Scale()+0.5)); b != nil {
 							p.ImageRegion(b, ui.Rect{}, r, ui.ImageOptions{})
+						}
+						if dark {
+							// A shadow does not show an edge dark on dark.
+							p.Stroke(r, semantic.Border.Default, 2*m.k, 1)
 						}
 					})
 			}

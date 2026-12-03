@@ -51,13 +51,15 @@ type AppState struct {
 	// exportDir is the folder last exported into this session,
 	// exportFrontMatter whether front matter was last asked for, and
 	// exportPDF whether PDF was; exportPage is the paper it is laid
-	// out on, none until an export is first opened.
+	// out on, none until an export is first opened, and exportColors the
+	// colors it is in.
 	exporting         *exportJob
 	exportWindow      *mygo.Window
 	exportDir         string
 	exportFrontMatter bool
 	exportPDF         bool
 	exportPage        pdf.Page
+	exportColors      exportColors
 	// menu is the application menu; recording stands its keys down while
 	// the settings record a shortcut (recordingKey) or the pill takes the
 	// keys pressed (pressingKey).

@@ -11671,6 +11671,50 @@ func (msgs Messages) ExportFormatNote() string {
 	return Catalog.Format(msgs.locale, "exportFormatNote", nil)
 }
 
+// ExportColors says "Colors"
+// in the language the app shows.
+//
+// Export option: the colors a PDF's pages are in
+func ExportColors() string { return In(i18n.Locale()).ExportColors() }
+
+// ExportColors says "Colors"
+// in the language of msgs.
+//
+// Export option: the colors a PDF's pages are in
+func (msgs Messages) ExportColors() string {
+	return Catalog.Format(msgs.locale, "exportColors", nil)
+}
+
+// ExportColorsNote says "Print is dark ink on white paper. Light and Dark are the themes you chose, to read on a screen."
+// in the language the app shows.
+//
+// Description under the colors choice; Light and Dark are themeLight and
+// themeDark, Print is exportColorsPrint
+func ExportColorsNote() string { return In(i18n.Locale()).ExportColorsNote() }
+
+// ExportColorsNote says "Print is dark ink on white paper. Light and Dark are the themes you chose, to read on a screen."
+// in the language of msgs.
+//
+// Description under the colors choice; Light and Dark are themeLight and
+// themeDark, Print is exportColorsPrint
+func (msgs Messages) ExportColorsNote() string {
+	return Catalog.Format(msgs.locale, "exportColorsNote", nil)
+}
+
+// ExportColorsPrint says "Print"
+// in the language the app shows.
+//
+// Colors choice: dark ink on white paper, for printing
+func ExportColorsPrint() string { return In(i18n.Locale()).ExportColorsPrint() }
+
+// ExportColorsPrint says "Print"
+// in the language of msgs.
+//
+// Colors choice: dark ink on white paper, for printing
+func (msgs Messages) ExportColorsPrint() string {
+	return Catalog.Format(msgs.locale, "exportColorsPrint", nil)
+}
+
 // ExportPaper says "Paper"
 // in the language the app shows.
 //
@@ -11683,20 +11727,6 @@ func ExportPaper() string { return In(i18n.Locale()).ExportPaper() }
 // Export option: the paper size a PDF is laid out on
 func (msgs Messages) ExportPaper() string {
 	return Catalog.Format(msgs.locale, "exportPaper", nil)
-}
-
-// ExportPaperNote says "The size the pages are laid out for and print at."
-// in the language the app shows.
-//
-// Description under the paper choice
-func ExportPaperNote() string { return In(i18n.Locale()).ExportPaperNote() }
-
-// ExportPaperNote says "The size the pages are laid out for and print at."
-// in the language of msgs.
-//
-// Description under the paper choice
-func (msgs Messages) ExportPaperNote() string {
-	return Catalog.Format(msgs.locale, "exportPaperNote", nil)
 }
 
 // PaperA4 says "A4"

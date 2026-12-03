@@ -46,7 +46,7 @@ func printed(t *testing.T, source string, pictures *Pictures, then ...vocab.Inte
 	}
 	settings := theme.DefaultSettings()
 	settings.Appearance = theme.Daybreak
-	return Print(e, settings.Semantic(), settings.Prose(), pictures, 700, 1080)
+	return Print(e, Inked(settings.Semantic()), settings.Prose(), pictures, 700, 1080)
 }
 
 // spelled is what a drawing's glyphs spell, each item's on a line.

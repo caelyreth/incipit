@@ -12,7 +12,7 @@ import (
 	"golang.org/x/image/vector"
 )
 
-// Image draws page i as it prints, width pixels wide, on white paper. It
+// Image draws page i as it prints, width pixels wide, on its ground. It
 // reads the layout alone: pages may be drawn at once, on any goroutine.
 func (l *Layout) Image(i, width int) *image.RGBA {
 	paper := l.options.Page
@@ -20,6 +20,9 @@ func (l *Layout) Image(i, width int) *image.RGBA {
 	height := max(int(math.Round(float64(paper.Height*k))), 1)
 	c := &canvas{img: image.NewRGBA(image.Rect(0, 0, width, height)), layout: l}
 	draw.Draw(c.img, c.img.Bounds(), image.White, image.Point{}, draw.Src)
+	if g := l.options.Ground; g.A > 0 {
+		draw.Draw(c.img, c.img.Bounds(), image.NewUniform(color.NRGBA{R: g.R, G: g.G, B: g.B, A: g.A}), image.Point{}, draw.Over)
+	}
 	if i < 0 || i >= len(l.cuts) {
 		return c.img
 	}

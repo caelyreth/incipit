@@ -3246,13 +3246,21 @@
   "@exportFormatNote": {
     "description": "Description under the export format choice."
   },
+  "exportColors": "Colors",
+  "@exportColors": {
+    "description": "Export option: the colors a PDF's pages are in"
+  },
+  "exportColorsNote": "Print is dark ink on white paper. Light and Dark are the themes you chose, to read on a screen.",
+  "@exportColorsNote": {
+    "description": "Description under the colors choice; Light and Dark are themeLight and themeDark, Print is exportColorsPrint"
+  },
+  "exportColorsPrint": "Print",
+  "@exportColorsPrint": {
+    "description": "Colors choice: dark ink on white paper, for printing"
+  },
   "exportPaper": "Paper",
   "@exportPaper": {
     "description": "Export option: the paper size a PDF is laid out on"
-  },
-  "exportPaperNote": "The size the pages are laid out for and print at.",
-  "@exportPaperNote": {
-    "description": "Description under the paper choice"
   },
   "paperA4": "A4",
   "@paperA4": {

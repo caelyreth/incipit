@@ -2,6 +2,10 @@ package pdf
 
 import (
 	"bytes"
+	"compress/zlib"
+	"image"
+	"image/color"
+	"io"
 	"os"
 	"strings"
 	"testing"
@@ -99,6 +103,37 @@ func TestWhatIsCutIsHeadedAndClosedAgain(t *testing.T) {
 	}
 	if next != 300 {
 		t.Fatalf("the pages end at %v", next)
+	}
+}
+
+// Pages of a color of their own are it to their edges, as written and as
+// drawn.
+func TestPagesAreTheirGround(t *testing.T) {
+	ground := ui.Color{R: 51, G: 0, B: 102, A: 255}
+	d := ui.Record(func(c *ui.Context) { c.Root().Background(ui.Transparent) }, 100, 100)
+	l, err := Lay(d, Options{Page: A4, Ground: ground})
+	if err != nil {
+		t.Fatal(err)
+	}
+	img := l.Image(0, 60)
+	for _, at := range []image.Point{{}, {X: 30, Y: 40}, {X: 59, Y: img.Bounds().Dy() - 1}} {
+		if got := img.RGBAAt(at.X, at.Y); got != (color.RGBA{R: 51, B: 102, A: 255}) {
+			t.Errorf("%v is %v", at, got)
+		}
+	}
+	var out bytes.Buffer
+	if err := l.Write(&out); err != nil {
+		t.Fatal(err)
+	}
+	written := false
+	for _, part := range bytes.Split(out.Bytes(), []byte("stream\n"))[1:] {
+		if r, err := zlib.NewReader(bytes.NewReader(part)); err == nil {
+			content, _ := io.ReadAll(r)
+			written = written || bytes.Contains(content, []byte("0.2 0 0.4 rg"))
+		}
+	}
+	if !written {
+		t.Error("the ground is not written")
 	}
 }
 

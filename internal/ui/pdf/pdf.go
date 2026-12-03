@@ -71,6 +71,9 @@ func PaperFor(locale string) Page {
 type Options struct {
 	Page  Page
 	Title string
+	// Ground is the color the pages are, to their edges; zero or white
+	// leaves them the paper's.
+	Ground ui.Color
 	// Made is when the document is made; zero says nothing of it.
 	Made time.Time
 	// Flow is what the pages are cut by, nil to cut between what is drawn.
@@ -453,6 +456,12 @@ func (d *document) page(parts []part) {
 	paper := d.layout.options.Page
 	c := &content{alpha: 255, images: map[string]int{}}
 	fonts := map[string]bool{}
+	if ground := d.layout.options.Ground; ground.A > 0 && ground != (ui.Color{R: 255, G: 255, B: 255, A: 255}) {
+		c.save()
+		c.color(d, ground)
+		c.f("0 0 %s %s re f\n", num(paper.Width), num(paper.Height))
+		c.restore()
+	}
 	for _, p := range parts {
 		c.save()
 		// Points from the paper's bottom left, y up, to DIPs from the
