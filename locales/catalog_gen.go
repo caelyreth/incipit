@@ -11671,6 +11671,78 @@ func (msgs Messages) ExportFormatNote() string {
 	return Catalog.Format(msgs.locale, "exportFormatNote", nil)
 }
 
+// ExportPaper says "Paper"
+// in the language the app shows.
+//
+// Export option: the paper size a PDF is laid out on
+func ExportPaper() string { return In(i18n.Locale()).ExportPaper() }
+
+// ExportPaper says "Paper"
+// in the language of msgs.
+//
+// Export option: the paper size a PDF is laid out on
+func (msgs Messages) ExportPaper() string {
+	return Catalog.Format(msgs.locale, "exportPaper", nil)
+}
+
+// ExportPaperNote says "The size the pages are laid out for and print at."
+// in the language the app shows.
+//
+// Description under the paper choice
+func ExportPaperNote() string { return In(i18n.Locale()).ExportPaperNote() }
+
+// ExportPaperNote says "The size the pages are laid out for and print at."
+// in the language of msgs.
+//
+// Description under the paper choice
+func (msgs Messages) ExportPaperNote() string {
+	return Catalog.Format(msgs.locale, "exportPaperNote", nil)
+}
+
+// PaperA4 says "A4"
+// in the language the app shows.
+//
+// The A4 paper size
+func PaperA4() string { return In(i18n.Locale()).PaperA4() }
+
+// PaperA4 says "A4"
+// in the language of msgs.
+//
+// The A4 paper size
+func (msgs Messages) PaperA4() string {
+	return Catalog.Format(msgs.locale, "paperA4", nil)
+}
+
+// PaperLetter says "US Letter"
+// in the language the app shows.
+//
+// The US Letter paper size
+func PaperLetter() string { return In(i18n.Locale()).PaperLetter() }
+
+// PaperLetter says "US Letter"
+// in the language of msgs.
+//
+// The US Letter paper size
+func (msgs Messages) PaperLetter() string {
+	return Catalog.Format(msgs.locale, "paperLetter", nil)
+}
+
+// ExportPage says "Page {page} of {pages}"
+// in the language the app shows.
+//
+// Assistive technology: a page in the preview of a PDF; both numbers are
+// written with their thousands
+func ExportPage(page string, pages string) string { return In(i18n.Locale()).ExportPage(page, pages) }
+
+// ExportPage says "Page {page} of {pages}"
+// in the language of msgs.
+//
+// Assistive technology: a page in the preview of a PDF; both numbers are
+// written with their thousands
+func (msgs Messages) ExportPage(page string, pages string) string {
+	return Catalog.Format(msgs.locale, "exportPage", map[string]any{"page": page, "pages": pages})
+}
+
 // Markdown says "Markdown"
 // in the language the app shows.
 //

@@ -3246,6 +3246,26 @@
   "@exportFormatNote": {
     "description": "Description under the export format choice."
   },
+  "exportPaper": "Paper",
+  "@exportPaper": {
+    "description": "Export option: the paper size a PDF is laid out on"
+  },
+  "exportPaperNote": "The size the pages are laid out for and print at.",
+  "@exportPaperNote": {
+    "description": "Description under the paper choice"
+  },
+  "paperA4": "A4",
+  "@paperA4": {
+    "description": "The A4 paper size"
+  },
+  "paperLetter": "US Letter",
+  "@paperLetter": {
+    "description": "The US Letter paper size"
+  },
+  "exportPage": "Page {page} of {pages}",
+  "@exportPage": {
+    "description": "Assistive technology: a page in the preview of a PDF; both numbers are written with their thousands"
+  },
   "markdown": "Markdown",
   "@markdown": {
     "description": "The Markdown file format, as an export choice."

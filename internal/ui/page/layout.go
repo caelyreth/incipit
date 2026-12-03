@@ -405,6 +405,8 @@ type layoutCache struct {
 	sugg     *policy.Suggestion
 	themeID  uintptr
 	pictures *Pictures
+	// print, when set, lays the page out to print (print.go).
+	print *printing
 }
 
 func newLayoutCache() *layoutCache {

@@ -126,8 +126,10 @@ type Element struct {
 	typewriter bool
 	viewH      float32
 
-	// still is a page drawn by PaintStill.
+	// still is a page drawn by PaintStill, and print one drawn to print
+	// (print.go).
 	still bool
+	print *printing
 	// builds counts the views built of the element (View): a paint of an
 	// earlier one, as of a container fading out after the page was built
 	// elsewhere, is not the page's to draw.
@@ -246,9 +248,15 @@ func (el *Element) relayout() *pageLayout {
 	if el.still {
 		m.Width, m.Reach, m.Window = w, 0, 0
 	}
+	if el.print != nil {
+		m = el.print.metrics(m)
+	}
 	if !el.hasTheme || el.cachedTheme != el.Theme {
 		el.cachedTheme = el.Theme
 		el.cachedPresent = Theme(el.Theme)
+		if el.print != nil {
+			el.cachedPresent = printTheme(el.Theme)
+		}
 		el.hasTheme = true
 	}
 	ed.SetStyle(el.cachedTheme, el.cachedPresent, m)
@@ -257,7 +265,7 @@ func (el *Element) relayout() *pageLayout {
 		el.column = el.Inset
 	}
 	el.setWindow()
-	ed.cache.pictures = el.Pictures
+	ed.cache.pictures, ed.cache.print = el.Pictures, el.print
 	was := ed.layout
 	pl := ed.Relayout()
 	if d := ed.TakeShift(); d != 0 {

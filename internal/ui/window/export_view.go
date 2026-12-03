@@ -11,6 +11,7 @@ import (
 	"github.com/caelyreth/incipit/internal/app/export"
 	"github.com/caelyreth/incipit/internal/ui/components"
 	"github.com/caelyreth/incipit/internal/ui/page"
+	"github.com/caelyreth/incipit/internal/ui/pdf"
 	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/caelyreth/incipit/locales"
 )
@@ -20,8 +21,8 @@ import (
 // the files, every folder, sheet and picture by the name it will have in
 // the folder chosen, which heads the list and is chosen there; the
 // preview of the file chosen in the list, a sheet's text line by line as
-// it will be written, front matter included, a picture as it is, a folder
-// by what it holds; the options, which change the preview as they change;
+// it will be written, front matter included, or the pages of its PDF
+// (export_pages.go), a picture as it is, a folder by what it holds; the options, which change the preview as they change;
 // and a foot saying where it goes, how far writing has come, or why it
 // stopped, beside Cancel and Export.
 
@@ -313,13 +314,17 @@ func (a *AppState) exportPreview(c *ui.Context, semantic theme.Theme, m exportMe
 			ui.Icon(c, fileIcon(f).SVG()).FontSize(m.icon).TextColor(fileInk(semantic, f)).Shrink(0)
 			components.CenteredLabel(c, f.Path, theme.RowTitle, semantic.Text.Default).
 				TruncateStart().MinWidth(0).Grow(1)
-			components.CenteredLabel(c, fileMeasure(plan, f), theme.RowMeta, semantic.Text.Muted).
+			measure := fileMeasure(plan, f)
+			if f.Typeset != nil {
+				measure = locales.PagesCount(f.Pages) + " · " + measure
+			}
+			components.CenteredLabel(c, measure, theme.RowMeta, semantic.Text.Muted).
 				Shrink(0).FontFeatures("tnum")
 		})
 		switch f.Kind {
 		case export.KindSheet:
 			if f.Typeset != nil {
-				previewTypeset(c, semantic, m, plan, f)
+				a.previewPages(c, semantic, m, job, f)
 				break
 			}
 			previewText(c, semantic, m, plan, f)
@@ -410,16 +415,6 @@ func previewPicture(c *ui.Context, semantic theme.Theme, m exportMetrics, job *e
 }
 
 // previewFolder says what a folder holds.
-// previewTypeset says what a sheet's PDF holds: its pages and its size.
-func previewTypeset(c *ui.Context, semantic theme.Theme, m exportMetrics, plan export.Plan, f export.File) {
-	ui.Column(c).Grow(1).WidthPercent(100).MinWidth(0).PaddingX(m.inset).AlignItems(ui.Center).Justify(ui.Center).Gap(m.gap).Children(func() {
-		ui.Icon(c, components.IconFileText.SVG()).FontSize(36 * m.k).TextColor(semantic.Icon.Muted).Shrink(0)
-		components.Label(c, f.Name(), theme.RowTitle, semantic.Text.Default).MaxWidthPercent(100).MinWidth(0)
-		components.Label(c, locales.PagesCount(f.Pages)+" · "+components.Bytes(plan.Size(f)), theme.RowNote, semantic.Text.Muted).
-			MaxWidthPercent(100).MinWidth(0).FontFeatures("tnum")
-	})
-}
-
 func previewFolder(c *ui.Context, semantic theme.Theme, m exportMetrics, f export.File) {
 	var parts []string
 	if f.Sheets > 0 {
@@ -443,15 +438,25 @@ func previewFolder(c *ui.Context, semantic theme.Theme, m exportMetrics, f expor
 // shown in the preview as it is changed.
 func (a *AppState) exportOptions(c *ui.Context, semantic theme.Theme, job *exportJob) {
 	components.SettingGroup{Key: "export-options", Label: locales.ExportOptions(), Children: func() {
-		components.SettingRow{Label: locales.ExportFormat(), Description: locales.ExportFormatNote(), Last: a.exportPDF,
+		components.SettingRow{Label: locales.ExportFormat(), Description: locales.ExportFormatNote(),
 			Control: func() {
 				components.Segmented{Key: "export-format", Label: locales.ExportFormat(), Animate: true, Options: []components.SegmentOption{
 					{Key: "markdown", Label: locales.Markdown(), Selected: !a.exportPDF, Action: func() { a.setExportPDF(false) }},
 					{Key: "pdf", Label: locales.Pdf(), Selected: a.exportPDF, Action: func() { a.setExportPDF(true) }},
 				}}.View(c, semantic)
 			}}.View(c, semantic)
-		// A PDF is the sheet as it reads: no front matter to put in it.
-		if !a.exportPDF {
+		// A PDF is the sheet as it reads, on paper: no front matter to put in
+		// it.
+		if a.exportPDF {
+			letter := a.exportPaper() == pdf.Letter
+			components.SettingRow{Label: locales.ExportPaper(), Description: locales.ExportPaperNote(), Last: true,
+				Control: func() {
+					components.Segmented{Key: "export-paper", Label: locales.ExportPaper(), Animate: true, Options: []components.SegmentOption{
+						{Key: "a4", Label: locales.PaperA4(), Selected: !letter, Action: func() { a.setExportPaper(pdf.A4) }},
+						{Key: "letter", Label: locales.PaperLetter(), Selected: letter, Action: func() { a.setExportPaper(pdf.Letter) }},
+					}}.View(c, semantic)
+				}}.View(c, semantic)
+		} else {
 			components.SettingRow{Label: locales.ExportFrontMatter(), Description: locales.ExportFrontMatterNote(), Last: true,
 				Control: func() {
 					components.Switch{Key: "front-matter", Label: locales.ExportFrontMatter(), Selected: a.exportFrontMatter,
