@@ -29,8 +29,8 @@ func TestAForceClickLooksUpTheWordUnderIt(t *testing.T) {
 	tester.LookUp(at.X+size/2, at.Y-size/3)
 	tester.Frame()
 	got := tester.Definitions()
-	if len(got) != 1 || got[0].Text != "tide" || got[0].At != at || got[0].Font.Size != size || got[0].Font.Family != el.Prose.Family {
-		t.Fatalf("looked up %+v; want tide at %v in %v %s", got, at, size, el.Prose.Family)
+	if len(got) != 1 || got[0].Text != "tide" || got[0].At != at || got[0].Font.Size != size || got[0].Font.Family != el.Prose.Fonts.Latin {
+		t.Fatalf("looked up %+v; want tide at %v in %v %s", got, at, size, el.Prose.Fonts.Latin)
 	}
 	if sel := el.Editor.Selection(); sel != before {
 		t.Fatalf("the selection moved to %+v from %+v", sel, before)

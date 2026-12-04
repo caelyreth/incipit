@@ -8,7 +8,6 @@ import (
 	"github.com/caelyreth/incipit/internal/app/fonts"
 	appsettings "github.com/caelyreth/incipit/internal/app/settings"
 	"github.com/caelyreth/incipit/internal/ui/settings"
-	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/caelyreth/incipit/locales"
 	"github.com/egoist/mygo/ui"
 )
@@ -116,23 +115,12 @@ func (fs *fontState) families() []ui.FontFamily {
 	return fs.systemFonts
 }
 
-// family builds the prose family list: user-chosen proseFont (or the
-// system generic family for style when empty or unkept managed Noto),
-// optional kept CJK forms, and system fallback.
-func (fs *fontState) family(style fonts.Style, proseFont, forms string) string {
-	base := theme.ProseFontFamily
-	if style == fonts.Sans {
-		base = theme.ProseSansFamily
-	}
-	primary := proseFont
-	if f, ok := fonts.LookupFamily(primary); ok && !fs.kept[f.ID] {
-		primary = ""
-	}
-	var cjk *fonts.Face
-	if f, ok := fonts.Find(style, forms); ok && fs.kept[f.ID] {
-		cjk = &f
-	}
-	return fonts.ResolveFamily(base, primary, cjk)
+// resolve builds the Latin, CJK, and Code font stacks from values and kept
+// managed Noto faces.
+func (fs *fontState) resolve(values appsettings.AppearanceSettings) fonts.Families {
+	return fonts.Resolve(values.Typeface, values.LatinFont, values.CJKFont, values.CodeFont, values.CJKForms, func(id string) bool {
+		return fs.kept[id]
+	})
 }
 
 // rows are the faces as the settings list them.
@@ -159,16 +147,25 @@ func (a *AppState) useFonts(fs *fontState) {
 	a.refreshShell()
 }
 
-// chooseForms has Chinese and Japanese drawn in the glyph forms of forms,
-// by its face in the style chosen, the system's fonts for none.
-func (a *AppState) chooseForms(forms string) {
+func (a *AppState) chooseFont(kind appsettings.AppearanceKind, family string) {
+	a.Settings.Apply(appsettings.NewAppearanceChange(appsettings.AppearanceChange{Kind: kind, Font: family}))
+}
+
+// selectCJKForms applies a downloadable CJK form preset (or "" for system
+// fonts), clearing any pinned custom CJKFont so the choice takes effect.
+func (a *AppState) selectCJKForms(forms string) {
+	if a.Product.Appearance.CJKFont != "" {
+		a.chooseFont(appsettings.SetCJKFont, "")
+	}
 	a.Settings.Apply(appsettings.NewAppearanceChange(appsettings.AppearanceChange{Kind: appsettings.SetCJKForms, Forms: forms}))
 }
 
-// chooseProseFont selects the primary prose font family ("" for system
-// default matching Style).
-func (a *AppState) chooseProseFont(family string) {
-	a.Settings.Apply(appsettings.NewAppearanceChange(appsettings.AppearanceChange{Kind: appsettings.SetProseFont, Font: family}))
+func (a *AppState) selectFace(f fonts.Face) {
+	if f.IsLatin() {
+		a.chooseFont(appsettings.SetLatinFont, f.Family)
+		return
+	}
+	a.selectCJKForms(f.Forms)
 }
 
 // fontAct does what the settings asked of a downloadable face, the system's
@@ -183,16 +180,12 @@ func (a *AppState) fontAct(id string, act settings.FontAct) {
 	switch {
 	case act == settings.FontChoose && id == "":
 		fs.wanted = ""
-		a.chooseForms("")
+		a.selectCJKForms("")
 	case !ok || fs.store == nil:
 		return
 	case act == settings.FontChoose && fs.kept[id]:
 		fs.wanted = ""
-		if f.IsLatin() {
-			a.chooseProseFont(f.Family)
-		} else {
-			a.chooseForms(f.Forms)
-		}
+		a.selectFace(f)
 	case act == settings.FontChoose:
 		fs.wanted = id
 		if fs.coming[id] == nil {
@@ -216,12 +209,18 @@ func (a *AppState) fontAct(id string, act settings.FontAct) {
 			a.fail(locales.CouldntRemoveFont(), err)
 		}
 		fs.kept[id] = false
-		if f.IsLatin() {
-			if a.Product.Appearance.ProseFont == f.Family {
-				a.chooseProseFont("")
-			}
-		} else if values := a.Product.Appearance; values.Typeface == f.Style && values.CJKForms == f.Forms {
-			a.chooseForms("")
+		values := a.Product.Appearance
+		if values.LatinFont == f.Family {
+			a.chooseFont(appsettings.SetLatinFont, "")
+		}
+		if values.CJKFont == f.Family {
+			a.chooseFont(appsettings.SetCJKFont, "")
+		}
+		if values.CodeFont == f.Family {
+			a.chooseFont(appsettings.SetCodeFont, "")
+		}
+		if !f.IsLatin() && values.Typeface == f.Style && values.CJKForms == f.Forms {
+			a.Settings.Apply(appsettings.NewAppearanceChange(appsettings.AppearanceChange{Kind: appsettings.SetCJKForms, Forms: ""}))
 		}
 		a.applyAppearance()
 	}
@@ -272,11 +271,7 @@ func (a *AppState) downloadFont(f fonts.Face) {
 				fs.kept[f.ID] = true
 				if fs.wanted == f.ID {
 					fs.wanted = ""
-					if f.IsLatin() {
-						a.chooseProseFont(f.Family)
-					} else {
-						a.chooseForms(f.Forms)
-					}
+					a.selectFace(f)
 				}
 				a.applyAppearance()
 			}

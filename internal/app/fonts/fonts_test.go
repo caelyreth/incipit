@@ -27,22 +27,41 @@ func TestCatalogLatinAndLanguages(t *testing.T) {
 }
 
 func TestResolveFamily(t *testing.T) {
-	sc, _ := Find(Serif, "sc")
 	cases := []struct {
 		base, primary string
-		fb            *Face
 		want          string
 	}{
-		{"serif", "", nil, "serif"},
-		{"sans-serif", "", &sc, "sans-serif, Noto Serif SC"},
-		{"serif", "Georgia", nil, "Georgia, serif"},
-		{"serif", "Noto Serif", &sc, "Noto Serif, serif, Noto Serif SC"},
-		{"serif", "serif", nil, "serif"},
-		{"serif", "Noto Serif SC", &sc, "Noto Serif SC, serif"},
+		{"serif", "", "serif"},
+		{"sans-serif", "", "sans-serif"},
+		{"serif", "Georgia", "Georgia, serif"},
+		{"serif", "serif", "serif"},
+		{"monospace", "JetBrains Mono", "JetBrains Mono, monospace"},
 	}
 	for _, c := range cases {
-		if got := ResolveFamily(c.base, c.primary, c.fb); got != c.want {
-			t.Errorf("ResolveFamily(%q, %q, %v) = %q, want %q", c.base, c.primary, c.fb, got, c.want)
+		if got := ResolveFamily(c.base, c.primary); got != c.want {
+			t.Errorf("ResolveFamily(%q, %q) = %q, want %q", c.base, c.primary, got, c.want)
 		}
+	}
+}
+
+func TestResolve(t *testing.T) {
+	kept := map[string]bool{"serif-latin": true, "serif-sc": true}
+	isKept := func(id string) bool { return kept[id] }
+
+	if got := Resolve(Serif, "", "", "", "", nil); got != (Families{Latin: "serif", Code: "monospace"}) {
+		t.Fatalf("default serif = %+v", got)
+	}
+	if got := Resolve(Serif, "", "", "", "sc", isKept); got != (Families{Latin: "serif", CJK: "Noto Serif SC, serif", Code: "monospace"}) {
+		t.Fatalf("default latin + kept sc = %+v", got)
+	}
+	if got := Resolve(Serif, "Georgia", "Songti SC", "JetBrains Mono", "sc", isKept); got != (Families{
+		Latin: "Georgia, serif",
+		CJK:   "Songti SC, serif",
+		Code:  "JetBrains Mono, monospace",
+	}) {
+		t.Fatalf("pinned slots = %+v", got)
+	}
+	if got := Resolve(Sans, "Noto Sans", "Noto Sans SC", "", "sc", isKept); got != (Families{Latin: "sans-serif", Code: "monospace"}) {
+		t.Fatalf("unkept managed sans = %+v", got)
 	}
 }

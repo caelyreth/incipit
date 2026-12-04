@@ -221,7 +221,7 @@ func (el *Element) metrics(width float32) Metrics {
 		// The margins less the gutters objects' controls stand in.
 		Reach:  max((width-col)/2-el.controlGutter(), 0),
 		Window: el.viewHeight(),
-		Family: el.Prose.Family,
+		Fonts:  el.Prose.Fonts,
 	}
 }
 

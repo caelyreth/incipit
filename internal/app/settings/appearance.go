@@ -70,13 +70,18 @@ type AppearanceSettings struct {
 	// Typeface is the prose's style, Serif or Sans: sets the system generic
 	// fallback and pairs downloadable Noto faces.
 	Typeface fonts.Style
-	// ProseFont is the user-chosen primary prose font family (any installed
-	// system font or downloaded face); empty uses the system generic family
-	// matching Typeface ("serif" or "sans-serif").
-	ProseFont string
+	// LatinFont is the user-chosen font family for Latin, Greek, and Cyrillic
+	// prose; empty follows Typeface ("serif" or "sans-serif").
+	LatinFont string
+	// CJKFont is the user-chosen font family for Han, kana, Hangul, and
+	// Bopomofo prose; empty follows Typeface + CJKForms.
+	CJKFont string
+	// CodeFont is the user-chosen font family for inline code, code blocks,
+	// and formula source; empty uses system monospace.
+	CodeFont string
 	// CJKForms is the language (internal/app/fonts) whose glyph forms Chinese and
-	// Japanese are drawn in, by its face in Typeface once kept; empty, the
-	// system's fonts draw them.
+	// Japanese are drawn in, by its face in Typeface once kept when CJKFont
+	// is empty; empty, the system's fonts draw them.
 	CJKForms string
 	// DrawnMenus has the app draw its popup menus itself on macOS, as it
 	// always does on Windows and Linux; off, the default, macOS draws them.
@@ -128,7 +133,9 @@ func (s AppearanceSettings) Normalized() AppearanceSettings {
 	if !s.Typeface.Valid() {
 		s.Typeface = fonts.Serif
 	}
-	s.ProseFont = cleanFontName(s.ProseFont)
+	s.LatinFont = cleanFontName(s.LatinFont)
+	s.CJKFont = cleanFontName(s.CJKFont)
+	s.CodeFont = cleanFontName(s.CodeFont)
 	if _, ok := fonts.Find(fonts.Serif, s.CJKForms); !ok || s.CJKForms == fonts.FormsLatin {
 		s.CJKForms = ""
 	}
@@ -181,12 +188,24 @@ func (s *AppearanceSettings) Apply(change AppearanceChange) bool {
 			return false
 		}
 		s.Typeface = change.Typeface
-	case SetProseFont:
+	case SetLatinFont:
 		font, ok := parseFontName(change.Font)
 		if !ok {
 			return false
 		}
-		s.ProseFont = font
+		s.LatinFont = font
+	case SetCJKFont:
+		font, ok := parseFontName(change.Font)
+		if !ok {
+			return false
+		}
+		s.CJKFont = font
+	case SetCodeFont:
+		font, ok := parseFontName(change.Font)
+		if !ok {
+			return false
+		}
+		s.CodeFont = font
 	case SetCJKForms:
 		if change.Forms == fonts.FormsLatin {
 			return false

@@ -118,9 +118,9 @@ func family(r present.FontRole, m Metrics) string {
 	case present.FontMono, present.FontMath:
 		// A formula's source is mono; its math is set by internal/ui/formula
 		// (formulas.go).
-		return theme.MonoFontFamily
+		return cmp.Or(m.Fonts.Code, theme.MonoFontFamily)
 	}
-	return cmp.Or(m.Family, theme.ProseFontFamily)
+	return cmp.Or(m.Fonts.Latin, theme.ProseFontFamily)
 }
 
 func pack(c ui.Color) uint32 {
@@ -142,6 +142,42 @@ func span(text string, s present.Style, m Metrics) ui.Span {
 		Italic:        s.Italic,
 		Strikethrough: s.Strike,
 	}
+}
+
+// appendSpans appends text to dst, splitting prose into contiguous Latin and
+// CJK runs when a distinct CJK family is configured. Non-prose roles (Code,
+// Math) and uniform configurations append a single span without extra slices.
+func appendSpans(dst []ui.Span, text string, s present.Style, m Metrics) []ui.Span {
+	base := span(text, s, m)
+	if text == "" || s.Font == present.FontMono || s.Font == present.FontMath ||
+		m.Fonts.CJK == "" || m.Fonts.CJK == base.Font {
+		return append(dst, base)
+	}
+	start := 0
+	var runCJK bool
+	for i, r := range text {
+		isCJK := vocab.IsCJK(r)
+		if i == 0 {
+			runCJK = isCJK
+			continue
+		}
+		if isCJK != runCJK {
+			sp := base
+			sp.Text = text[start:i]
+			if runCJK {
+				sp.Font = m.Fonts.CJK
+			}
+			dst = append(dst, sp)
+			start = i
+			runCJK = isCJK
+		}
+	}
+	sp := base
+	sp.Text = text[start:]
+	if runCJK {
+		sp.Font = m.Fonts.CJK
+	}
+	return append(dst, sp)
 }
 
 func styleColor(s present.Style) ui.Color {

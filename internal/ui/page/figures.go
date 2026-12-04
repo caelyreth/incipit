@@ -409,9 +409,12 @@ func (el *Element) captionRoom(u *unitLayout) float32 {
 // ink it is painted in: a span's color faded to nothing reads as none, and
 // would paint in the ink at full strength.
 func hintOf(u *unitLayout, th present.Theme, m Metrics) (*ui.TextLayout, float32) {
-	span := span(locales.CaptionHint(), th.Resolve([]vocab.Group{u.pres.Group}), m)
-	span.Color = ui.Color{}
-	lay := ui.ShapeRichTextWith([]ui.Span{span}, ui.Font{Family: span.Font, Size: span.Size, Weight: span.Weight, Italic: span.Italic}, ui.TextShape{})
+	hintSpans := appendSpans(nil, locales.CaptionHint(), th.Resolve([]vocab.Group{u.pres.Group}), m)
+	for i := range hintSpans {
+		hintSpans[i].Color = ui.Color{}
+	}
+	base := hintSpans[0]
+	lay := ui.ShapeRichTextWith(hintSpans, ui.Font{Family: base.Font, Size: base.Size, Weight: base.Weight, Italic: base.Italic}, ui.TextShape{})
 	w, _ := lay.Size()
 	x := u.surfaces[0].caretRect(0).X
 	switch u.figure.Align {

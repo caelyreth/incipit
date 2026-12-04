@@ -961,24 +961,24 @@ func (msgs Messages) Typeface() string {
 	return Catalog.Format(msgs.locale, "typeface", nil)
 }
 
-// TypefaceDescription says "Choose a system or downloaded font for prose, and optional Noto faces from Google Fonts for Latin, Chinese, and Japan…"
+// TypefaceDescription says "Choose fonts for Latin, CJK, and code, or download optional Noto faces from Google Fonts."
 // in the language the app shows.
 func TypefaceDescription() string { return In(i18n.Locale()).TypefaceDescription() }
 
-// TypefaceDescription says "Choose a system or downloaded font for prose, and optional Noto faces from Google Fonts for Latin, Chinese, and Japan…"
+// TypefaceDescription says "Choose fonts for Latin, CJK, and code, or download optional Noto faces from Google Fonts."
 // in the language of msgs.
 func (msgs Messages) TypefaceDescription() string {
 	return Catalog.Format(msgs.locale, "typefaceDescription", nil)
 }
 
-// TypefaceKeywords says "Fonts Faces Style Serif Sans System Font Picker Writing Systems Download Google Fonts Latin Chinese Japanese Han Kanj…"
+// TypefaceKeywords says "Fonts Faces Style Serif Sans Monospace Mono Code System Font Picker Writing Systems Download Google Fonts Latin CJK C…"
 // in the language the app shows.
 //
 // Words Settings' search finds the Typeface section by, beside its title
 // and description: add the language's own.
 func TypefaceKeywords() string { return In(i18n.Locale()).TypefaceKeywords() }
 
-// TypefaceKeywords says "Fonts Faces Style Serif Sans System Font Picker Writing Systems Download Google Fonts Latin Chinese Japanese Han Kanj…"
+// TypefaceKeywords says "Fonts Faces Style Serif Sans Monospace Mono Code System Font Picker Writing Systems Download Google Fonts Latin CJK C…"
 // in the language of msgs.
 //
 // Words Settings' search finds the Typeface section by, beside its title
@@ -987,42 +987,94 @@ func (msgs Messages) TypefaceKeywords() string {
 	return Catalog.Format(msgs.locale, "typefaceKeywords", nil)
 }
 
-// ProseFont says "Font"
+// LatinFont says "Latin"
 // in the language the app shows.
 //
-// A setting row label for picking the primary prose font family.
-func ProseFont() string { return In(i18n.Locale()).ProseFont() }
+// A setting row label for picking the Latin, Greek, and Cyrillic prose font
+// family.
+func LatinFont() string { return In(i18n.Locale()).LatinFont() }
 
-// ProseFont says "Font"
+// LatinFont says "Latin"
 // in the language of msgs.
 //
-// A setting row label for picking the primary prose font family.
-func (msgs Messages) ProseFont() string {
-	return Catalog.Format(msgs.locale, "proseFont", nil)
+// A setting row label for picking the Latin, Greek, and Cyrillic prose font
+// family.
+func (msgs Messages) LatinFont() string {
+	return Catalog.Format(msgs.locale, "latinFont", nil)
 }
 
-// ProseFontDescription says "Any font installed on this computer or downloaded below."
+// LatinFontDescription says "Latin, Greek, and Cyrillic prose."
 // in the language the app shows.
-func ProseFontDescription() string { return In(i18n.Locale()).ProseFontDescription() }
+func LatinFontDescription() string { return In(i18n.Locale()).LatinFontDescription() }
 
-// ProseFontDescription says "Any font installed on this computer or downloaded below."
+// LatinFontDescription says "Latin, Greek, and Cyrillic prose."
 // in the language of msgs.
-func (msgs Messages) ProseFontDescription() string {
-	return Catalog.Format(msgs.locale, "proseFontDescription", nil)
+func (msgs Messages) LatinFontDescription() string {
+	return Catalog.Format(msgs.locale, "latinFontDescription", nil)
+}
+
+// CjkFont says "CJK"
+// in the language the app shows.
+//
+// A setting row label for picking the Chinese, Japanese, and Korean prose
+// font family.
+func CjkFont() string { return In(i18n.Locale()).CjkFont() }
+
+// CjkFont says "CJK"
+// in the language of msgs.
+//
+// A setting row label for picking the Chinese, Japanese, and Korean prose
+// font family.
+func (msgs Messages) CjkFont() string {
+	return Catalog.Format(msgs.locale, "cjkFont", nil)
+}
+
+// CjkFontDescription says "Chinese, Japanese, and Korean prose. Follows Style and glyph forms below when unset."
+// in the language the app shows.
+func CjkFontDescription() string { return In(i18n.Locale()).CjkFontDescription() }
+
+// CjkFontDescription says "Chinese, Japanese, and Korean prose. Follows Style and glyph forms below when unset."
+// in the language of msgs.
+func (msgs Messages) CjkFontDescription() string {
+	return Catalog.Format(msgs.locale, "cjkFontDescription", nil)
+}
+
+// CodeFont says "Code"
+// in the language the app shows.
+//
+// A setting row label for picking the code and formula source font family.
+func CodeFont() string { return In(i18n.Locale()).CodeFont() }
+
+// CodeFont says "Code"
+// in the language of msgs.
+//
+// A setting row label for picking the code and formula source font family.
+func (msgs Messages) CodeFont() string {
+	return Catalog.Format(msgs.locale, "codeFont", nil)
+}
+
+// CodeFontDescription says "Inline code, code blocks, and formula source."
+// in the language the app shows.
+func CodeFontDescription() string { return In(i18n.Locale()).CodeFontDescription() }
+
+// CodeFontDescription says "Inline code, code blocks, and formula source."
+// in the language of msgs.
+func (msgs Messages) CodeFontDescription() string {
+	return Catalog.Format(msgs.locale, "codeFontDescription", nil)
 }
 
 // SystemDefault says "System Default"
 // in the language the app shows.
 //
-// Option in the font picker representing the platform's default serif or
-// sans-serif font matching Style.
+// Option in the font picker representing the platform's default serif,
+// sans-serif, or monospace font.
 func SystemDefault() string { return In(i18n.Locale()).SystemDefault() }
 
 // SystemDefault says "System Default"
 // in the language of msgs.
 //
-// Option in the font picker representing the platform's default serif or
-// sans-serif font matching Style.
+// Option in the font picker representing the platform's default serif,
+// sans-serif, or monospace font.
 func (msgs Messages) SystemDefault() string {
 	return Catalog.Format(msgs.locale, "systemDefault", nil)
 }
@@ -1030,17 +1082,33 @@ func (msgs Messages) SystemDefault() string {
 // SystemDefaultNote says "Uses system {fallback}"
 // in the language the app shows.
 //
-// Subtext under System Default showing the CSS/system fallback name (serif
-// or sans-serif).
+// Subtext under System Default showing the CSS/system fallback name (serif,
+// sans-serif, or monospace).
 func SystemDefaultNote(fallback string) string { return In(i18n.Locale()).SystemDefaultNote(fallback) }
 
 // SystemDefaultNote says "Uses system {fallback}"
 // in the language of msgs.
 //
-// Subtext under System Default showing the CSS/system fallback name (serif
-// or sans-serif).
+// Subtext under System Default showing the CSS/system fallback name (serif,
+// sans-serif, or monospace).
 func (msgs Messages) SystemDefaultNote(fallback string) string {
 	return Catalog.Format(msgs.locale, "systemDefaultNote", map[string]any{"fallback": fallback})
+}
+
+// PresetDefaultNote says "Uses {family}"
+// in the language the app shows.
+//
+// Subtext under the CJK picker's default option when a downloaded Noto CJK
+// preset face is active.
+func PresetDefaultNote(family string) string { return In(i18n.Locale()).PresetDefaultNote(family) }
+
+// PresetDefaultNote says "Uses {family}"
+// in the language of msgs.
+//
+// Subtext under the CJK picker's default option when a downloaded Noto CJK
+// preset face is active.
+func (msgs Messages) PresetDefaultNote(family string) string {
+	return Catalog.Format(msgs.locale, "presetDefaultNote", map[string]any{"family": family})
 }
 
 // SearchFonts says "Filter fonts…"
@@ -1104,15 +1172,43 @@ func (msgs Messages) FontBadgeMono() string {
 // TypefaceSample says "Sphinx of black quartz, judge my vow."
 // in the language the app shows.
 //
-// Short sample sentence shown in the Typeface specimen preview.
+// Short Latin sample sentence shown in the Typeface specimen preview.
 func TypefaceSample() string { return In(i18n.Locale()).TypefaceSample() }
 
 // TypefaceSample says "Sphinx of black quartz, judge my vow."
 // in the language of msgs.
 //
-// Short sample sentence shown in the Typeface specimen preview.
+// Short Latin sample sentence shown in the Typeface specimen preview.
 func (msgs Messages) TypefaceSample() string {
 	return Catalog.Format(msgs.locale, "typefaceSample", nil)
+}
+
+// TypefaceSampleCjk says "天地玄黄，宇宙洪荒。いろはにほへと。"
+// in the language the app shows.
+//
+// Short CJK sample sentence shown in the Typeface specimen preview.
+func TypefaceSampleCjk() string { return In(i18n.Locale()).TypefaceSampleCjk() }
+
+// TypefaceSampleCjk says "天地玄黄，宇宙洪荒。いろはにほへと。"
+// in the language of msgs.
+//
+// Short CJK sample sentence shown in the Typeface specimen preview.
+func (msgs Messages) TypefaceSampleCjk() string {
+	return Catalog.Format(msgs.locale, "typefaceSampleCjk", nil)
+}
+
+// TypefaceSampleCode says "const n = 0x1F; // 0O1lI"
+// in the language the app shows.
+//
+// Short code sample shown in the Typeface specimen preview.
+func TypefaceSampleCode() string { return In(i18n.Locale()).TypefaceSampleCode() }
+
+// TypefaceSampleCode says "const n = 0x1F; // 0O1lI"
+// in the language of msgs.
+//
+// Short code sample shown in the Typeface specimen preview.
+func (msgs Messages) TypefaceSampleCode() string {
+	return Catalog.Format(msgs.locale, "typefaceSampleCode", nil)
 }
 
 // LatinNoto says "Latin (Noto)"
