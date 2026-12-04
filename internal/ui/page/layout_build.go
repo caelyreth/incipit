@@ -125,6 +125,9 @@ func (lc *layoutCache) build(pres []*present.Presentation, hint []*unitLayout, d
 		u.gap, u.gapFrom = 0, [2]*present.Presentation{prev, p}
 		if prev != nil {
 			u.gap = lc.gapBetween(prev, p, th)
+			if lc.print != nil {
+				u.gap = lc.print.gap(prev, p, u.gap)
+			}
 			gap := u.gap
 			if key.in.size != 0 {
 				gap = key.in.gap
@@ -350,6 +353,9 @@ func (lc *layoutCache) layUnit(p *present.Presentation, comp *policy.Composition
 	u := &unitLayout{pres: p}
 	u.x = indentOf(p.Context, m)
 	width := max(m.Width-u.x, m.Body*4)
+	if lc.print != nil && !p.Object {
+		m = lc.print.text(p, th, m)
+	}
 	if p.Object {
 		for i, st := range p.Stops {
 			if st.Surface < 0 {
@@ -393,9 +399,13 @@ func (lc *layoutCache) layStack(u *unitLayout, p *present.Presentation, comp *po
 		shape := ui.TextShape{Width: w}
 		// A text unit on a panel, as a code block, keeps its lines whole:
 		// they run past the panel, which scrolls across them.
-		unwrapped := panel && !p.Object && !s.Card
+		// Printed, they wrap: paper does not scroll.
+		unwrapped := panel && !p.Object && !s.Card && lc.print == nil
 		if unwrapped {
 			shape.Width = 0
+		}
+		if lc.print != nil && !s.Card {
+			shape = lc.print.shape(p, shape)
 		}
 		sl := lc.laySurface(i, s, p, comp, th, m, shape)
 		sl.panel = panel && !s.Card
@@ -595,6 +605,10 @@ func (lc *layoutCache) laySurface(index int, s present.Surface, p *present.Prese
 	// A segment per item, and one more where the composition or suggestion cuts one.
 	sl.segs = make([]seg, 0, len(s.Flow.Items)+1)
 	for _, it := range s.Flow.Items {
+		if lc.print != nil && (it.Kind == present.GhostItem || it.Kind == present.HintItem) {
+			// Print has no notation: what it spells shows as what it makes.
+			continue
+		}
 		style := th.Resolve(it.Groups)
 		switch it.Kind {
 		case present.TextRun:

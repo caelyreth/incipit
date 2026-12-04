@@ -125,6 +125,9 @@ func (lc *layoutCache) layFigure(u *unitLayout, p *present.Presentation, comp *p
 	}
 	u.figure = &shape
 	fit := figureSize(shape, width, m)
+	if lc.print != nil {
+		fit = lc.print.figure(shape, width, m, len(p.Surfaces) > 0 && p.Node.Text() != "")
+	}
 	w, h := fit.w, fit.h
 	u.crop = fit.shown
 	x := float32(0)
@@ -142,8 +145,8 @@ func (lc *layoutCache) layFigure(u *unitLayout, p *present.Presentation, comp *p
 		sl.y = u.h + captionGap(m)
 		u.surfaces = append(u.surfaces, sl)
 		// A caption with text shows; an empty one only while the figure
-		// is held, to write in, and takes no room otherwise.
-		sl.shown = sl.open || sl.text != ""
+		// is held, to write in, and takes no room otherwise, as in print.
+		sl.shown = sl.open && lc.print == nil || sl.text != ""
 		if sl.shown {
 			u.h = sl.y + sl.h
 		}
@@ -348,8 +351,13 @@ func (el *Element) paintFigure(p *ui.Painter, u *unitLayout, ux, uy float32, now
 			bw, bh := bitmap.Size()
 			src = ui.Rect{W: float32(bw), H: float32(bh) * u.crop}
 		}
+		opts := ui.ImageOptions{Tint: ui.Color{R: 255, G: 255, B: 255, A: 255}.Alpha(alpha)}
 		p.Clip(box, radius, func() {
-			p.ImageRegion(bitmap, src, box, ui.ImageOptions{Tint: ui.Color{R: 255, G: 255, B: 255, A: 255}.Alpha(alpha)})
+			if el.print != nil {
+				printPicture(p, bitmap, box, opts)
+				return
+			}
+			p.ImageRegion(bitmap, src, box, opts)
 		})
 		p.Stroke(box, t.Prose.Subtle.Alpha(alpha), radius, 1)
 		if u.crop < 1 {

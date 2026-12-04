@@ -81,8 +81,12 @@ func (el *Element) paint(p *ui.Painter, r ui.Rect, focused bool) {
 			continue
 		}
 		ux := ox + u.x
+		if el.print != nil {
+			el.paintMarker(p, u, ux, uy)
+			el.paintQuotes(p, u, ox, uy)
+		}
 		// Quote bars, one per quote level.
-		for q := 0; q < u.pres.Context.Quotes; q++ {
+		for q := 0; q < u.pres.Context.Quotes && el.print == nil; q++ {
 			bx := ox + listIndent(u.pres.Context.Indent, m) + float32(q)*m.Indent + m.Indent*0.3
 			p.Fill(ui.Rect{X: bx, Y: uy - m.Gap/2, W: 2, H: u.h + m.Gap}, t.Prose.Subtle, 1)
 		}
@@ -276,6 +280,9 @@ func (el *Element) paintSurface(p *ui.Painter, s *surfaceLayout, ux, uy float32,
 		el.spanColors = append(el.spanColors, c)
 	}
 	paintTextColors(p, s.layout, sx, sy, el.Theme.Prose.Text, el.spanColors, el.textMoving)
+	if el.print != nil {
+		el.paintStrikes(p, s, sx, sy)
+	}
 	el.paintGhosts(p, s, sx, sy)
 	el.paintBoxes(p, s, sx, sy)
 	if panel && s.card && s.shown && s.cardFormula != 0 {

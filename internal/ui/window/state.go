@@ -21,6 +21,7 @@ import (
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 	"github.com/caelyreth/incipit/internal/ui/components"
 	"github.com/caelyreth/incipit/internal/ui/page"
+	"github.com/caelyreth/incipit/internal/ui/pdf"
 	"github.com/caelyreth/incipit/internal/ui/settings"
 	"github.com/caelyreth/incipit/internal/ui/shell"
 	"github.com/caelyreth/incipit/internal/ui/theme"
@@ -49,12 +50,16 @@ type AppState struct {
 	// exporting is the export its window shows, while it is open;
 	// exportDir is the folder last exported into this session,
 	// exportFrontMatter whether front matter was last asked for, and
-	// exportPDF whether PDF was.
+	// exportPDF whether PDF was; exportPage is the paper it is laid
+	// out on, none until an export is first opened, and exportColors the
+	// colors it is in.
 	exporting         *exportJob
 	exportWindow      *mygo.Window
 	exportDir         string
 	exportFrontMatter bool
 	exportPDF         bool
+	exportPage        pdf.Page
+	exportColors      exportColors
 	// menu is the application menu; recording stands its keys down while
 	// the settings record a shortcut (recordingKey) or the pill takes the
 	// keys pressed (pressingKey).

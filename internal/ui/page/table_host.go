@@ -26,6 +26,15 @@ func (tableKind) lay(lc *layoutCache, u *unitLayout, p *present.Presentation, co
 		stackKind{}.lay(lc, u, p, comp, th, m, width, in)
 		return
 	}
+	if over := tu.Table.Overflow(); lc.print != nil && over > 0 {
+		// Printed, a table wider than the column is set smaller, and what
+		// is still too wide for it narrower.
+		m.Body *= max(width/(width+over), printTableLeast)
+		tu, u.surfaces = table.Unit{}, nil
+		tm = tableMetrics(m)
+		tm.Fit = true
+		k.Lay(&tableLayouter{lc: lc, u: u, m: m}, &tu, p, comp, th, tm, width, in.table)
+	}
 	u.table = tu.Table
 	u.h = tu.H
 	u.box = tu.Box

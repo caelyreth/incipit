@@ -220,12 +220,15 @@ func (t *Layout) Rows() []float32                   { return t.rows }
 func (t *Layout) Columns() []float32                { return t.columns }
 func (t *Layout) Natural() []float32                { return t.natural }
 func (t *Layout) Overflow() float32                 { return t.overflow }
-func (t *Layout) Scroll() float32                   { return t.scroll }
-func (t *Layout) ColumnGap() ui.Rect                { return t.columnGap }
-func (t *Layout) Parts(box ui.Rect) []ui.Rect       { return t.parts(box) }
-func (t *Layout) In() In                            { return t.in }
-func (t *Layout) Furthest() (int, int, bool)        { return t.furthest() }
-func (t *Layout) GoneCount(axis int) int            { return len(t.gone[axis]) }
+
+// Header reports whether the first row heads the others.
+func (t *Layout) Header() bool                { return t.header }
+func (t *Layout) Scroll() float32             { return t.scroll }
+func (t *Layout) ColumnGap() ui.Rect          { return t.columnGap }
+func (t *Layout) Parts(box ui.Rect) []ui.Rect { return t.parts(box) }
+func (t *Layout) In() In                      { return t.in }
+func (t *Layout) Furthest() (int, int, bool)  { return t.furthest() }
+func (t *Layout) GoneCount(axis int) int      { return len(t.gone[axis]) }
 func (t *Layout) GoneRoom(axis, i int) (ui.Rect, float32) {
 	return t.gone[axis][i].room, t.gone[axis][i].alpha
 }
