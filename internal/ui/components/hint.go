@@ -49,49 +49,51 @@ func Hint(c *ui.Ctx, semantic theme.Theme, el ui.Handle, label, binding string, 
 		anchor = ui.AnchorOpts{Side: ui.AnchorTop, Align: ui.AnchorCenter, Offset: gap, Margin: 6}
 	}
 
-	trigRef := ui.UseRef(c)
-	st := ui.Use(c, func() *hintState {
-		return &hintState{
-			hovered: ui.NewState(false),
-			shown:   ui.NewState(false),
-		}
-	})
-	el = el.Ref(trigRef).OnHover(func(entered bool) {
-		st.hovered.Set(entered)
-		if !entered {
-			st.shown.Set(false)
-		}
-	})
-
-	ui.Scope(c, func(c *ui.Ctx) {
-		hovered := st.hovered.Get(c)
-		shown := st.shown.Get(c)
-
-		ui.After(c, hovered && !shown, theme.TooltipDelay, func() {
-			if st.hovered.Peek() {
-				st.shown.Set(true)
+	ui.Key(c, el.Key(), func() {
+		trigRef := ui.UseRef(c)
+		st := ui.Use(c, func() *hintState {
+			return &hintState{
+				hovered: ui.NewState(false),
+				shown:   ui.NewState(false),
+			}
+		})
+		el = el.Ref(trigRef).OnHover(func(entered bool) {
+			st.hovered.Set(entered)
+			if !entered {
+				st.shown.Set(false)
 			}
 		})
 
-		ui.Presence(c, shown, PopoverTransition(scale, true), func(c *ui.Ctx, ps ui.PresenceState) {
-			ElevatedSurface(
-				ui.Box(c).
-					AnchorTo(trigRef, anchor).
-					Portal(ui.PortalOpts{ZOrder: 200}).PassThrough().
-					PadXY(8*k, 4*k).
-					Shadow(ui.Shadow{OffsetY: 2 * k, Blur: 10 * k, Color: ui.RGBA(0, 0, 0, 0.14)}).
-					BindOpacity(ps.Progress).
-					Access(ui.Access{Role: input.RoleTooltip, Label: label}),
-				semantic, scale, PopoverElevation,
-			).Border(ui.Border{Width: 1, Color: semantic.Border.Variant}).
-				Body(func() {
-					ui.Row(c).Align(ui.AlignStart, ui.AlignCenter).Gap(8 * k).Body(func() {
-						CenteredLabel(c, label, theme.TextSmall, semantic.Text.Default)
-						if binding != "" {
-							CenteredLabel(c, binding, theme.TextSmall, semantic.Text.Muted)
-						}
+		ui.Scope(c, func(c *ui.Ctx) {
+			hovered := st.hovered.Get(c)
+			shown := st.shown.Get(c)
+
+			ui.After(c, hovered && !shown, theme.TooltipDelay, func() {
+				if st.hovered.Peek() {
+					st.shown.Set(true)
+				}
+			})
+
+			ui.Presence(c, shown, PopoverTransition(scale, true), func(c *ui.Ctx, ps ui.PresenceState) {
+				ElevatedSurface(
+					ui.Box(c).
+						AnchorTo(trigRef, anchor).
+						Portal(ui.PortalOpts{ZOrder: 200}).PassThrough().
+						PadXY(8*k, 4*k).
+						Shadow(ui.Shadow{OffsetY: 2 * k, Blur: 10 * k, Color: ui.RGBA(0, 0, 0, 0.14)}).
+						BindOpacity(ps.Progress).
+						Access(ui.Access{Role: input.RoleTooltip, Label: label}),
+					semantic, scale, PopoverElevation,
+				).Border(ui.Border{Width: 1, Color: semantic.Border.Variant}).
+					Body(func() {
+						ui.Row(c).Align(ui.AlignStart, ui.AlignCenter).Gap(8 * k).Body(func() {
+							CenteredLabel(c, label, theme.TextSmall, semantic.Text.Default)
+							if binding != "" {
+								CenteredLabel(c, binding, theme.TextSmall, semantic.Text.Muted)
+							}
+						})
 					})
-				})
+			})
 		})
 	})
 	return el

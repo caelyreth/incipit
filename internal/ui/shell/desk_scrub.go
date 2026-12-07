@@ -146,34 +146,36 @@ func (s *State) deskFoot(c *ui.Ctx, semantic theme.Theme, gutter float32, animat
 		bar = bar.Access(ui.Access{Role: input.RoleGroup, Label: locales.GoToSheet()}).
 			OnHover(s.hoverSetter(&s.desk.scrub.hovered))
 	} else {
-		bar = bar.OnPan(ui.PanOpts{
-			Slop:       4,
-			Cursor:     input.CursorPointer,
-			DragCursor: input.CursorGrabbing,
-			OnHover:    s.hoverSetter(&s.desk.scrub.hovered),
-			OnClick: func(ev *ui.InputEvent) {
-				if f > 0 {
-					s.scrubTo((ev.LocalX - components.Rim - pad) / f)
-				}
-			},
-			OnPan: func(ev *ui.PanEvent) {
-				switch ev.Phase {
-				case ui.PanStart:
-					s.desk.scrub.dragging = true
-					if ev.StepX != 0 && f > 0 {
-						s.stripAt(s.stripX() + ev.StepX/f)
-					}
-				case ui.PanMove:
-					if ev.StepX != 0 && f > 0 {
-						s.stripAt(s.stripX() + ev.StepX/f)
-					}
-				case ui.PanEnd, ui.PanCancel:
-					s.desk.scrub.dragging = false
+		ui.Key(c, "scrub-pan", func() {
+			bar = bar.OnPan(ui.PanOpts{
+				Slop:       4,
+				Cursor:     input.CursorPointer,
+				DragCursor: input.CursorGrabbing,
+				OnHover:    s.hoverSetter(&s.desk.scrub.hovered),
+				OnClick: func(ev *ui.InputEvent) {
 					if f > 0 {
-						s.settleStrip(s.stripX())
+						s.scrubTo((ev.LocalX - components.Rim - pad) / f)
 					}
-				}
-			},
+				},
+				OnPan: func(ev *ui.PanEvent) {
+					switch ev.Phase {
+					case ui.PanStart:
+						s.desk.scrub.dragging = true
+						if ev.StepX != 0 && f > 0 {
+							s.stripAt(s.stripX() + ev.StepX/f)
+						}
+					case ui.PanMove:
+						if ev.StepX != 0 && f > 0 {
+							s.stripAt(s.stripX() + ev.StepX/f)
+						}
+					case ui.PanEnd, ui.PanCancel:
+						s.desk.scrub.dragging = false
+						if f > 0 {
+							s.settleStrip(s.stripX())
+						}
+					}
+				},
+			})
 		})
 	}
 	target := float32(0)
