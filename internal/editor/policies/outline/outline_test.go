@@ -53,10 +53,11 @@ func TestThePolicySummaryMatchesADirectWalk(t *testing.T) {
 	_ = prog
 	store := policy.NewStore()
 	root, want := testPage()
-	if Summary == nil {
+	s := summary.Load()
+	if s == nil {
 		t.Fatal("the policy did not declare its page summary")
 	}
-	if got := policy.SummaryOf(store, Summary, root); !slices.Equal(got, want) {
+	if got := policy.SummaryOf(store, s, root); !slices.Equal(got, want) {
 		t.Fatalf("summary = %+v, want %+v", got, want)
 	}
 	if got := Page(store, root); !slices.Equal(got, want) {

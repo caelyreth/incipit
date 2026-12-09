@@ -38,10 +38,11 @@ func TestThePolicySummaryMatchesADirectCount(t *testing.T) {
 	_ = prog
 	store := policy.NewStore()
 	root := testPage()
-	if Summary == nil {
+	s := summary.Load()
+	if s == nil {
 		t.Fatal("the policy did not declare its page summary")
 	}
-	if got, want := policy.SummaryOf(store, Summary, root), CountsOf(root); got != want {
+	if got, want := policy.SummaryOf(store, s, root), CountsOf(root); got != want {
 		t.Fatalf("summary = %+v, direct = %+v", got, want)
 	}
 	if got := Page(store, root); got != CountsOf(root) {
