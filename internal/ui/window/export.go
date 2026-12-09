@@ -342,7 +342,7 @@ func isDir(path string) bool {
 func (a *AppState) openExportWindow() {
 	scale := a.Shell.Settings.UIFontSize / theme.DefaultUIFontSize
 	a.exporting.pictures = &page.Pictures{Read: a.readPicture, MaxSide: exportPreviewSide, Wake: a.invalidateExport}
-	view := ui.NewView(a.ensureRuntime(), a.exportView, ui.ViewOptions{})
+	view := ui.NewView(nil, a.exportView, ui.ViewOptions{})
 	window := etch.NewWindow(etch.WindowOptions{
 		Title:           locales.ExportTitle(a.exporting.name),
 		Width:           int(880 * scale),
@@ -352,7 +352,7 @@ func (a *AppState) openExportWindow() {
 		Parent:          a.mainWindow,
 		Modal:           true,
 		Content:         view.Content(),
-		BackgroundColor: colorHex(a.Shell.Settings.Semantic().Surface.Background.Paint()),
+		BackgroundColor: colorHex(a.Shell.Settings.Semantic().Surface.Background),
 	})
 	window.OnClose(func(e *etch.CloseEvent) {
 		if a.exportingBusy() {

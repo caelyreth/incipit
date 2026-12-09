@@ -37,6 +37,7 @@ type testAccessNode struct {
 
 type windowTester struct {
 	tv    *uitest.TestView
+	rev   *ui.State[uint64]
 	now   time.Time
 	ts    time.Duration
 	lastX float64
@@ -48,13 +49,16 @@ type windowTester struct {
 
 func newWindowTester(t testing.TB, build func(*ui.Ctx), w, h int) *windowTester {
 	t.Helper()
+	rev := ui.NewState[uint64](0)
 	wt := &windowTester{
+		rev: rev,
 		vpW: float64(w),
 		vpH: float64(h),
 		env: input.Env{Focused: true, Active: true},
 	}
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		wt.now = c.Now()
+		_ = rev.Get(c)
+		wt.now = time.Unix(0, 0).Add(c.Now())
 		build(c)
 	}, uitest.TestViewOptions{
 		Width:   w,
@@ -82,7 +86,7 @@ func (wt *windowTester) Close() {
 func (wt *windowTester) Now() time.Time { return wt.now }
 
 func (wt *windowTester) Frame() {
-	wt.tv.View.RequestFrame()
+	wt.rev.Touch()
 	wt.tv.StepFrame(16 * time.Millisecond)
 	wt.ts += 16 * time.Millisecond
 }
@@ -182,7 +186,7 @@ func (wt *windowTester) findExact(label string, allowGroup bool) (uitest.Node, b
 }
 
 func (wt *windowTester) Find(label string) (testRect, bool) {
-	wt.tv.View.RequestFrame()
+	wt.rev.Touch()
 	wt.tv.StepFrame(0)
 	n, ok := wt.findExact(label, true)
 	if !ok {
@@ -192,7 +196,7 @@ func (wt *windowTester) Find(label string) (testRect, bool) {
 }
 
 func (wt *windowTester) Click(label string) error {
-	wt.tv.View.RequestFrame()
+	wt.rev.Touch()
 	wt.tv.StepFrame(0)
 	if n, ok := wt.findExact(label, false); ok {
 		cx, cy := n.Center()

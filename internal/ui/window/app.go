@@ -15,8 +15,6 @@ import (
 	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/caelyreth/incipit/locales"
 	"github.com/ekesti/etch"
-	"github.com/ekesti/etch/gfx/paint"
-	"github.com/ekesti/etch/rt/engine"
 	syslocale "github.com/ekesti/etch/sys/locale"
 	"github.com/ekesti/etch/sys/menu"
 	"github.com/ekesti/etch/sys/paths"
@@ -224,13 +222,6 @@ func notebookBase(goos string) (string, error) {
 	return paths.Get(paths.Documents)
 }
 
-func (a *AppState) ensureRuntime() *engine.Runtime {
-	if a.rt == nil {
-		a.rt = engine.NewRuntime(engine.RuntimeOptions{})
-	}
-	return a.rt
-}
-
 // showMain brings the main window forward, opening it again when it was
 // closed.
 func (a *AppState) showMain() {
@@ -239,7 +230,7 @@ func (a *AppState) showMain() {
 		w.Focus()
 		return
 	}
-	view := ui.NewView(a.ensureRuntime(), a.View, ui.ViewOptions{})
+	view := ui.NewView(nil, a.View, ui.ViewOptions{})
 	window := etch.NewWindow(etch.WindowOptions{
 		Title:                "Incipit",
 		Width:                1260,
@@ -250,7 +241,7 @@ func (a *AppState) showMain() {
 		TrafficLightPosition: trafficLights(),
 		StateKey:             "incipit.main",
 		Content:              view.Content(),
-		BackgroundColor:      colorHex(a.Shell.Settings.Semantic().Surface.Background.Paint()),
+		BackgroundColor:      colorHex(a.Shell.Settings.Semantic().Surface.Background),
 	})
 	window.OnFocus(func() {
 		if a.themes.store != nil {
@@ -349,9 +340,14 @@ func MustRun() {
 	}
 }
 
-func colorHex(c paint.Color) string {
-	r := uint8(max(0, min(255, int(c.R*255+0.5))))
-	g := uint8(max(0, min(255, int(c.G*255+0.5))))
-	b := uint8(max(0, min(255, int(c.B*255+0.5))))
-	return fmt.Sprintf("#%02x%02x%02x", r, g, b)
+func colorHex(c ui.Color) string {
+	r, g, b := c.R, c.G, c.B
+	if c.A > 0 && c.A < 1 {
+		inv := 1 / c.A
+		r, g, b = r*inv, g*inv, b*inv
+	}
+	return fmt.Sprintf("#%02x%02x%02x",
+		uint8(max(0, min(255, int(r*255+0.5)))),
+		uint8(max(0, min(255, int(g*255+0.5)))),
+		uint8(max(0, min(255, int(b*255+0.5)))))
 }

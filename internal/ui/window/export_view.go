@@ -14,7 +14,6 @@ import (
 	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/caelyreth/incipit/locales"
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/svg"
 	"github.com/ekesti/etch/kit/control"
 	"github.com/ekesti/etch/sys/input"
@@ -68,10 +67,10 @@ func (a *AppState) exportView(c *ui.Ctx) {
 	}
 	// A window of its own, it takes the app's theme as the main window's
 	// view does: its UI size, its face and its colors, through a change.
-	semantic, changing := a.colors.At(a.Shell.Settings, c.Now())
-	if changing {
-		c.RequestFrame()
-	}
+	semantic, changing := a.colors.At(a.Shell.Settings, time.Unix(0, 0).Add(c.Now()))
+	ui.Key(c, "export-colors", func() {
+		ui.After(c, changing, time.Millisecond, a.bumpExport)
+	})
 	theme.Provide(c, a.Shell.Settings, semantic, func() {
 		components.Menus(c, semantic, a.Shell.Settings.DrawnMenus, func() {
 			m := newExportMetrics(c)
@@ -157,8 +156,8 @@ func (a *AppState) exportHeader(c *ui.Ctx, semantic theme.Theme, m exportMetrics
 		ui.Col(c).W(ui.Flex(1)).MinW(ui.Px(0)).Gap(theme.Space02.DIPs(m.scale)).Body(func() {
 			components.Headline(c, locales.ExportTitle(job.name), theme.HeadlineSmall, semantic.Text.Heading).
 				MaxLines(1).Access(ui.Access{Role: input.RoleHeading})
-			components.Label(c, a.exportSummary(job), theme.TextSmall, semantic.Text.Muted).
-				MaxLines(1).UpdateTextStyle(func(s *ui.TextStyle) { s.Features = "tnum" })
+			components.TabularLabel(c, a.exportSummary(job), theme.TextSmall, semantic.Text.Muted).
+				MaxLines(1)
 		})
 	})
 }
@@ -230,6 +229,7 @@ func (a *AppState) exportPlace(c *ui.Ctx, semantic theme.Theme, m exportMetrics,
 		m.Separator()
 		m.Item(locales.ChooseFolderEllipsis(), func() { a.chooseExportDir() })
 	}, func(c *ui.Ctx, h ui.Handle, opened bool, toggle func()) {
+		focused := ui.Use(c, func() *ui.State[bool] { return ui.NewState(false) })
 		button := h.
 			PreserveFocus().
 			Disabled(job.writing).
@@ -247,8 +247,14 @@ func (a *AppState) exportPlace(c *ui.Ctx, semantic theme.Theme, m exportMetrics,
 			if opened {
 				button = button.Bg(semantic.Surface.Inverse)
 			}
-			button = button.HoverBg(semantic.Element.Hover).
-				FocusBorder(ui.Border{Width: 1.5, Color: semantic.Border.Focused}).
+			bdr := ui.Border{Width: 1.5, Color: ui.Transparent}
+			if focused.Get(c) {
+				bdr = ui.Border{Width: 1.5, Color: semantic.Border.Focused}
+			}
+			button = button.Border(bdr).
+				Interactive(ui.Style{}.Bg(semantic.Element.Hover), components.HoverSpring(true)).
+				OnFocus(func(visible bool) { focused.Set(visible) }).
+				OnBlur(func() { focused.Set(false) }).
 				OnClick(func(*ui.InputEvent) { toggle() })
 		}
 		button = components.Hint(c, semantic, button, shownPath(job.dir), "", components.HintBelow)
@@ -301,12 +307,11 @@ func (a *AppState) exportRow(c *ui.Ctx, semantic theme.Theme, m exportMetrics, j
 			Pad(ui.PadTRBL(0, theme.Space08.DIPs(m.scale), 0, lead)).
 			Gap(theme.Space08.DIPs(m.scale)).
 			Align(ui.AlignStart, ui.AlignCenter).
-			Radius(m.inner).
-			LookTransition(components.LookSpec(true))
+			Radius(m.inner)
 		if chosen {
 			row = row.Bg(semantic.Surface.Chosen)
 		} else {
-			row = row.Bg(ui.Transparent).HoverBg(semantic.Element.Hover)
+			row = row.Bg(ui.Transparent).Interactive(ui.Style{}.Bg(semantic.Element.Hover), components.HoverSpring(true))
 		}
 		row.Body(func() {
 			components.Icon(c, fileIcon(f).SVG(), m.icon, fileInk(semantic, f)).Shrink(0)
@@ -318,8 +323,8 @@ func (a *AppState) exportRow(c *ui.Ctx, semantic theme.Theme, m exportMetrics, j
 				})
 				components.Hint(c, semantic, badge, locales.ExportRenamedHint(f.Wanted), "", components.HintAbove)
 			}
-			components.CenteredLabel(c, fileMeasure(*job.plan, f), theme.RowMeta, semantic.Text.Muted).
-				Shrink(0).UpdateTextStyle(func(s *ui.TextStyle) { s.Features = "tnum" })
+			components.TabularCenteredLabel(c, fileMeasure(*job.plan, f), theme.RowMeta, semantic.Text.Muted).
+				Shrink(0)
 		})
 	})
 }
@@ -363,8 +368,8 @@ func (a *AppState) exportPreview(c *ui.Ctx, semantic theme.Theme, m exportMetric
 			components.Icon(c, fileIcon(f).SVG(), m.icon, fileInk(semantic, f)).Shrink(0)
 			components.CenteredLabel(c, f.Path, theme.RowTitle, semantic.Text.Default).
 				Truncate(ui.TruncateStart).MinW(ui.Px(0)).W(ui.Flex(1))
-			components.CenteredLabel(c, fileMeasure(plan, f), theme.RowMeta, semantic.Text.Muted).
-				Shrink(0).UpdateTextStyle(func(s *ui.TextStyle) { s.Features = "tnum" })
+			components.TabularCenteredLabel(c, fileMeasure(plan, f), theme.RowMeta, semantic.Text.Muted).
+				Shrink(0)
 		})
 		switch f.Kind {
 		case export.KindSheet:
@@ -428,8 +433,9 @@ func previewText(c *ui.Ctx, semantic theme.Theme, m exportMetrics, plan export.P
 							Family:     theme.MonoFontFamily,
 							Size:       size * 0.9,
 							LineHeight: lineH / max(size*0.9, 1),
+							Features:   "tnum",
 						}).Fg(semantic.Text.Muted).W(ui.Px(gutter)).Shrink(0).
-							TextAlign(ui.TextAlignEnd).UpdateTextStyle(func(s *ui.TextStyle) { s.Features = "tnum" }).PassThrough()
+							TextAlign(ui.TextAlignEnd).PassThrough()
 						ui.Text(c, line, ui.TextStyle{
 							Family:     theme.MonoFontFamily,
 							Size:       size,
@@ -449,14 +455,14 @@ func previewText(c *ui.Ctx, semantic theme.Theme, m exportMetrics, plan export.P
 
 // previewPicture shows a picture as it will be copied, and its size.
 func previewPicture(c *ui.Ctx, semantic theme.Theme, m exportMetrics, job *exportJob, plan export.Plan, f export.File) {
-	bitmap, state := job.pictures.Picture(f.Media, c.Now())
+	bitmap, state := job.pictures.Picture(f.Media, time.Unix(0, 0).Add(c.Now()))
 	ui.Col(c).H(ui.Flex(1)).MinH(ui.Px(0)).PadAll(m.inset).Gap(m.gap).Body(func() {
 		ui.Box(c).H(ui.Flex(1)).MinH(ui.Px(0)).W(ui.Pct(1)).Radius(8*m.k).Bg(semantic.Surface.Inset).
 			Align(ui.AlignCenter, ui.AlignCenter).Clip(ui.ClipRounded).Body(func() {
 			switch {
 			case bitmap != nil:
-				if rt := c.Runtime(); rt != nil && rt.Images != nil {
-					if img, ok := bitmap.HandleFor(rt.Images); ok {
+				if res := c.Resources(); res.Images != nil {
+					if img, ok := bitmap.HandleFor(res.Images); ok {
 						ui.Image(c, img, ui.ImageOpts{Fit: ui.ImageFitContain}).Size(ui.Pct(1), ui.Pct(1))
 						break
 					}
@@ -470,7 +476,7 @@ func previewPicture(c *ui.Ctx, semantic theme.Theme, m exportMetrics, job *expor
 		})
 		note := locales.ExportPictureNote(components.Thousands(f.Picture.Width), components.Thousands(f.Picture.Height),
 			components.Bytes(plan.Size(f)))
-		components.Label(c, note, theme.TextSmall, semantic.Text.Muted).UpdateTextStyle(func(s *ui.TextStyle) { s.Features = "tnum" }).Shrink(0)
+		components.TabularLabel(c, note, theme.TextSmall, semantic.Text.Muted).Shrink(0)
 	})
 }
 
@@ -479,8 +485,8 @@ func previewTypeset(c *ui.Ctx, semantic theme.Theme, m exportMetrics, plan expor
 	ui.Col(c).H(ui.Flex(1)).W(ui.Pct(1)).MinW(ui.Px(0)).PadXY(m.inset, 0).Align(ui.AlignCenter, ui.AlignCenter).Gap(m.gap).Body(func() {
 		components.Icon(c, components.IconFileText.SVG(), 36*m.k, semantic.Icon.Muted).Shrink(0)
 		components.Label(c, f.Name(), theme.RowTitle, semantic.Text.Default).MaxW(ui.Pct(1)).MinW(ui.Px(0))
-		components.Label(c, locales.PagesCount(f.Pages)+" · "+components.Bytes(plan.Size(f)), theme.RowNote, semantic.Text.Muted).
-			MaxW(ui.Pct(1)).MinW(ui.Px(0)).UpdateTextStyle(func(s *ui.TextStyle) { s.Features = "tnum" })
+		components.TabularLabel(c, locales.PagesCount(f.Pages)+" · "+components.Bytes(plan.Size(f)), theme.RowNote, semantic.Text.Muted).
+			MaxW(ui.Pct(1)).MinW(ui.Px(0))
 	})
 }
 
@@ -498,8 +504,8 @@ func previewFolder(c *ui.Ctx, semantic theme.Theme, m exportMetrics, f export.Fi
 	ui.Col(c).H(ui.Flex(1)).W(ui.Pct(1)).MinW(ui.Px(0)).PadXY(m.inset, 0).Align(ui.AlignCenter, ui.AlignCenter).Gap(m.gap).Body(func() {
 		components.Icon(c, components.IconFolder.SVG(), 36*m.k, semantic.Icon.Muted).Shrink(0)
 		components.Label(c, f.Name(), theme.RowTitle, semantic.Text.Default).MaxW(ui.Pct(1)).MinW(ui.Px(0))
-		components.Label(c, strings.Join(parts, " · "), theme.RowNote, semantic.Text.Muted).
-			MaxW(ui.Pct(1)).MinW(ui.Px(0)).UpdateTextStyle(func(s *ui.TextStyle) { s.Features = "tnum" })
+		components.TabularLabel(c, strings.Join(parts, " · "), theme.RowNote, semantic.Text.Muted).
+			MaxW(ui.Pct(1)).MinW(ui.Px(0))
 	})
 }
 
@@ -534,13 +540,13 @@ func (a *AppState) exportFoot(c *ui.Ctx, semantic theme.Theme, m exportMetrics, 
 			case job.writing && job.plan != nil:
 				total := len(job.plan.Files)
 				exportProgressBar(c, semantic, float64(job.written)/float64(max(total, 1)), 140*m.k, 6*m.k)
-				components.Label(c, locales.ExportWriting(components.Thousands(job.written), components.Thousands(total)), theme.TextSmall, semantic.Text.Muted).
-					MaxLines(1).UpdateTextStyle(func(s *ui.TextStyle) { s.Features = "tnum" })
+				components.TabularLabel(c, locales.ExportWriting(components.Thousands(job.written), components.Thousands(total)), theme.TextSmall, semantic.Text.Muted).
+					MaxLines(1)
 			case job.writeErr != nil:
 				exportFailure(c, semantic, m, job.writeErr)
 			case job.plan != nil && job.planErr == nil:
-				components.Label(c, locales.ExportInto(len(job.plan.Files), shownPath(job.dir)), theme.TextSmall,
-					semantic.Text.Muted).MaxLines(1).Truncate(ui.TruncateMiddle).MinW(ui.Px(0)).UpdateTextStyle(func(s *ui.TextStyle) { s.Features = "tnum" })
+				components.TabularLabel(c, locales.ExportInto(len(job.plan.Files), shownPath(job.dir)), theme.TextSmall,
+					semantic.Text.Muted).MaxLines(1).Truncate(ui.TruncateMiddle).MinW(ui.Px(0))
 			}
 		})
 		components.Button{Key: "cancel", Label: locales.Cancel(), Style: components.SubtleButton,
@@ -572,26 +578,26 @@ func exportProgressBar(c *ui.Ctx, semantic theme.Theme, frac float64, width, hei
 }
 
 func exportSpinner(c *ui.Ctx, semantic theme.Theme, size float32) {
-	c.RequestFrame()
-	phase := float32(c.Now().Sub(time.Time{}).Seconds() * 2 * math.Pi)
-	ui.Box(c).Size(ui.Px(size), ui.Px(size)).Shrink(0).Draw(func(p *paint.Painter, r geom.RectF) {
+	spinRef := ui.UseRef(c)
+	ui.Box(c).Ref(spinRef).Size(ui.Px(size), ui.Px(size)).Shrink(0).Draw(func(p *ui.Canvas, r geom.RectF) {
+		phase := float32(p.Now().Seconds() * 2 * math.Pi)
 		cx := float32(r.X + r.W/2)
 		cy := float32(r.Y + r.H/2)
 		rad := float32(min(r.W, r.H))*0.5 - 1.5
 		if rad <= 0 {
 			return
 		}
-		var track paint.PathBuilder
+		var track svg.PathBuilder
 		addArc(&track, cx, cy, rad, 0, 2*math.Pi)
-		p.StrokePath(track.Commands(), 1.5, semantic.Border.Variant.Paint())
-		var arc paint.PathBuilder
+		p.StrokePath(svg.WrapPath(track.Commands()), svg.StrokeStyle{Width: 1.5}, semantic.Border.Variant)
+		var arc svg.PathBuilder
 		addArc(&arc, cx, cy, rad, phase, phase+math.Pi*1.1)
-		_ = svg.CapRound
-		p.StrokePath(arc.Commands(), 1.5, semantic.Text.Muted.Paint())
+		p.StrokePath(svg.WrapPath(arc.Commands()), svg.StrokeStyle{Width: 1.5, Cap: svg.CapRound}, semantic.Text.Muted)
+		spinRef.RequestDraw()
 	})
 }
 
-func addArc(pb *paint.PathBuilder, cx, cy, r, start, end float32) {
+func addArc(pb *svg.PathBuilder, cx, cy, r, start, end float32) {
 	const steps = 20
 	for i := 0; i <= steps; i++ {
 		a := start + (end-start)*float32(i)/steps

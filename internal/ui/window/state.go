@@ -24,7 +24,6 @@ import (
 	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/caelyreth/incipit/locales"
 	"github.com/ekesti/etch"
-	rtengine "github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/sys/menu"
 	systheme "github.com/ekesti/etch/sys/theme"
@@ -46,7 +45,6 @@ type AppState struct {
 	// and go through putSession and dropSession.
 	sessionsRev uint64
 	projected   *projections
-	rt          *rtengine.Runtime
 	mainView    *ui.View
 	mainWindow  *etch.Window
 	// exporting is the export its window shows, while it is open;
@@ -312,13 +310,15 @@ func (a *AppState) sheetView(c *ui.Ctx, open shell.Page, frame shell.SheetFrame)
 	if !ok || !isColumn {
 		return
 	}
-	semantic, moving := a.sheetTheme(session, open.ID, c.Now())
-	if moving {
-		c.RequestFrame()
-	}
+	semantic, moving := a.sheetTheme(session, open.ID, time.Unix(0, 0).Add(c.Now()))
+	ui.Key(c, "sheet-theme-"+open.Column, func() {
+		ui.After(c, moving, time.Millisecond, a.bump)
+	})
 	var boxRef *ui.Ref
+	var prevFocusWithin *bool
 	ui.Key(c, open.Column, func() {
 		boxRef = ui.UseRef(c)
+		prevFocusWithin = ui.Use(c, func() *bool { return new(bool) })
 		box := ui.Col(c).
 			Ref(boxRef).
 			Access(ui.Access{Role: input.RoleGroup, Label: locales.Page()}).
@@ -349,7 +349,12 @@ func (a *AppState) sheetView(c *ui.Ctx, open shell.Page, frame shell.SheetFrame)
 			})
 		})
 	})
-	if front, ok := a.Workspace.Front(); boxRef != nil && boxRef.FocusWithin() && (!ok || front != col) {
+	focusWithin := boxRef != nil && boxRef.FocusWithin()
+	wasFocusWithin := prevFocusWithin != nil && *prevFocusWithin
+	if prevFocusWithin != nil {
+		*prevFocusWithin = focusWithin
+	}
+	if front, ok := a.Workspace.Front(); focusWithin && !wasFocusWithin && (!ok || front != col) {
 		if err := a.Workspace.Focus(col); err != nil {
 			a.fail(locales.CouldntGoToSheet(), err)
 			return
@@ -596,7 +601,7 @@ func (a *AppState) showAppearance() {
 		a.colors.Jump(target)
 	}
 	if window := a.mainWindow; window != nil && !window.IsDestroyed() {
-		_ = window.SetBackgroundColor(colorHex(target.Surface.Background.Paint()))
+		_ = window.SetBackgroundColor(colorHex(target.Surface.Background))
 	}
 	a.redraw()
 	a.refreshAppearance()
@@ -698,7 +703,7 @@ func (a *AppState) bump() {
 		return
 	}
 	if st := a.rev.Load(); st != nil {
-		st.Set(st.Peek() + 1)
+		st.Touch()
 	}
 }
 
@@ -718,7 +723,7 @@ func (a *AppState) bumpExport() {
 		return
 	}
 	if st := a.exportRev.Load(); st != nil {
-		st.Set(st.Peek() + 1)
+		st.Touch()
 	}
 }
 
@@ -729,7 +734,7 @@ func (a *AppState) View(c *ui.Ctx) {
 	}
 	a.stateRev().Get(c)
 	a.refreshEditorChrome()
-	semantic, _ := a.colors.At(a.Shell.Settings, c.Now())
+	semantic, _ := a.colors.At(a.Shell.Settings, time.Unix(0, 0).Add(c.Now()))
 	animate := components.MotionEnabled(c, a.Shell.Appearance.Motion)
 	inSettings := a.Shell.InSettings() && !a.Shell.OnDesk()
 	if inSettings {

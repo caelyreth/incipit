@@ -7,7 +7,6 @@ import (
 	"github.com/caelyreth/incipit/internal/ui/components"
 	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/caelyreth/incipit/locales"
-	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -37,7 +36,7 @@ func (n *NoticeCenter) View(c *ui.Ctx, semantic theme.Theme, animate bool, botto
 		Body(func() {
 			ui.Scope(c, func(c *ui.Ctx) {
 				n.stateRev().Get(c)
-				now := c.Now()
+				now := time.Unix(0, 0).Add(c.Now())
 				nextDelay, nextTimerKey, snapshot := n.stepEntries(now, animate)
 
 				if nextTimerKey != "" {
@@ -67,7 +66,7 @@ func (n *NoticeCenter) View(c *ui.Ctx, semantic theme.Theme, animate bool, botto
 									return
 								}
 								ui.Presence(c, !entry.exiting, noticeTransition(animate), func(c *ui.Ctx, ps ui.PresenceState) {
-									noticeToastCard(c, n, entry, semantic, scale, animate, ps.Entering, ps.Progress)
+									noticeToastCard(c, n, entry, semantic, scale, animate, !ps.Exiting, ps.Progress)
 								})
 							})
 						}
@@ -170,8 +169,10 @@ func noticeToastCard(
 		Align(ui.AlignStart, ui.AlignStart).
 		Gap(theme.Space08.DIPs(scale)).
 		Pad(ui.PadTRBL(theme.Space12.DIPs(scale), theme.Space08.DIPs(scale), theme.Space12.DIPs(scale), theme.Space12.DIPs(scale))).
-		LayoutTransition(ui.LayoutTransitionOpts{Spring: toastSpring}).
 		Access(ui.Access{Role: input.RoleAlert, Label: shown.Title})
+	if animate {
+		root = root.FLIP(windowFLIPKey(fmt.Sprintf("notice-%s-%d", entry.id, entry.seq)), toastSpring)
+	}
 
 	if animate {
 		scaleVal := ui.Lerp(c, 0.96, 1, progress)
@@ -208,7 +209,7 @@ func noticeToastCard(
 						if shown.OnAction != nil {
 							shown.OnAction()
 						}
-						n.closeNow(entry.id, animate, c.Now())
+						n.closeNow(entry.id, animate, time.Unix(0, 0).Add(c.Now()))
 						n.bump()
 					},
 				}.View(c, semantic)
@@ -223,7 +224,7 @@ func noticeToastCard(
 			IconSize: 14 * k,
 			Animate:  animate,
 			Action: func() {
-				n.closeNow(entry.id, animate, c.Now())
+				n.closeNow(entry.id, animate, time.Unix(0, 0).Add(c.Now()))
 				n.bump()
 			},
 		}.View(c, semantic).Shrink(0)
@@ -232,8 +233,20 @@ func noticeToastCard(
 
 // noticeTransition brings a toast up into its place and lets it fade where it
 // stood; without motion they come and go at once.
-func noticeTransition(animate bool) motion.TransitionSpec {
-	return components.PopoverTransition(0, animate)
+func noticeTransition(animate bool) ui.PresenceSpec {
+	return components.PopoverPresence(0, animate)
+}
+
+func windowFLIPKey(key string) uint64 {
+	var h uint64 = 14695981039346656037
+	for i := 0; i < len(key); i++ {
+		h ^= uint64(key[i])
+		h *= 1099511628211
+	}
+	if h == 0 {
+		return 1
+	}
+	return h
 }
 
 func (k NoticeKind) icon() components.IconName {

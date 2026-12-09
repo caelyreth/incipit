@@ -11,7 +11,6 @@ import (
 	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/caelyreth/incipit/locales"
 	"github.com/ekesti/etch"
-	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/sys/dialog"
 	sysshell "github.com/ekesti/etch/sys/shell"
 	systheme "github.com/ekesti/etch/sys/theme"
@@ -37,7 +36,6 @@ const (
 func welcome(defaultRoot, userData string, lost *onboarding.Lost, opened func(*AppState)) {
 	var window *etch.Window
 	var view *ui.View
-	rt := engine.NewRuntime(engine.RuntimeOptions{})
 	wakeWindow := func() {
 		if window != nil && !window.IsDestroyed() {
 			window.Invalidate()
@@ -124,7 +122,7 @@ func welcome(defaultRoot, userData string, lost *onboarding.Lost, opened func(*A
 			systheme.SetSource(themeSource(choice))
 			settings := theme.DefaultSettings()
 			settings.Appearance = theme.Appearance(choice.Resolved(systheme.IsDark()))
-			_ = window.SetBackgroundColor(colorHex(settings.Semantic().Surface.Background.Paint()))
+			_ = window.SetBackgroundColor(colorHex(settings.Semantic().Surface.Background))
 		},
 		FinishAsync: func(result onboarding.Result, done func(error)) {
 			go func() {
@@ -145,7 +143,6 @@ func welcome(defaultRoot, userData string, lost *onboarding.Lost, opened func(*A
 					return
 				}
 				etch.RunOnMain(func() {
-					app.rt = rt
 					done(nil)
 					for _, change := range result.Changes {
 						app.Settings.Apply(change)
@@ -165,7 +162,7 @@ func welcome(defaultRoot, userData string, lost *onboarding.Lost, opened func(*A
 	systheme.SetSource(themeSource(first))
 	settings := theme.DefaultSettings()
 	settings.Appearance = theme.Appearance(first)
-	view = ui.NewView(rt, state.View, ui.ViewOptions{})
+	view = ui.NewView(nil, state.View, ui.ViewOptions{})
 	window = etch.NewWindow(etch.WindowOptions{
 		Title:                locales.OnboardingTitle(),
 		Width:                onboardingWidth,
@@ -175,7 +172,7 @@ func welcome(defaultRoot, userData string, lost *onboarding.Lost, opened func(*A
 		TitleBarStyle:        etch.TitleBarHidden,
 		TrafficLightPosition: trafficLights(),
 		Content:              view.Content(),
-		BackgroundColor:      colorHex(settings.Semantic().Surface.Background.Paint()),
+		BackgroundColor:      colorHex(settings.Semantic().Surface.Background),
 	})
 	second = sysshell.OnSecondInstance(func([]string, string) {
 		if !window.IsDestroyed() {
