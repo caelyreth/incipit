@@ -88,7 +88,6 @@ func (s *State) captureLine(c *ui.Ctx, semantic theme.Theme, line captureLine) {
 		slot.live = line.Live
 		slot.canceling = false
 		slot.cancel = line.Cancel
-		v := c.View()
 		capRef := ui.UseRef(c)
 
 		capH := ui.Row(c).
@@ -108,7 +107,7 @@ func (s *State) captureLine(c *ui.Ctx, semantic theme.Theme, line captureLine) {
 					if slot.live && !slot.canceling && slot.cancel != nil {
 						slot.canceling = true
 						slot.cancel()
-						v.RequestFrame()
+						s.bump()
 					}
 				},
 			}).Input(ui.Input{
@@ -141,7 +140,7 @@ func (s *State) captureLine(c *ui.Ctx, semantic theme.Theme, line captureLine) {
 						}
 					}
 					ev.StopPropagation()
-					v.RequestFrame()
+					s.bump()
 				},
 			})
 			if !slot.wasLive || !capRef.IsFocused() {
@@ -172,7 +171,6 @@ func (s *State) captureLine(c *ui.Ctx, semantic theme.Theme, line captureLine) {
 // captureTrailing is the end of the line: what the keys can do now, and the
 // buttons that do the rest.
 func (s *State) captureTrailing(c *ui.Ctx, semantic theme.Theme, state string, line captureLine) {
-	v := c.View()
 	// The end keeps its size; the message before it is what gives way.
 	hint := func(text string) {
 		// Set in from the edge as far as a button's words are.
@@ -188,7 +186,7 @@ func (s *State) captureTrailing(c *ui.Ctx, semantic theme.Theme, state string, l
 			Action: func() {
 				if line.Live && action != nil {
 					action()
-					v.RequestFrame()
+					s.bump()
 				}
 			},
 		}.View(c, semantic).PreserveFocus().Shrink(0)

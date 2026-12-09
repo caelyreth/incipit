@@ -305,7 +305,6 @@ func (s *State) themePickerPanel(
 	pad := theme.Space08.DIPs(scale)
 	controls := theme.DefaultControls.Scaled(scale)
 	animate := s.motion(c)
-	v := c.View()
 
 	if s.themePicker.scroll == nil {
 		s.themePicker.scroll = ui.NewScrollState()
@@ -319,29 +318,29 @@ func (s *State) themePickerPanel(
 	pickActive := func() {
 		s.pickActiveTheme(dark, items)
 		pop.Close()
-		v.RequestFrame()
+		s.bump()
 	}
 
 	panel := components.ElevatedSurface(pop.Handle, semantic, scale, components.PopoverElevation).
 		W(ui.Px(320 * k)).MaxW(ui.Pct(1)).PadAll(pad).
-		BindOpacity(pop.Presence.Progress).
+		BindOpacity(pop.State.Progress).
 		Access(ui.Access{Role: input.RoleDialog, Label: label}).
 		OnKeyDown(func(ev *ui.InputEvent) {
 			switch ev.Key {
 			case input.KeyDown:
 				if len(items) > 0 {
 					s.themePicker.active = (s.themePicker.active + 1) % len(items)
-					revSt.Set(revSt.Peek() + 1)
+					revSt.Touch()
 				}
 				ev.StopPropagation()
-				v.RequestFrame()
+				s.bump()
 			case input.KeyUp:
 				if len(items) > 0 {
 					s.themePicker.active = (s.themePicker.active - 1 + len(items)) % len(items)
-					revSt.Set(revSt.Peek() + 1)
+					revSt.Touch()
 				}
 				ev.StopPropagation()
-				v.RequestFrame()
+				s.bump()
 			case input.KeyEnter:
 				pickActive()
 				ev.StopPropagation()
@@ -362,8 +361,8 @@ func (s *State) themePickerPanel(
 				Submit:      pickActive,
 				Changed: func() {
 					s.themePicker.active = 0
-					revSt.Set(revSt.Peek() + 1)
-					v.RequestFrame()
+					revSt.Touch()
+					s.bump()
 				},
 			}.View(c, semantic)
 
@@ -399,7 +398,6 @@ func (s *State) themePickerOption(
 	animate bool,
 ) {
 	scale := s.Theme.UIFontSize
-	v := c.View()
 	ui.Key(c, item.entry.Spec.ID, func() {
 		ui.Row(c).W(ui.Pct(1)).MinW(ui.Px(0)).
 			Align(ui.AlignStart, ui.AlignCenter).Gap(theme.Space04.DIPs(scale)).Body(func() {
@@ -407,7 +405,7 @@ func (s *State) themePickerOption(
 				s.chooseThemeScheme(dark, item.entry.Spec.ID)
 				s.themePicker.open = false
 				pop.Close()
-				v.RequestFrame()
+				s.bump()
 			}
 			states := input.AccessFocusable
 			if item.selected {
@@ -432,7 +430,6 @@ func (s *State) themePickerOption(
 			PadXY(theme.Space08.DIPs(scale), theme.Space04.DIPs(scale)).
 			Gap(theme.Space08.DIPs(scale)).Align(ui.AlignStart, ui.AlignCenter).
 			Radius(controls.Radius).
-			LookTransition(components.LookSpec(animate)).
 			OnClick(func(*ui.InputEvent) { activate() })
 
 		switch {
@@ -441,7 +438,7 @@ func (s *State) themePickerOption(
 		case highlighted:
 			row = row.Bg(semantic.GhostElement.Hover)
 		default:
-			row = row.HoverBg(semantic.GhostElement.Hover)
+			row = row.Interactive(ui.Style{}.Bg(semantic.GhostElement.Hover), components.HoverSpring(animate))
 		}
 
 		row.Body(func() {
@@ -478,7 +475,7 @@ func (s *State) themePickerOption(
 					s.themePicker.open = false
 					pop.Close()
 					s.RemoveTheme(id)
-					v.RequestFrame()
+					s.bump()
 				},
 			}.View(c, semantic)
 		}

@@ -136,7 +136,6 @@ func (s *State) changedKeys(c *ui.Ctx, semantic theme.Theme) {
 	scale := s.Theme.UIFontSize
 	inset := theme.Space16.DIPs(scale)
 	changed := s.customized()
-	v := c.View()
 	ui.Wrap(c).W(ui.Pct(1)).MinW(ui.Px(0)).Align(ui.AlignStart, ui.AlignCenter).Gap(theme.Space08.DIPs(scale)).
 		Pad(ui.PadTRBL(theme.Space12.DIPs(scale), inset, theme.Space12.DIPs(scale), inset)).Body(func() {
 		components.Label(c, locales.ResetKeysDescription(), theme.TextSmall, semantic.Text.Muted).
@@ -148,7 +147,7 @@ func (s *State) changedKeys(c *ui.Ctx, semantic theme.Theme) {
 				for _, command := range changed {
 					s.apply(appsettings.ResetBinding(command))
 				}
-				v.RequestFrame()
+				s.bump()
 			},
 		}.View(c, semantic)
 	})
@@ -172,7 +171,6 @@ func (s *State) shortcutRow(
 	start := inset + indent
 	host := "row-" + string(shortcut.Command)
 	recording := s.keyEditing == shortcut.Command && s.keyHost == host
-	v := c.View()
 	ui.Key(c, shortcut.Command, func() {
 		hovered := ui.Use(c, func() *bool { return new(bool) })
 		hoverTarget := float32(0)
@@ -184,7 +182,7 @@ func (s *State) shortcutRow(
 			Shrink(0).W(ui.Pct(1)).MinW(ui.Px(0)).
 			OnHover(func(entered bool) {
 				*hovered = entered
-				v.RequestFrame()
+				s.bump()
 			})
 
 		swap := func(key string, grow float32, content func()) {
@@ -196,7 +194,7 @@ func (s *State) shortcutRow(
 					part = part.Shrink(0)
 				}
 				if animate {
-					part = part.LayoutTransition(ui.LayoutTransitionOpts{Spring: components.Settle(components.MotionNormal)})
+					part = part.FLIP(settingsFLIPKey(string(shortcut.Command)+"/"+key), components.Settle(components.MotionNormal))
 				}
 				part.Body(content)
 			})
@@ -253,7 +251,6 @@ func (s *State) shortcutActions(
 ) {
 	animate := s.motion(c)
 	command := shortcut.Command
-	v := c.View()
 	ui.Row(c).Align(ui.AlignStart, ui.AlignCenter).Gap(theme.Space02.DIPs(s.Theme.UIFontSize)).Body(func() {
 		if len(shortcut.Bindings) > 0 {
 			components.IconButton{
@@ -263,7 +260,7 @@ func (s *State) shortcutActions(
 				IconColor: semantic.Icon.Muted,
 				Action: func() {
 					s.apply(appsettings.Unbind(command))
-					v.RequestFrame()
+					s.bump()
 				},
 			}.View(c, semantic).Opacity(hover)
 		}
@@ -275,7 +272,7 @@ func (s *State) shortcutActions(
 				IconColor: semantic.Icon.Muted,
 				Action: func() {
 					s.apply(appsettings.ResetBinding(command))
-					v.RequestFrame()
+					s.bump()
 				},
 			}.View(c, semantic)
 		}
@@ -288,7 +285,6 @@ func (s *State) shortcutKeys(c *ui.Ctx, semantic theme.Theme, shortcut appsettin
 	scale := s.Theme.UIFontSize
 	metrics := theme.DefaultControls.Scaled(scale)
 	animate := s.motion(c)
-	v := c.View()
 	tkey := triggerKey(host, shortcut.Command)
 	btnRef := ui.UseRef(c)
 	// The keys draw their own ring, the one a key in a sentence draws, for
@@ -297,7 +293,7 @@ func (s *State) shortcutKeys(c *ui.Ctx, semantic theme.Theme, shortcut appsettin
 
 	activate := func() {
 		s.startRecording(shortcut.Command, host)
-		v.RequestFrame()
+		s.bump()
 	}
 
 	button := ui.Row(c).
@@ -322,11 +318,9 @@ func (s *State) shortcutKeys(c *ui.Ctx, semantic theme.Theme, shortcut appsettin
 		PadXY(theme.Space04.DIPs(scale), 0).
 		Radius(metrics.Radius).
 		Border(ui.Border{Width: 1, Color: semantic.Border.Focused.WithAlpha(ring)}).
-		HoverBg(semantic.GhostElement.Hover).
-		PressBg(semantic.GhostElement.Selected).
-		LookTransition(components.LookSpec(animate)).
-		OnFocus(func(bool) { v.RequestFrame() }).
-		OnBlur(func() { v.RequestFrame() }).
+		Interactive(ui.Style{}.Bg(semantic.GhostElement.Hover), components.HoverSpring(animate)).
+		OnFocus(func(bool) { s.bump() }).
+		OnBlur(func() { s.bump() }).
 		OnClick(func(*ui.InputEvent) { activate() }).
 		OnKeyDown(func(ev *ui.InputEvent) {
 			if ev.Key == input.KeyEnter || ev.Key == input.KeySpace {
@@ -335,7 +329,7 @@ func (s *State) shortcutKeys(c *ui.Ctx, semantic theme.Theme, shortcut appsettin
 			}
 		})
 	if animate {
-		button = button.LayoutTransition(ui.LayoutTransitionOpts{Spring: components.Settle(components.MotionNormal)})
+		button = button.FLIP(settingsFLIPKey("keys-"+tkey), components.Settle(components.MotionNormal))
 	}
 	button.Body(func() {
 		if len(shortcut.Bindings) == 0 {
@@ -416,8 +410,7 @@ func (s *State) policyBadge(c *ui.Ctx, semantic theme.Theme, shortcut appsetting
 		}).
 		Focusable().Cursor(input.CursorPointer).
 		Bg(semantic.Surface.Inset).
-		HoverBg(components.Blend(semantic.Surface.Inset, semantic.Accent.Hint, 1)).
-		LookTransition(components.LookSpec(animate)).
+		Interactive(ui.Style{}.Bg(components.Blend(semantic.Surface.Inset, semantic.Accent.Hint, 1)), components.HoverSpring(animate)).
 		OnClick(func(*ui.InputEvent) { activate() }).
 		OnKeyDown(func(ev *ui.InputEvent) {
 			if ev.Key == input.KeyEnter || ev.Key == input.KeySpace {
@@ -433,6 +426,18 @@ func (s *State) policyBadge(c *ui.Ctx, semantic theme.Theme, shortcut appsetting
 // recordShortcut assigns chord to command, unless another action holds it
 // or the system keeps it: then the recording stays open and its line says
 // so, for the person to replace, try another chord or give up.
+func settingsFLIPKey(key string) uint64 {
+	var h uint64 = 14695981039346656037
+	for i := 0; i < len(key); i++ {
+		h ^= uint64(key[i])
+		h *= 1099511628211
+	}
+	if h == 0 {
+		return 1
+	}
+	return h
+}
+
 func (s *State) recordShortcut(command keymap.CommandID, chord keymap.Chord) {
 	if s.Reserved != nil {
 		if label, reserved := s.Reserved(chord); reserved {

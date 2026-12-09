@@ -79,6 +79,7 @@ func (s *State) appendSections(out []Section, category appsettings.Category, que
 // SectionView draws the section id as the words find it: its category
 // and title over its rows, or nothing where the words no longer find it.
 func (s *State) SectionView(c *ui.Ctx, semantic theme.Theme, id, words string) {
+	s.stateRev().Get(c)
 	// A recording begun or ended while building, as a capture that lost
 	// the keyboard, is told before the frame ends.
 	defer s.reportRecording()

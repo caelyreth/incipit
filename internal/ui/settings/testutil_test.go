@@ -17,12 +17,17 @@ import (
 )
 
 type settingsTester struct {
-	tv *uitest.TestView
+	tv  *uitest.TestView
+	rev *ui.State[uint64]
 }
 
 func newTester(t testing.TB, build func(*ui.Ctx), w, h int) *settingsTester {
 	t.Helper()
-	tv, err := uitest.NewTestView(build, uitest.TestViewOptions{
+	rev := ui.NewState[uint64](0)
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		_ = rev.Get(c)
+		build(c)
+	}, uitest.TestViewOptions{
 		Width:   w,
 		Height:  h,
 		Scale:   1,
@@ -31,7 +36,7 @@ func newTester(t testing.TB, build func(*ui.Ctx), w, h int) *settingsTester {
 	if err != nil {
 		t.Fatalf("uitest.NewTestView: %v", err)
 	}
-	st := &settingsTester{tv: tv}
+	st := &settingsTester{tv: tv, rev: rev}
 	t.Cleanup(st.Close)
 	return st
 }
@@ -44,7 +49,7 @@ func (st *settingsTester) Close() {
 }
 
 func (st *settingsTester) Frame() {
-	st.tv.View.RequestFrame()
+	st.rev.Touch()
 	st.tv.StepFrame(16 * time.Millisecond)
 }
 
@@ -64,7 +69,7 @@ func (st *settingsTester) Advance(d time.Duration) {
 }
 
 func (st *settingsTester) Click(label string) error {
-	st.tv.View.RequestFrame()
+	st.rev.Touch()
 	st.tv.StepFrame(0)
 	if n, ok := st.findExact(label); ok {
 		st.tv.Click(n)

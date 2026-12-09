@@ -9,7 +9,6 @@ import (
 	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/caelyreth/incipit/locales"
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
@@ -131,8 +130,8 @@ type keyCap struct {
 // a wider one for a word.
 func layoutCaps(c *ui.Ctx, labels []string, style text.Style, geometry chipGeometry) ([]keyCap, float32) {
 	sys := text.Shared()
-	if c != nil && c.Runtime() != nil && c.Runtime().Text != nil {
-		sys = c.Runtime().Text
+	if c != nil && c.TextSystem() != nil {
+		sys = c.TextSystem()
 	}
 	caps := make([]keyCap, 0, len(labels))
 	x := float32(0)
@@ -180,7 +179,6 @@ func (s *State) keyChip(
 	key := strings.Join(labels, "\x00")
 	tkey := triggerKey(host, command)
 	recordingNow := s.keyEditing == command && s.keyHost == host
-	v := c.View()
 
 	chipRef := ui.UseRef(c)
 	var ring float32
@@ -240,7 +238,7 @@ func (s *State) keyChip(
 		activate := func() {
 			if editable {
 				s.startRecording(command, host)
-				v.RequestFrame()
+				s.bump()
 			}
 		}
 
@@ -252,10 +250,10 @@ func (s *State) keyChip(
 				Cursor(input.CursorPointer).
 				OnHover(func(entered bool) {
 					st.hovered = entered
-					v.RequestFrame()
+					s.bump()
 				}).
-				OnFocus(func(bool) { v.RequestFrame() }).
-				OnBlur(func() { v.RequestFrame() }).
+				OnFocus(func(bool) { s.bump() }).
+				OnBlur(func() { s.bump() }).
 				OnClick(func(*ui.InputEvent) { activate() }).
 				OnKeyDown(func(ev *ui.InputEvent) {
 					if ev.Key == input.KeyEnter || ev.Key == input.KeySpace {
@@ -294,7 +292,7 @@ func (s *State) keyChip(
 		out, in := swapGlyphs(swap)
 	lift := components.UIOpticalLift(c, geometry.glyph)
 
-	chipH.Draw(func(p *paint.Painter, r geom.RectF) {
+	chipH.Draw(func(p *ui.Canvas, r geom.RectF) {
 		x0 := float32(r.X) + geometry.margin
 		top := float32(r.Y) + (float32(r.H)-geometry.cap)/2
 		for index := range max(len(shown), len(leaving)) {
@@ -310,15 +308,11 @@ func (s *State) keyChip(
 			capRect := geom.RectF{X: float64(x0 + x), Y: float64(top), W: float64(w), H: float64(geometry.cap)}
 			// A cap coming or going is only as solid as it is wide.
 			solid := min(1, 2*w/geometry.cap)
-			p.FillRoundedRect(capRect, geometry.radius, face.WithAlpha(face.A*solid).Paint())
+			p.FillRoundedRect(capRect, [4]float32{geometry.radius, geometry.radius, geometry.radius, geometry.radius}, face.WithAlpha(face.A*solid))
 			if unbound && leaving == nil {
 				components.DashedOutline(p, capRect, geometry.radius, 1, edge)
 			} else {
-				p.Border(capRect, paint.BorderStyle{
-					Width: 1,
-					Radii: paint.Radii(geometry.radius),
-					Color: edge.WithAlpha(edge.A * solid).Paint(),
-				})
+				p.Border(capRect, [4]float32{geometry.radius, geometry.radius, geometry.radius, geometry.radius}, 1, edge.WithAlpha(edge.A*solid))
 			}
 			drawCapGlyph := func(capItem keyCap, alpha float32) {
 				if capItem.layout == nil || alpha <= 0 {
@@ -326,9 +320,9 @@ func (s *State) keyChip(
 				}
 				gx := float32(capRect.X) + (float32(capRect.W)-capItem.ink)/2
 				gy := float32(capRect.Y) + (float32(capRect.H)-capItem.layout.Height)/2 - lift
-				p.Text(paint.PtF{X: gx, Y: gy}, capItem.layout, ink.WithAlpha(ink.A*alpha).Paint())
+				p.DrawText(gx, gy, capItem.layout, ink.WithAlpha(ink.A*alpha))
 			}
-			p.PushRoundedClip(capRect, paint.Radii(geometry.radius))
+			p.PushRoundedClip(capRect, [4]float32{geometry.radius, geometry.radius, geometry.radius, geometry.radius})
 			if leaving == nil {
 				drawCapGlyph(now, 1)
 			} else {

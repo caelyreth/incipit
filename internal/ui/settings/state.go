@@ -4,6 +4,8 @@
 package settings
 
 import (
+	"sync/atomic"
+
 	"github.com/caelyreth/incipit/internal/app/keymap"
 	appsettings "github.com/caelyreth/incipit/internal/app/settings"
 	"github.com/caelyreth/incipit/internal/app/themes"
@@ -87,6 +89,7 @@ type State struct {
 	fontPicker  fontPickerState
 	themePicker themePickerState
 	backupsOpen bool
+	rev         atomic.Pointer[ui.State[uint64]]
 }
 
 // BackupOption describes one verified notebook backup selectable in Settings.
@@ -116,6 +119,26 @@ func (s *State) apply(change appsettings.Change) {
 
 func (s *State) motion(c *ui.Ctx) bool {
 	return s != nil && components.MotionEnabled(c, s.Animate)
+}
+
+func (s *State) stateRev() *ui.State[uint64] {
+	if st := s.rev.Load(); st != nil {
+		return st
+	}
+	st := ui.NewState(uint64(0))
+	if s.rev.CompareAndSwap(nil, st) {
+		return st
+	}
+	return s.rev.Load()
+}
+
+func (s *State) bump() {
+	if s == nil {
+		return
+	}
+	if st := s.rev.Load(); st != nil {
+		st.Touch()
+	}
 }
 
 func mixColor(a, b ui.Color, t float32) ui.Color {

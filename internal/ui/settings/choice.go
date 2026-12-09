@@ -28,7 +28,6 @@ func (s *State) choiceView(c *ui.Ctx, semantic theme.Theme, o choiceOption) {
 	pad := theme.Space16.DIPs(scale)
 	inner := theme.Space08.DIPs(scale)
 	animate := s.motion(c)
-	v := c.View()
 	ui.Key(c, o.key, func() {
 		ui.Col(c).W(ui.Pct(1)).MinW(ui.Px(0)).Body(func() {
 			ui.Row(c).W(ui.Pct(1)).MinW(ui.Px(0)).Align(ui.AlignStart, ui.AlignCenter).Gap(inner).
@@ -40,10 +39,15 @@ func (s *State) choiceView(c *ui.Ctx, semantic theme.Theme, o choiceOption) {
 				activate := func() {
 					if !o.chosen && o.choose != nil {
 						o.choose()
-						v.RequestFrame()
+						s.bump()
 					}
 				}
 				hovered := ui.Use(c, func() *bool { return new(bool) })
+				focused := ui.Use(c, func() *ui.State[bool] { return ui.NewState(false) })
+				bdrCol := ui.Transparent
+				if focused.Get(c) {
+					bdrCol = semantic.Border.Focused
+				}
 				option := ui.Row(c).
 					Focusable().
 					PreserveFocus().
@@ -65,12 +69,12 @@ func (s *State) choiceView(c *ui.Ctx, semantic theme.Theme, o choiceOption) {
 					Align(ui.AlignStart, ui.AlignCenter).Gap(theme.Space12.DIPs(scale)).
 					PadAll(inner).
 					Radius(theme.DefaultControls.Scaled(scale).Radius).
-					Border(ui.Border{Width: 1.5, Color: ui.Transparent}).
-					FocusBorder(ui.Border{Width: 1.5, Color: semantic.Border.Focused}).
-					LookTransition(components.LookSpec(animate)).
+					Border(ui.Border{Width: 1.5, Color: bdrCol}).
+					OnFocus(func(visible bool) { focused.Set(visible) }).
+					OnBlur(func() { focused.Set(false) }).
 					OnHover(func(entered bool) {
 						*hovered = entered
-						v.RequestFrame()
+						s.bump()
 					}).
 					OnClick(func(*ui.InputEvent) {
 						activate()
@@ -82,7 +86,7 @@ func (s *State) choiceView(c *ui.Ctx, semantic theme.Theme, o choiceOption) {
 						}
 					})
 				if !o.chosen {
-					option = option.HoverBg(semantic.GhostElement.Hover).PressBg(semantic.GhostElement.Selected)
+					option = option.Interactive(ui.Style{}.Bg(semantic.GhostElement.Hover), components.HoverSpring(animate))
 				}
 				option.Body(func() {
 					if o.mark != nil {

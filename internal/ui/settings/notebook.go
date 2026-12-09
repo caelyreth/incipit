@@ -26,6 +26,16 @@ func choicePopoverTrigger(c *ui.Ctx, h ui.Handle, semantic theme.Theme, label st
 	if selected {
 		press = components.Blend(hover, semantic.Text.Muted, 0.35)
 	}
+	focused := ui.Use(c, func() *ui.State[bool] { return ui.NewState(false) })
+	pressed := ui.Use(c, func() *ui.State[bool] { return ui.NewState(false) })
+	bg := rest
+	if pressed.Get(c) {
+		bg = press
+	}
+	bdr := ui.Border{Width: 1, Color: ui.Transparent}
+	if focused.Get(c) {
+		bdr = ui.Border{Width: 1.5, Color: semantic.Border.Focused}
+	}
 	return h.
 		PreserveFocus().
 		H(ui.Px(metrics.Height)).
@@ -34,12 +44,16 @@ func choicePopoverTrigger(c *ui.Ctx, h ui.Handle, semantic theme.Theme, label st
 		Gap(theme.Space04.DIPs(scale)).
 		Align(ui.AlignStart, ui.AlignCenter).
 		Radius(metrics.Radius).
-		Border(ui.Border{Width: 1, Color: ui.Transparent}).
-		Bg(rest).
-		HoverBg(hover).
-		PressBg(press).
-		FocusBorder(ui.Border{Width: 1.5, Color: semantic.Border.Focused}).
-		LookTransition(components.LookSpec(animate)).
+		Border(bdr).
+		Bg(bg).
+		Interactive(ui.Style{}.Bg(hover), components.HoverSpring(animate)).
+		OnFocus(func(visible bool) { focused.Set(visible) }).
+		OnBlur(func() { focused.Set(false) }).
+		Input(ui.Input{
+			OnPointerDown:   func(_ *ui.InputEvent) { pressed.Set(true) },
+			OnPointerUp:     func(_ *ui.InputEvent) { pressed.Set(false) },
+			OnPointerCancel: func(_ *ui.InputEvent) { pressed.Set(false) },
+		}).
 		Body(func() {
 			components.CenteredLabel(c, label, theme.TextSmall, ink).Shrink(0)
 			components.Icon(c, components.IconChevronDown.SVG(), 12*k, chevron)
@@ -201,11 +215,10 @@ func (s *State) backupsPanel(c *ui.Ctx, semantic theme.Theme, pop overlay.Popove
 	pad := theme.Space08.DIPs(scale)
 	controls := theme.DefaultControls.Scaled(scale)
 	animate := s.motion(c)
-	v := c.View()
 
 	panel := components.ElevatedSurface(pop.Handle, semantic, scale, components.PopoverElevation).
 		W(ui.Px(320 * k)).MaxW(ui.Pct(1)).PadAll(pad).
-		BindOpacity(pop.Presence.Progress).
+		BindOpacity(pop.State.Progress).
 		Access(ui.Access{Role: input.RoleDialog, Label: locales.NotebookBackups()})
 
 	panel.Body(func() {
@@ -220,7 +233,7 @@ func (s *State) backupsPanel(c *ui.Ctx, semantic theme.Theme, pop overlay.Popove
 						if s.RestoreBackup != nil {
 							s.RestoreBackup(option)
 						}
-						v.RequestFrame()
+						s.bump()
 					}
 					var row ui.Handle
 					ui.Key(c, i, func() {
@@ -243,9 +256,7 @@ func (s *State) backupsPanel(c *ui.Ctx, semantic theme.Theme, pop overlay.Popove
 						PadXY(theme.Space08.DIPs(scale), theme.Space04.DIPs(scale)).
 						Gap(theme.Space08.DIPs(scale)).Align(ui.AlignStart, ui.AlignCenter).
 						Radius(controls.Radius).
-						HoverBg(semantic.GhostElement.Hover).
-						PressBg(semantic.GhostElement.Selected).
-						LookTransition(components.LookSpec(animate)).
+						Interactive(ui.Style{}.Bg(semantic.GhostElement.Hover), components.HoverSpring(animate)).
 						OnClick(func(*ui.InputEvent) { activate() })
 					row.Body(func() {
 						components.Label(c, option.Date, theme.TextSmall, semantic.Text.Default).

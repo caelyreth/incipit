@@ -260,7 +260,6 @@ func (s *State) fontPickerPanel(
 	pad := theme.Space08.DIPs(scale)
 	controls := theme.DefaultControls.Scaled(scale)
 	animate := s.motion(c)
-	v := c.View()
 
 	if s.fontPicker.scroll == nil {
 		s.fontPicker.scroll = ui.NewScrollState()
@@ -278,29 +277,29 @@ func (s *State) fontPickerPanel(
 		s.chooseCustomFont(picked.family)
 		s.fontPicker.open = false
 		pop.Close()
-		v.RequestFrame()
+		s.bump()
 	}
 
 	panel := components.ElevatedSurface(pop.Handle, semantic, scale, components.PopoverElevation).
 		W(ui.Px(310 * k)).MaxW(ui.Pct(1)).PadAll(pad).
-		BindOpacity(pop.Presence.Progress).
+		BindOpacity(pop.State.Progress).
 		Access(ui.Access{Role: input.RoleDialog, Label: locales.ProseFont()}).
 		OnKeyDown(func(ev *ui.InputEvent) {
 			switch ev.Key {
 			case input.KeyDown:
 				if len(items) > 0 {
 					s.fontPicker.active = (s.fontPicker.active + 1) % len(items)
-					revSt.Set(revSt.Peek() + 1)
+					revSt.Touch()
 				}
 				ev.StopPropagation()
-				v.RequestFrame()
+				s.bump()
 			case input.KeyUp:
 				if len(items) > 0 {
 					s.fontPicker.active = (s.fontPicker.active - 1 + len(items)) % len(items)
-					revSt.Set(revSt.Peek() + 1)
+					revSt.Touch()
 				}
 				ev.StopPropagation()
-				v.RequestFrame()
+				s.bump()
 			case input.KeyEnter:
 				pickActive()
 				ev.StopPropagation()
@@ -321,8 +320,8 @@ func (s *State) fontPickerPanel(
 				Submit:      pickActive,
 				Changed: func() {
 					s.fontPicker.active = 0
-					revSt.Set(revSt.Peek() + 1)
-					v.RequestFrame()
+					revSt.Touch()
+					s.bump()
 				},
 			}.View(c, semantic)
 
@@ -357,12 +356,11 @@ func (s *State) fontPickerOption(
 	animate bool,
 ) {
 	scale := s.Theme.UIFontSize
-	v := c.View()
 	activate := func() {
 		s.chooseCustomFont(item.family)
 		s.fontPicker.open = false
 		pop.Close()
-		v.RequestFrame()
+		s.bump()
 	}
 	states := input.AccessFocusable
 	if item.selected {
@@ -388,7 +386,6 @@ func (s *State) fontPickerOption(
 		PadXY(theme.Space08.DIPs(scale), theme.Space04.DIPs(scale)).
 		Gap(theme.Space08.DIPs(scale)).Align(ui.AlignStart, ui.AlignCenter).
 		Radius(controls.Radius).
-		LookTransition(components.LookSpec(animate)).
 		OnClick(func(*ui.InputEvent) { activate() })
 
 	switch {
@@ -397,7 +394,7 @@ func (s *State) fontPickerOption(
 	case highlighted:
 		row = row.Bg(semantic.GhostElement.Hover)
 	default:
-		row = row.HoverBg(semantic.GhostElement.Hover)
+		row = row.Interactive(ui.Style{}.Bg(semantic.GhostElement.Hover), components.HoverSpring(animate))
 	}
 
 	row.Body(func() {
