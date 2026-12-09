@@ -16,7 +16,7 @@ import (
 	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/caelyreth/incipit/locales"
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/paint"
+	"github.com/ekesti/etch/gfx/svg"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
@@ -83,12 +83,12 @@ func (s *State) welcome(c *ui.Ctx, semantic theme.Theme, m metrics, animate bool
 	ui.Col(c).W(ui.Pct(1)).H(ui.Flex(1)).Align(ui.AlignCenter, ui.AlignCenter).Gap(0).Body(func() {
 		drawn := s.inkAfter(now, 120*time.Millisecond, 1100*time.Millisecond, animate)
 		if drawn < 1 {
-			c.RequestFrame()
+			s.needAnim = true
 		}
 		height := markHeight * m.k
 		mark := ui.Box(c).Size(ui.Px(height*components.BrandAspect()), ui.Px(height)).
 			Access(ui.Access{Role: input.RoleImage, Label: locales.OnboardingTitle()})
-		mark.Draw(func(p *paint.Painter, r geom.RectF) {
+		mark.Draw(func(p *ui.Canvas, r geom.RectF) {
 			s.mark.Paint(p, r, semantic.Text.Heading, drawn)
 		})
 		s.enter(c, ui.Box(c).Pad(ui.Edge{Top: 28 * m.k}).Body(func() {
@@ -444,11 +444,14 @@ func (s *State) foot(c *ui.Ctx, semantic theme.Theme, m metrics, animate bool, s
 	pages := s.counted()
 	at := slices.Index(pages, s.at)
 	count := locales.OnboardingStep(fmt.Sprint(at+1), fmt.Sprint(len(pages)))
-	grow := func(el ui.Handle) ui.Handle {
+	grow := func(key string, el ui.Handle) ui.Handle {
 		if shown < 1 {
 			el.Scale(0.86 + 0.14*shown)
 		}
-		return el.LayoutTransition(ui.LayoutTransitionOpts{Spring: footTransition(animate)})
+		if animate {
+			return el.FLIP(onboardingFLIPKey(key), footTransition(animate))
+		}
+		return el
 	}
 	row := ui.Row(c).W(ui.Pct(1)).Align(ui.AlignStart, ui.AlignCenter).Gap(16*m.k).Pad(ui.Edge{Top: 20 * m.k})
 	if shown < 1 {
@@ -460,28 +463,33 @@ func (s *State) foot(c *ui.Ctx, semantic theme.Theme, m metrics, animate bool, s
 			Access(ui.Access{Role: input.RoleImage, Label: count})
 		ring := float32(at)
 		ring = components.Follow(c, "foot-ring", ring, components.MotionScene, animate)
-		track.Draw(func(p *paint.Painter, r geom.RectF) {
+		track.Draw(func(p *ui.Canvas, r geom.RectF) {
 			cy := float32(r.Y) + float32(r.H)/2
 			x0 := float32(r.X) + 8*m.k
-			p.FillRect(geom.RectF{X: float64(x0), Y: float64(cy - 0.5), W: float64(step * float32(len(pages)-1)), H: 1}, semantic.Text.Muted.WithAlpha(0.3).Paint())
+			p.FillRect(geom.RectF{X: float64(x0), Y: float64(cy - 0.5), W: float64(step * float32(len(pages)-1)), H: 1}, semantic.Text.Muted.WithAlpha(0.3))
 			for i := range pages {
 				ink, d := semantic.Text.Muted.WithAlpha(0.5), 5*m.k
 				if i <= at {
 					ink, d = semantic.Text.Heading, 6*m.k
 				}
-				var dot paint.PathBuilder
+				var dot svg.PathBuilder
 				dot.Circle(x0+step*float32(i), cy, d/2)
-				p.FillPath(dot.Commands(), paint.FillNonZero, ink.Paint())
+				p.FillPath(svg.WrapPath(dot.Commands()), svg.FillNonZero, ink)
 			}
 			x := x0 + step*ring
 			components.InkRing(p, geom.RectF{X: float64(x - 6*m.k), Y: float64(cy - 6*m.k), W: float64(12 * m.k), H: float64(12 * m.k)},
 				semantic.Accent.Foreground, 1.6*m.k, float32(at), 1)
 		})
-		components.Label(c, count, theme.TextSmall, semantic.Text.Muted).UpdateTextStyle(func(s *ui.TextStyle) { s.Features = "tnum" })
+		ui.Text(c, count, text.Style{
+			Family:     theme.UIFontFamily,
+			Size:       theme.TextSmall.Size(m.scale),
+			LineHeight: theme.TextSmall.LineHeight(m.scale) / max(theme.TextSmall.Size(m.scale), 1),
+			Features:   "tnum",
+		}).Fg(semantic.Text.Muted)
 		ui.Box(c).W(ui.Flex(1))
 		// The way on comes up with the first page counted, and as its words
 		// change, each button grows or shrinks to them.
-		grow(components.Button{Key: "back", Label: locales.Back(), Style: components.SubtleButton, Disabled: s.finishing, Animate: animate,
+		grow("back", components.Button{Key: "back", Label: locales.Back(), Style: components.SubtleButton, Disabled: s.finishing, Animate: animate,
 			Shortcut: escapeKey, Action: func() { s.turn(-1) }}.View(c, semantic))
 		label := locales.OnboardingContinue()
 		if s.at == pageDone {
@@ -491,7 +499,7 @@ func (s *State) foot(c *ui.Ctx, semantic theme.Theme, m metrics, animate bool, s
 				label = locales.OnboardingStart()
 			}
 		}
-		grow(components.Button{Key: "continue", Label: label, Style: components.PrimaryButton, Disabled: s.finishing, Animate: animate,
+		grow("continue", components.Button{Key: "continue", Label: label, Style: components.PrimaryButton, Disabled: s.finishing, Animate: animate,
 			Shortcut: returnKey, Action: s.next}.View(c, semantic))
 	})
 }
@@ -503,4 +511,16 @@ func footTransition(animate bool) ui.SpringSpec {
 		return ui.SpringSpec{Instant: true}
 	}
 	return components.Settle(components.MotionPanel)
+}
+
+func onboardingFLIPKey(key string) uint64 {
+	var h uint64 = 14695981039346656037
+	for i := 0; i < len(key); i++ {
+		h ^= uint64(key[i])
+		h *= 1099511628211
+	}
+	if h == 0 {
+		return 1
+	}
+	return h
 }

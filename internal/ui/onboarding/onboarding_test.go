@@ -25,12 +25,17 @@ type onboardingRect struct {
 }
 
 type onboardingTester struct {
-	tv *uitest.TestView
+	tv  *uitest.TestView
+	rev *ui.State[uint64]
 }
 
 func newOnboardingTester(t *testing.T, build func(*ui.Ctx), still bool) *onboardingTester {
 	t.Helper()
-	tv, err := uitest.NewTestView(build, uitest.TestViewOptions{
+	rev := ui.NewState[uint64](0)
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		_ = rev.Get(c)
+		build(c)
+	}, uitest.TestViewOptions{
 		Width:   1200,
 		Height:  820,
 		Scale:   1,
@@ -46,11 +51,11 @@ func newOnboardingTester(t *testing.T, build func(*ui.Ctx), still bool) *onboard
 		Preferences: input.Preferences{ReduceMotion: still},
 	}, input.EnvFocused|input.EnvActive|input.EnvPreferences)
 	t.Cleanup(tv.Close)
-	return &onboardingTester{tv: tv}
+	return &onboardingTester{tv: tv, rev: rev}
 }
 
 func (ot *onboardingTester) Frame() {
-	ot.tv.View.RequestFrame()
+	ot.rev.Touch()
 	ot.tv.StepFrame(16 * time.Millisecond)
 }
 
@@ -101,7 +106,7 @@ func (ot *onboardingTester) findExact(label string) (uitest.Node, bool) {
 }
 
 func (ot *onboardingTester) Find(label string) (onboardingRect, bool) {
-	ot.tv.View.RequestFrame()
+	ot.rev.Touch()
 	ot.tv.StepFrame(0)
 	n, ok := ot.findExact(label)
 	if !ok {
@@ -112,13 +117,13 @@ func (ot *onboardingTester) Find(label string) (onboardingRect, bool) {
 }
 
 func (ot *onboardingTester) HasText(s string) bool {
-	ot.tv.View.RequestFrame()
+	ot.rev.Touch()
 	ot.tv.StepFrame(0)
 	return len(ot.tv.FindAllByText(s)) > 0
 }
 
 func (ot *onboardingTester) Click(label string) error {
-	ot.tv.View.RequestFrame()
+	ot.rev.Touch()
 	ot.tv.StepFrame(0)
 	n, ok := ot.findExact(label)
 	if !ok {
@@ -129,7 +134,7 @@ func (ot *onboardingTester) Click(label string) error {
 }
 
 func (ot *onboardingTester) RightClick(label string) error {
-	ot.tv.View.RequestFrame()
+	ot.rev.Touch()
 	ot.tv.StepFrame(0)
 	n, ok := ot.findExact(label)
 	if !ok {
@@ -406,7 +411,7 @@ func TestBackAnimationTriggersAfterIdle(t *testing.T) {
 		t.Fatalf("expected pageWelcome after Back, got %s", w.at.name())
 	}
 	// Click already stepped the first frame of the Back transition, anchoring s.turned.
-	frameNow := w.tester.tv.View.FrameNow()
+	frameNow := time.Unix(0, 0).Add(w.tester.tv.View.Now())
 	if !w.turned.Equal(frameNow) {
 		t.Fatalf("expected s.turned (%v) to anchor to current frame time (%v)", w.turned, frameNow)
 	}
@@ -418,7 +423,7 @@ func TestBackAnimationTriggersAfterIdle(t *testing.T) {
 	}
 	// After a short advance, the animation progresses smoothly rather than finishing immediately.
 	w.tester.Advance(200 * time.Millisecond)
-	laterNow := w.tester.tv.View.FrameNow()
+	laterNow := time.Unix(0, 0).Add(w.tester.tv.View.Now())
 	if got := w.inkAfter(laterNow, 120*time.Millisecond, 1100*time.Millisecond, true); got <= 0 || got >= 1 {
 		t.Fatalf("expected inkAfter after 200ms to be mid-transition in (0,1), got %v", got)
 	}

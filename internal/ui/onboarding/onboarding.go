@@ -114,8 +114,9 @@ type State struct {
 	finishing   bool
 	// trial is the field's card the menus are tried on, made as the Mac's
 	// page first shows.
-	trial *shell.Trial
-	rev   atomic.Pointer[ui.State[uint64]]
+	trial    *shell.Trial
+	rev      atomic.Pointer[ui.State[uint64]]
+	needAnim bool
 }
 
 // New starts the walkthrough with the notebook in defaultRoot.
@@ -328,7 +329,7 @@ func (s *State) bump() {
 		return
 	}
 	if st := s.rev.Load(); st != nil {
-		st.Set(st.Peek() + 1)
+		st.Touch()
 	}
 }
 
@@ -336,7 +337,8 @@ func (s *State) bump() {
 // at its foot. Anywhere nothing answers the pointer, it moves the window.
 func (s *State) View(c *ui.Ctx) {
 	s.stateRev().Get(c)
-	now := c.Now()
+	s.needAnim = false
+	now := time.Unix(0, 0).Add(c.Now())
 	if s.started.IsZero() {
 		s.started = now
 	}
@@ -354,7 +356,7 @@ func (s *State) View(c *ui.Ctx) {
 	}
 	semantic, changing := s.colors.At(settings, now)
 	if changing {
-		c.RequestFrame()
+		s.needAnim = true
 	}
 
 	theme.Provide(c, settings, semantic, func() {
@@ -409,6 +411,9 @@ func (s *State) View(c *ui.Ctx) {
 			})
 		})
 	})
+	ui.Key(c, "anim-next", func() {
+		ui.After(c, s.needAnim, time.Millisecond, s.bump)
+	})
 }
 
 // entering is how far an element of the page shown has come in, from 0
@@ -425,9 +430,9 @@ func (s *State) entering(now time.Time, order int, animate bool) float32 {
 // enter has el come in at order: rising and clearing as it arrives, from
 // the side the page turned from.
 func (s *State) enter(c *ui.Ctx, el ui.Handle, order int, animate bool) ui.Handle {
-	k := s.entering(c.Now(), order, animate)
+	k := s.entering(time.Unix(0, 0).Add(c.Now()), order, animate)
 	if k < 1 {
-		c.RequestFrame()
+		s.needAnim = true
 		dir := float32(1)
 		if s.index(s.at) < s.index(s.from) {
 			dir = -1
