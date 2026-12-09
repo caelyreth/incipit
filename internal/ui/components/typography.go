@@ -9,8 +9,23 @@ import (
 	"github.com/ekesti/etch/ui"
 )
 
-// WithTextOrigin calls draw at (x, y) on p.
-func WithTextOrigin(_ VectorPainter, _ float32, x, y float32, _ bool, draw func(x, y float32)) {
+// WithTextOrigin preserves subpixel translation across moving text lines so
+// animated draws glide smoothly without per-glyph pixel-snapping jitter.
+func WithTextOrigin(p VectorPainter, scale float32, x, y float32, moving bool, draw func(x, y float32)) {
+	if moving && p != nil {
+		if scale <= 0 {
+			scale = 1
+		}
+		ix := float32(math.Floor(float64(x*scale))) / scale
+		iy := float32(math.Floor(float64(y*scale))) / scale
+		fx, fy := x-ix, y-iy
+		if fx != 0 || fy != 0 {
+			p.PushTranslate(fx, fy)
+			defer p.PopTransform()
+			draw(ix, iy)
+			return
+		}
+	}
 	draw(x, y)
 }
 
