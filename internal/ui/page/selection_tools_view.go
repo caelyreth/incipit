@@ -1,13 +1,14 @@
 package page
 
 import (
+	"time"
+
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 	"github.com/caelyreth/incipit/internal/ui/components"
 	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/caelyreth/incipit/locales"
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/text"
-	rtmotion "github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/ui"
 )
 
@@ -42,11 +43,7 @@ func (el *Element) selectionToolsView(c *ui.Ctx, pl *pageLayout, focused bool) {
 	t := &el.tools
 	r, wait, ok := el.toolsAnchor(c, pl, focused)
 	ui.Key(c, "tools-rest", func() {
-		ui.After(c, wait > 0, wait, func() {
-			if v := el.view; v != nil {
-				v.RequestFrame()
-			}
-		})
+		ui.After(c, wait > 0, wait, el.wake)
 	})
 	t.shown = ok
 	if !ok {
@@ -54,7 +51,7 @@ func (el *Element) selectionToolsView(c *ui.Ctx, pl *pageLayout, focused bool) {
 	} else {
 		// The page stands where this frame's paint will step it, at the
 		// frame's time, so the track moves with the text as it glides.
-		el.stepViewport(c.Now(), el.animate)
+		el.stepViewport(time.Unix(0, 0).Add(c.Now()), el.animate)
 	}
 	cache := ui.Use(c, func() *toolsViewCache { return &toolsViewCache{} })
 	if ok {
@@ -184,12 +181,11 @@ func (el *Element) selectionToolsView(c *ui.Ctx, pl *pageLayout, focused bool) {
 // rise, and their moves the bar's: placed at once, the bar goes to its new
 // place on the motion of its width (ToolBar.Move), so a group coming or
 // going grows it about its middle.
-func toolsTransition(animate bool, _ float32) rtmotion.TransitionSpec {
+func toolsTransition(animate bool, _ float32) ui.PresenceSpec {
 	if !animate {
-		return rtmotion.TransitionSpec{Instant: true}
+		snap := ui.SpringSpec{Instant: true}
+		return ui.PresenceSpec{Enter: snap, Exit: snap}
 	}
-	return rtmotion.TransitionSpec{
-		Duration: components.MotionQuick,
-		Curve:    components.GlideEase,
-	}
+	sp := components.Glide(components.MotionQuick)
+	return ui.PresenceSpec{Enter: sp, Exit: sp}
 }

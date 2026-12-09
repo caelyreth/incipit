@@ -9,7 +9,6 @@ import (
 	"github.com/caelyreth/incipit/internal/ui/components"
 	"github.com/caelyreth/incipit/internal/ui/page/table"
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/svg"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/sys/input"
@@ -35,27 +34,27 @@ func rectF(r text.Rect) geom.RectF {
 	return geom.RectF{X: float64(r.X), Y: float64(r.Y), W: float64(r.W), H: float64(r.H)}
 }
 
-func fillRect(p *paint.Painter, r text.Rect, col ui.Color, radius float32) {
+func fillRect(p components.VectorPainter, r text.Rect, col ui.Color, radius float32) {
 	if col.A <= 0 || r.W <= 0 || r.H <= 0 {
 		return
 	}
 	if radius > 0 {
-		p.FillRoundedRect(rectF(r), radius, col.Paint())
+		p.FillRoundedRect(rectF(r), [4]float32{radius, radius, radius, radius}, col)
 		return
 	}
-	p.FillRect(rectF(r), col.Paint())
+	p.FillRect(rectF(r), col)
 }
 
-func strokeRect(p *paint.Painter, r text.Rect, col ui.Color, radius, width float32) {
+func strokeRect(p components.VectorPainter, r text.Rect, col ui.Color, radius, width float32) {
 	if col.A <= 0 || width <= 0 {
 		return
 	}
-	p.Border(rectF(r), paint.BorderStyle{Width: width, Radii: paint.Radii(radius), Color: col.Paint()})
+	p.Border(rectF(r), [4]float32{radius, radius, radius, radius}, width, col)
 }
 
-func clipRect(p *paint.Painter, r text.Rect, radius float32, fn func()) {
+func clipRect(p components.VectorPainter, r text.Rect, radius float32, fn func()) {
 	if radius > 0 {
-		p.PushRoundedClip(rectF(r), paint.Radii(radius))
+		p.PushRoundedClip(rectF(r), [4]float32{radius, radius, radius, radius})
 	} else {
 		p.PushClip(rectF(r))
 	}
@@ -63,24 +62,24 @@ func clipRect(p *paint.Painter, r text.Rect, radius float32, fn func()) {
 	p.PopClip()
 }
 
-func paintIcon(p *paint.Painter, doc *svg.Doc, r text.Rect, tint ui.Color) {
+func paintIcon(p components.VectorPainter, doc *svg.Doc, r text.Rect, tint ui.Color) {
 	if doc == nil {
 		return
 	}
-	c := tint.Paint()
-	doc.Draw(p, rectF(r), svg.DrawOptions{CurrentColor: c, HasOverride: true, OverrideColor: c})
+	c := tint.Premul()
+	p.DrawSVG(doc, rectF(r), svg.DrawOptions{CurrentColor: c, HasOverride: true, OverrideColor: c})
 }
 
-func strokePolyline(p *paint.Painter, pts [][2]float32, width float32, col ui.Color) {
+func strokePolyline(p components.VectorPainter, pts [][2]float32, width float32, col ui.Color) {
 	if len(pts) < 2 || col.A <= 0 || width <= 0 {
 		return
 	}
-	var pb paint.PathBuilder
+	var pb svg.PathBuilder
 	pb.MoveTo(pts[0][0], pts[0][1])
 	for _, pt := range pts[1:] {
 		pb.LineTo(pt[0], pt[1])
 	}
-	p.StrokePath(pb.Commands(), width, col.Paint())
+	p.StrokePath(svg.WrapPath(pb.Commands()), svg.StrokeStyle{Width: width}, col)
 }
 
 // textSpan is a span input to shapeRichText.
@@ -320,14 +319,14 @@ func (tl *textLayout) CaretAt(pos text.CaretPosition) text.Rect {
 	return text.Rect{X: x, Y: y, H: h}
 }
 
-func (tl *textLayout) PositionAt(pt paint.PtF) text.CaretPosition {
+func (tl *textLayout) PositionAt(pt components.PtF) text.CaretPosition {
 	if tl == nil {
 		return text.CaretPosition{}
 	}
 	return tl.ensure().PositionAt(pt.X, pt.Y)
 }
 
-func (tl *textLayout) IndexAt(pt paint.PtF) int {
+func (tl *textLayout) IndexAt(pt components.PtF) int {
 	if tl == nil {
 		return 0
 	}
@@ -392,23 +391,23 @@ func longestLineTL(l *textLayout) float32 {
 // paintText draws a caller-owned layout, keeping its glyphs together while
 // the page moves; at rest its origin is the text system's own. Its logical
 // origin stays shared with decorations and input geometry.
-func paintText(p *paint.Painter, scale float32, layout *textLayout, x, y float32, ink ui.Color, moving bool) {
+func paintText(p components.VectorPainter, scale float32, layout *textLayout, x, y float32, ink ui.Color, moving bool) {
 	if p == nil || layout == nil || ink.A <= 0 {
 		return
 	}
-	components.WithTextOrigin(p, scale, paint.PtF{X: x, Y: y}, moving, func(origin paint.PtF) {
-		p.Text(origin, layout.ensure(), ink.Paint())
+	components.WithTextOrigin(p, scale, x, y, moving, func(ox, oy float32) {
+		p.DrawText(ox, oy, layout.ensure(), ink)
 	})
 }
 
-func paintTextColored(p *paint.Painter, scale float32, s *surfaceLayout, x, y float32, ink ui.Color, moving bool, buf []paint.TextColorSpan, resolve func([]vocabGroupsOrColor) ui.Color) []paint.TextColorSpan {
+func paintTextColored(p components.VectorPainter, scale float32, s *surfaceLayout, x, y float32, ink ui.Color, moving bool, buf []ui.TextColorSpan, resolve func([]vocabGroupsOrColor) ui.Color) []ui.TextColorSpan {
 	_ = resolve
 	return buf
 }
 
 // paintSurfaceTextColors resolves per-segment colors into a caller scratch buffer
-// and draws the surface's layout with paint.Painter.TextColored.
-func (el *Element) paintSurfaceText(p *paint.Painter, s *surfaceLayout, x, y float32, ink ui.Color, spanColors []ui.Color) {
+// and draws the surface's layout with VectorPainter.DrawTextColored.
+func (el *Element) paintSurfaceText(p components.VectorPainter, s *surfaceLayout, x, y float32, ink ui.Color, spanColors []ui.Color) {
 	if p == nil || s == nil || s.layout == nil {
 		return
 	}
@@ -419,14 +418,14 @@ func (el *Element) paintSurfaceText(p *paint.Painter, s *surfaceLayout, x, y flo
 			break
 		}
 		c := spanColors[i]
-		var pc paint.Color
+		var pc ui.Color
 		switch {
 		case c == invisible:
-			pc = paint.Color{}
+			pc = ui.Color{}
 		case c == (ui.Color{}):
 			continue
 		default:
-			pc = c.Paint()
+			pc = c
 		}
 		r0, r1 := s.layout.u16ToRune(sg.u0), s.layout.u16ToRune(sg.u1)
 		if r1 <= r0 {
@@ -435,17 +434,17 @@ func (el *Element) paintSurfaceText(p *paint.Painter, s *surfaceLayout, x, y flo
 		if n := len(spans); n > 0 && spans[n-1].End == r0 && spans[n-1].Color == pc {
 			spans[n-1].End = r1
 		} else {
-			spans = append(spans, paint.TextColorSpan{Start: r0, End: r1, Color: pc})
+			spans = append(spans, ui.TextColorSpan{Start: r0, End: r1, Color: pc})
 		}
 	}
 	el.colorSpans = spans
 	scale := el.scaleFactor()
-	components.WithTextOrigin(p, scale, paint.PtF{X: x, Y: y}, el.textMoving, func(origin paint.PtF) {
+	components.WithTextOrigin(p, scale, x, y, el.textMoving, func(ox, oy float32) {
 		if len(spans) == 0 {
-			p.Text(origin, laid, ink.Paint())
+			p.DrawText(ox, oy, laid, ink)
 			return
 		}
-		p.TextColored(origin, laid, ink.Paint(), spans)
+		p.DrawTextColored(ox, oy, laid, ink, spans)
 	})
 }
 

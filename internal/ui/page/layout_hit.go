@@ -8,7 +8,7 @@ import (
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/present"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
-	"github.com/ekesti/etch/gfx/paint"
+	"github.com/caelyreth/incipit/internal/ui/components"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/sys/input"
 )
@@ -82,7 +82,7 @@ func (pl *pageLayout) hit(x, y float32) (vocab.Place, bool) {
 	if c, id, ok := s.boxAt(x-ox, ly); ok {
 		return vocab.Place{Stop: c, Node: id}, true
 	}
-	at := s.layout.PositionAt(paint.PtF{X: x - ox, Y: ly})
+	at := s.layout.PositionAt(components.PtF{X: x - ox, Y: ly})
 	st := s.nearest(s.layout.runeToU16(at.Index))
 	if st == nil {
 		return vocab.Place{}, false
@@ -419,7 +419,7 @@ func (pl *pageLayout) hitSurface(u *unitLayout, s *surfaceLayout, x, y float32) 
 	if c, _, ok := s.boxAt(x-ox, ly); ok {
 		return c
 	}
-	idx := s.layout.IndexAt(paint.PtF{X: x - ox, Y: ly})
+	idx := s.layout.IndexAt(components.PtF{X: x - ox, Y: ly})
 	for i, l := range s.layout.Lines() {
 		if ly >= l.Rect.Y && ly < l.Rect.Y+l.Rect.H {
 			idx = s.onLine(idx, i)

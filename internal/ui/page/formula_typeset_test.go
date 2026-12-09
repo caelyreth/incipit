@@ -4,10 +4,11 @@ import (
 	"testing"
 
 	"github.com/caelyreth/incipit/internal/editor/profile"
+	"github.com/caelyreth/incipit/internal/ui/components"
 	"unsafe"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/paint"
+	"github.com/ekesti/etch/gfx/svg"
 	"github.com/ekesti/etch/ui"
 )
 
@@ -20,11 +21,11 @@ func TestFormulaMovesAsOneBoxAtFractionalOrigins(t *testing.T) {
 	for _, scale := range []float32{1, 2} {
 		dx := float32(0)
 		tester := newTester(t, func(c *ui.Ctx) {
-			ui.Box(c).Fill().Bg(ui.RGBA(0, 0, 0, 1)).Draw(func(p *paint.Painter, _ geom.RectF) {
+			ui.Box(c).Fill().Bg(ui.RGBA(0, 0, 0, 1)).Draw(func(p *ui.Canvas, _ geom.RectF) {
 				inks := formulaInks{Text: ui.RGBA(220.0/255, 220.0/255, 220.0/255, 1)}
-				drawFormula(p, scale, box, paint.PtF{X: 24 + dx, Y: 48}, inks, true)
+				drawFormula(p, scale, box, components.PtF{X: 24 + dx, Y: 48}, inks, true)
 				p.PushTranslate(dx, 0)
-				drawFormula(p, scale, box, paint.PtF{X: 324, Y: 48}, inks, true)
+				drawFormula(p, scale, box, components.PtF{X: 324, Y: 48}, inks, true)
 				p.PopTransform()
 			})
 		}, 600, 80)
@@ -98,16 +99,16 @@ func TestFormulaSharesBakedPathsAndUpdatesInkColor(t *testing.T) {
 	}
 	drawA := cachedFormulaDrawing(boxA)
 	drawB := cachedFormulaDrawing(boxB)
-	seenA := make(map[*paint.PathCmd]struct{})
+	seenA := make(map[*svg.PathCmd]struct{})
 	for _, op := range drawA.ops {
 		if !op.rule && !op.baked.Empty() {
-			seenA[unsafe.SliceData(op.baked.Cmds())] = struct{}{}
+			seenA[unsafe.SliceData(op.baked.Cmds)] = struct{}{}
 		}
 	}
 	shared := 0
 	for _, op := range drawB.ops {
 		if !op.rule && !op.baked.Empty() {
-			if _, ok := seenA[unsafe.SliceData(op.baked.Cmds())]; ok {
+			if _, ok := seenA[unsafe.SliceData(op.baked.Cmds)]; ok {
 				shared++
 			}
 		}
@@ -118,8 +119,8 @@ func TestFormulaSharesBakedPathsAndUpdatesInkColor(t *testing.T) {
 
 	renderWithInk := func(ink ui.Color) (hasRed, hasGreen int) {
 		tt := newTester(t, func(c *ui.Ctx) {
-			ui.Box(c).Fill().Bg(ui.RGBA(0, 0, 0, 1)).Draw(func(p *paint.Painter, _ geom.RectF) {
-				drawFormula(p, 1, boxA, paint.PtF{X: 20, Y: 40}, formulaInks{Text: ink}, false)
+			ui.Box(c).Fill().Bg(ui.RGBA(0, 0, 0, 1)).Draw(func(p *ui.Canvas, _ geom.RectF) {
+				drawFormula(p, 1, boxA, components.PtF{X: 20, Y: 40}, formulaInks{Text: ink}, false)
 			})
 		}, 160, 80)
 		tt.Frame()

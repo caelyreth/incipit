@@ -8,7 +8,6 @@ import (
 	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 	"github.com/caelyreth/incipit/internal/ui/components"
-	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/sys/input"
 )
@@ -146,11 +145,11 @@ func (d *lineDrag) Cursor() input.Cursor {
 }
 
 // corner is where the carried copy's corner is, in the unit.
-func (d *lineDrag) corner() paint.PtF {
+func (d *lineDrag) corner() components.PtF {
 	if d.rows {
-		return paint.PtF{X: d.start.X, Y: d.start.Y + d.y - d.y0}
+		return components.PtF{X: d.start.X, Y: d.start.Y + d.y - d.y0}
 	}
-	return paint.PtF{X: d.start.X + d.x - d.x0, Y: d.start.Y}
+	return components.PtF{X: d.start.X + d.x - d.x0, Y: d.start.Y}
 }
 
 // moves reports whether landing before line slot moves the carried line:

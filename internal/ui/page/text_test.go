@@ -5,7 +5,6 @@ import (
 
 	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/ui"
 )
@@ -23,14 +22,12 @@ func TestTextMovesAsOneLineAtFractionalOrigins(t *testing.T) {
 	for _, scale := range []float32{1, 2} {
 		dx, dy := float32(0), float32(0)
 		tester := newTester(t, func(c *ui.Ctx) {
-			ui.Box(c).Fill().Bg(ui.RGBA(0, 0, 0, 1)).Draw(func(p *paint.Painter, _ geom.RectF) {
+			ui.Box(c).Fill().Bg(ui.RGBA(0, 0, 0, 1)).Draw(func(p *ui.Canvas, _ geom.RectF) {
 				ink := ui.RGBA(220.0/255, 220.0/255, 220.0/255, 1)
 				paintText(p, scale, layout, 24+dx, 24+dy, ink, true)
-				p.PushSubpixelText(true)
 				p.PushTranslate(dx, dy)
-				p.Text(paint.PtF{X: 324, Y: 24}, layout.ensure(), ink.Paint())
+				p.DrawText(324, 24, layout.ensure(), ink)
 				p.PopTransform()
-				p.PopSubpixelText()
 			})
 		}, 600, 80)
 		tester.Resize(600, 80, float64(scale))

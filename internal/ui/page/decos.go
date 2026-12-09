@@ -9,7 +9,6 @@ import (
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 	"github.com/caelyreth/incipit/internal/ui/components"
 	"github.com/caelyreth/incipit/internal/ui/motion"
-	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
@@ -64,7 +63,7 @@ type decoRow struct {
 // comes into view or its layout is replaced, which drops them. A style
 // fades in from when its unit's layout first appeared, so one coming into
 // view shows as far in as it would have faded out of view.
-func (el *Element) paintDecos(p *paint.Painter, pl *pageLayout, paints []present.Paint, ox, oy, top, bottom float32, now time.Time, animate bool) {
+func (el *Element) paintDecos(p components.VectorPainter, pl *pageLayout, paints []present.Paint, ox, oy, top, bottom float32, now time.Time, animate bool) {
 	if el.decos == nil {
 		el.decos = map[decoKey]*shownDeco{}
 	}
@@ -206,7 +205,7 @@ func (el *Element) paintDecos(p *paint.Painter, pl *pageLayout, paints []present
 
 // paintDecoLines draws every decoration's line, over the backgrounds and
 // the selection's wash, so a mark under selected text stays in sight.
-func (el *Element) paintDecoLines(p *paint.Painter, ox, oy float32, now time.Time, animate bool) {
+func (el *Element) paintDecoLines(p components.VectorPainter, ox, oy float32, now time.Time, animate bool) {
 	for _, sd := range el.decos {
 		if !sd.away {
 			el.paintLine(p, sd, ox, oy, now, animate)
@@ -308,7 +307,7 @@ func decoRows(s *surfaceLayout, rg input.TextRange, x, y float32) []decoRow {
 	return out
 }
 
-func (el *Element) paintBackground(p *paint.Painter, sd *shownDeco, ox, oy float32, now time.Time, animate bool) {
+func (el *Element) paintBackground(p components.VectorPainter, sd *shownDeco, ox, oy float32, now time.Time, animate bool) {
 	for _, row := range revealed(sd, now, animate) {
 		r := row.box
 		if row.object || r.W == 0 || sd.look.bg == (ui.Color{}) {
@@ -321,7 +320,7 @@ func (el *Element) paintBackground(p *paint.Painter, sd *shownDeco, ox, oy float
 // paintOutlines draws every paint's outlines around the objects it holds,
 // over what the objects draw, so an outline on an object's own frame takes
 // the frame's place.
-func (el *Element) paintOutlines(p *paint.Painter, ox, oy float32, now time.Time, animate bool) {
+func (el *Element) paintOutlines(p components.VectorPainter, ox, oy float32, now time.Time, animate bool) {
 	for _, sd := range el.decos {
 		for _, row := range revealed(sd, now, animate) {
 			if !row.object {
@@ -339,7 +338,7 @@ func (el *Element) paintOutlines(p *paint.Painter, ox, oy float32, now time.Time
 	}
 }
 
-func (el *Element) paintLine(p *paint.Painter, sd *shownDeco, ox, oy float32, now time.Time, animate bool) {
+func (el *Element) paintLine(p components.VectorPainter, sd *shownDeco, ox, oy float32, now time.Time, animate bool) {
 	if sd.look.line == present.LineNone {
 		return
 	}
@@ -356,7 +355,7 @@ func (el *Element) paintLine(p *paint.Painter, sd *shownDeco, ox, oy float32, no
 		y := oy + row.base + max(underlineGap, row.descent*0.45)
 		switch sd.look.line {
 		case present.LineUnder:
-			p.Line(paint.PtF{X: x, Y: y}, paint.PtF{X: x + w, Y: y}, underlineWidth, ink.Paint())
+			p.Line([2]float32{x, y}, [2]float32{x + w, y}, underlineWidth, ink)
 		case present.LineWave:
 			paintWave(p, x, y, w, ink)
 		case present.LineBox:
@@ -371,7 +370,7 @@ func (el *Element) paintLine(p *paint.Painter, sd *shownDeco, ox, oy float32, no
 // paintWave draws a wavy line from x to x+w along y, as a spell checker
 // marks a word: a smooth wave, its period stretched a little so a word
 // holds whole half waves and the line ends where it starts, on y.
-func paintWave(p *paint.Painter, x, y, w float32, ink ui.Color) {
+func paintWave(p components.VectorPainter, x, y, w float32, ink ui.Color) {
 	if w <= 0 {
 		return
 	}

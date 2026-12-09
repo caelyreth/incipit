@@ -16,7 +16,6 @@ import (
 	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/caelyreth/incipit/locales"
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/sys/transfer"
@@ -327,7 +326,7 @@ func (figureKind) step(el *Element, u *unitLayout, _ *objectIn) {
 
 // paintFigure draws a figure's picture, its place while the picture is on
 // its way, and its grips; the caption is drawn as text with the rest.
-func (el *Element) paintFigure(p *paint.Painter, u *unitLayout, ux, uy float32, now time.Time, animate bool) {
+func (el *Element) paintFigure(p components.VectorPainter, u *unitLayout, ux, uy float32, now time.Time, animate bool) {
 	t := el.Theme
 	m := el.Editor.metrics
 	box := u.box
@@ -355,7 +354,7 @@ func (el *Element) paintFigure(p *paint.Painter, u *unitLayout, ux, uy float32, 
 		}
 		if h, ok := bitmap.HandleFor(el.images); ok {
 			clipRect(p, box, radius, func() {
-				p.Image(rectF(box), paint.Radii(radius), h, uv, paint.White.WithAlpha(alpha))
+				p.DrawImage(rectF(box), h, uv, ui.RGBA(1, 1, 1, alpha), radius)
 			})
 		}
 		strokeRect(p, box, mulAlpha(t.Prose.Subtle, alpha), radius, 1)
@@ -363,15 +362,13 @@ func (el *Element) paintFigure(p *paint.Painter, u *unitLayout, ux, uy float32, 
 			// It fades into the page below, saying there is more.
 			fade := box.H * figureFadeRoom
 			band := text.Rect{X: box.X - 1, Y: box.Y + box.H - fade, W: box.W + 2, H: fade + 1}
-			pageCol := t.Surface.Page.Paint()
-			var pb paint.PathBuilder
-			pb.Rect(band.X, band.Y, band.W, band.H)
-			brush := paint.LinearGradientBrush(
-				paint.PtF{X: band.X, Y: band.Y},
-				paint.PtF{X: band.X, Y: band.Y + band.H},
-				[]paint.GradientStop{{Offset: 0, Color: pageCol.WithAlpha(0)}, {Offset: 1, Color: pageCol.WithAlpha(alpha)}},
-			)
-			p.FillPathBrush(pb.Commands(), paint.FillNonZero, brush)
+			pageCol := t.Surface.Page
+			p.FillBrush(rectF(band), [4]float32{}, ui.LinearGradientPoints(
+				0, 0,
+				0, 1,
+				ui.ColorStop(0, pageCol.WithAlpha(0)),
+				ui.ColorStop(1, pageCol.WithAlpha(alpha)),
+			))
 		}
 	}
 	if a := gripsShown; a > 0.001 {
@@ -384,7 +381,7 @@ func (el *Element) paintFigure(p *paint.Painter, u *unitLayout, ux, uy float32, 
 			r.Y += uy - u.y
 			// It lights under the pointer as every control does.
 			hover := el.lit(controlKey{unit: id, part: partFigureGrip, at: int(side)})
-			p.Shadow(rectF(r), paint.ShadowStyle{Blur: 4, OffsetY: 1, Radii: paint.Radii(gripWidth / 2), Color: ui.RGBA(0, 0, 0, 0.3*a).Paint()})
+			p.Shadow(rectF(r), [4]float32{gripWidth / 2, gripWidth / 2, gripWidth / 2, gripWidth / 2}, ui.Shadow{Blur: 4, OffsetY: 1, Color: ui.RGBA(0, 0, 0, 0.3*a)})
 			fillRect(p, r, components.Blend(t.Surface.Elevated, t.Accent.Foreground, hover).WithAlpha(a), gripWidth/2)
 			strokeRect(p, r, components.Blend(t.Border.Default, t.Accent.Foreground, hover).WithAlpha(a), gripWidth/2, 1)
 		}
@@ -471,7 +468,7 @@ func (el *Element) hinted(u *unitLayout) bool {
 
 // paintResizeLabel names the span a resize previews, on a chip at the top
 // of the picture.
-func (el *Element) paintResizeLabel(p *paint.Painter, box text.Rect, label string) {
+func (el *Element) paintResizeLabel(p components.VectorPainter, box text.Rect, label string) {
 	el.paintChip(p, label, func(chip text.Rect) (text.Rect, bool) {
 		chip.X, chip.Y = box.X+(box.W-chip.W)/2, box.Y+chip.H*0.75
 		return chip, chip.W <= box.W && chip.H*2 <= box.H
@@ -480,7 +477,7 @@ func (el *Element) paintResizeLabel(p *paint.Painter, box text.Rect, label strin
 
 // paintChip names what a drag sets on a chip, which place puts where it
 // goes, or nowhere.
-func (el *Element) paintChip(p *paint.Painter, label string, place func(chip text.Rect) (text.Rect, bool)) {
+func (el *Element) paintChip(p components.VectorPainter, label string, place func(chip text.Rect) (text.Rect, bool)) {
 	size := el.Editor.metrics.Body * 0.8
 	laid := el.textSys().Layout(text.Params{
 		Text:  label,
@@ -493,7 +490,7 @@ func (el *Element) paintChip(p *paint.Painter, label string, place func(chip tex
 		return
 	}
 	fillRect(p, chip, el.Theme.Surface.Elevated.WithAlpha(0.94), chip.H/2)
-	p.Text(paint.PtF{X: chip.X + padX, Y: chip.Y + padY}, laid, el.Theme.Text.Default.Paint())
+	p.DrawText(chip.X+padX, chip.Y+padY, laid, el.Theme.Text.Default)
 }
 
 // While pictures are dragged over the page, a line between its blocks
@@ -579,7 +576,7 @@ func (el *Element) dropPlace(x, y float32) (doc.Caret, float32, bool) {
 }
 
 // paintDrop draws the drop line, and reports whether it still moves.
-func (el *Element) paintDrop(p *paint.Painter, ox, oy float32, m Metrics, now time.Time, animate bool) bool {
+func (el *Element) paintDrop(p components.VectorPainter, ox, oy float32, m Metrics, now time.Time, animate bool) bool {
 	d := &el.drop
 	if !d.known || !animate || d.shown.Gone() && d.showing {
 		d.y = motion.NewSpring(d.target, now)

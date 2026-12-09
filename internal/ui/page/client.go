@@ -2,8 +2,8 @@ package page
 
 import (
 	"github.com/caelyreth/incipit/internal/editor/vocab"
+	"github.com/caelyreth/incipit/internal/ui/components"
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/sys/input"
 )
@@ -167,7 +167,7 @@ func (c *client) IndexForPoint(x, y float64) (int, bool) {
 	if py < sy || py >= sy+s.h {
 		return 0, false
 	}
-	return s.layout.IndexAt(paint.PtF{X: px - sx, Y: py - sy}), true
+	return s.layout.IndexAt(components.PtF{X: px - sx, Y: py - sy}), true
 }
 
 var _ = text.Start

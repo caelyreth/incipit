@@ -18,6 +18,7 @@ import (
 type pageTester struct {
 	*uitest.TestView
 	w, h        int
+	rev         *ui.State[uint64]
 	lastClickAt time.Time
 	lastClickX  float32
 	lastClickY  float32
@@ -26,7 +27,11 @@ type pageTester struct {
 
 func newTester(t *testing.T, root func(*ui.Ctx), w, h int) *pageTester {
 	t.Helper()
-	tv, err := uitest.NewTestView(root, uitest.TestViewOptions{
+	rev := ui.NewState[uint64](0)
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		_ = rev.Get(c)
+		root(c)
+	}, uitest.TestViewOptions{
 		Width:   w,
 		Height:  h,
 		Scale:   1,
@@ -37,7 +42,7 @@ func newTester(t *testing.T, root func(*ui.Ctx), w, h int) *pageTester {
 	}
 	t.Cleanup(tv.Close)
 	tv.StepFrame(0)
-	return &pageTester{TestView: tv, w: w, h: h}
+	return &pageTester{TestView: tv, w: w, h: h, rev: rev}
 }
 
 func (tt *pageTester) SetScale(scale float32) {
@@ -45,8 +50,8 @@ func (tt *pageTester) SetScale(scale float32) {
 }
 
 func (tt *pageTester) Frame() {
-	if tt.TestView != nil && tt.TestView.View != nil {
-		tt.TestView.View.RequestFrame()
+	if tt.rev != nil {
+		tt.rev.Touch()
 	}
 	tt.TestView.StepFrame(0)
 }
@@ -65,7 +70,7 @@ func (tt *pageTester) Advance(d time.Duration) time.Duration {
 }
 
 func (tt *pageTester) Now() time.Time {
-	return tt.TestView.View.FrameNow()
+	return time.Unix(0, 0).Add(tt.TestView.View.Now())
 }
 
 func (tt *pageTester) Move(x, y float32) {

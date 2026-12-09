@@ -3,7 +3,7 @@ package page
 import (
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/profile"
-	"github.com/ekesti/etch/gfx/paint"
+	"github.com/caelyreth/incipit/internal/ui/components"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/ui"
 )
@@ -40,21 +40,21 @@ func (el *Element) showLookUp(c *ui.Ctx, bounds text.Rect) {
 	}
 	ed.lookUp = nil
 	if at, size, ok := el.lookUpPlace(*ask); ok && c != nil {
-		c.Surface().ShowDefinition(ask.Text, float64(bounds.X+at.X), float64(bounds.Y+at.Y),
+		c.ShowDefinition(ask.Text, float64(bounds.X+at.X), float64(bounds.Y+at.Y),
 			text.Style{Family: el.Prose.Family, Size: size, Weight: 400})
 	}
 }
 
 // lookUpPlace is where the text ask names starts on its baseline, in the
 // element, and the size of the type its surface sets.
-func (el *Element) lookUpPlace(ask profile.LookUpAsk) (paint.PtF, float32, bool) {
+func (el *Element) lookUpPlace(ask profile.LookUpAsk) (components.PtF, float32, bool) {
 	pl := el.Editor.layout
 	if pl == nil {
-		return paint.PtF{}, 0, false
+		return components.PtF{}, 0, false
 	}
 	pc, ok := pl.lookup(doc.CaretAt(doc.At(ask.Slot, ask.From)))
 	if !ok || pc.surface == nil || pc.stop == nil {
-		return paint.PtF{}, 0, false
+		return components.PtF{}, 0, false
 	}
 	s, at := pc.surface, pc.stop.u
 	caret := s.layout.Caret(at)
@@ -67,5 +67,5 @@ func (el *Element) lookUpPlace(ask profile.LookUpAsk) (paint.PtF, float32, bool)
 	}
 	x, y := pc.unit.origin(s)
 	r := el.fromPage(text.Rect{X: x + caret.X, Y: y + baseline})
-	return paint.PtF{X: r.X, Y: r.Y}, s.fontSize, true
+	return components.PtF{X: r.X, Y: r.Y}, s.fontSize, true
 }

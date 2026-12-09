@@ -126,9 +126,15 @@ func family(r present.FontRole, m Metrics) string {
 }
 
 func pack(c ui.Color) uint32 {
-	pc := c.Paint()
+	r, g, b := c.R, c.G, c.B
+	if c.A > 1e-6 && c.A < 1 {
+		inv := 1 / c.A
+		r, g, b = r*inv, g*inv, b*inv
+	} else if c.A <= 1e-6 {
+		r, g, b = 0, 0, 0
+	}
 	u8 := func(v float32) uint32 { return uint32(math.Round(float64(min(max(v, 0), 1) * 255))) }
-	return u8(pc.R)<<24 | u8(pc.G)<<16 | u8(pc.B)<<8 | u8(pc.A)
+	return u8(r)<<24 | u8(g)<<16 | u8(b)<<8 | u8(c.A)
 }
 
 func unpack(v uint32) ui.Color {

@@ -6,15 +6,16 @@ import (
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/ui/components"
 	"github.com/caelyreth/incipit/internal/ui/motion"
-	"github.com/ekesti/etch/gfx/paint"
+	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/ui"
 )
 
 // paint draws the grid beneath its cells' text, in each of its parts:
 // the header's inset, the lines between the cells, and its edge; and the
 // lines that left, as they were, in the rooms they still have.
-func (Kind) Paint(h Host, p *paint.Painter, u *Unit, ux, uy float32) float32 {
+func (Kind) Paint(h Host, p components.VectorPainter, u *Unit, ux, uy float32) float32 {
 	t := u.Table
 	if t == nil {
 		return 0
@@ -38,7 +39,7 @@ func (Kind) Paint(h Host, p *paint.Painter, u *Unit, ux, uy float32) float32 {
 
 // paintGone draws a line that left as it was kept, its cells' text within
 // the room it still has, fading out.
-func paintGone(h Host, p *paint.Painter, rows bool, g goneRoom, room text.Rect, ux, uy float32) {
+func paintGone(h Host, p components.VectorPainter, rows bool, g goneRoom, room text.Rect, ux, uy float32) {
 	ku := g.kept.u
 	kt := ku.Table
 	if kt == nil || g.alpha < 0.002 || room.W < 0.5 || room.H < 0.5 {
@@ -91,7 +92,7 @@ func (t *Layout) furthest() (axis, index int, ok bool) {
 // paintGrid draws the grid within frame, its corners rounded by radius and
 // the unit drawn at ux, uy: the header's inset, the lines between its rows
 // and between its columns as asked, and the frame's edge.
-func (t *Layout) paintGrid(h Host, p *paint.Painter, frame text.Rect, radius, ux, uy float32, rows, columns bool) {
+func (t *Layout) paintGrid(h Host, p components.VectorPainter, frame text.Rect, radius, ux, uy float32, rows, columns bool) {
 	line := h.Theme().Border.Default
 	clipRect(p, frame, radius, func() {
 		if t.header && len(t.rows) > 0 {
@@ -113,35 +114,22 @@ func (t *Layout) paintGrid(h Host, p *paint.Painter, frame text.Rect, radius, ux
 
 // over fades the sides of a table wider than its room where more of it
 // lies past them, as far as it does, up to a line's width.
-func (Kind) Over(h Host, p *paint.Painter, u *Unit, ux, uy float32) {
+func (Kind) Over(h Host, p components.VectorPainter, u *Unit, ux, uy float32) {
 	t := u.Table
 	if t == nil || t.overflow <= 0 {
 		return
 	}
 	reach := h.Metrics().Line()
-	page := h.Theme().Surface.Page.Paint()
+	page := h.Theme().Surface.Page
 	box := text.Rect{X: ux + u.Box.X, Y: uy + u.Box.Y, W: u.Box.W, H: u.Box.H}
-	var pb paint.PathBuilder
 	if past := min(t.scroll, reach); past > 0.5 {
-		pb.Reset()
-		pb.Rect(box.X, box.Y, past, box.H)
-		brush := paint.LinearGradientBrush(
-			paint.PtF{X: box.X, Y: box.Y},
-			paint.PtF{X: box.X + past, Y: box.Y},
-			[]paint.GradientStop{{Offset: 0, Color: page}, {Offset: 1, Color: page.WithAlpha(0)}},
-		)
-		p.FillPathBrush(pb.Commands(), paint.FillNonZero, brush)
+		p.FillBrush(geom.RectF{X: float64(box.X), Y: float64(box.Y), W: float64(past), H: float64(box.H)}, [4]float32{},
+			ui.LinearGradientPoints(0, 0, 1, 0, ui.ColorStop(0, page), ui.ColorStop(1, page.WithAlpha(0))))
 	}
 	if past := min(t.overflow-t.scroll, reach); past > 0.5 {
 		x0 := box.X + box.W - past
-		pb.Reset()
-		pb.Rect(x0, box.Y, past, box.H)
-		brush := paint.LinearGradientBrush(
-			paint.PtF{X: x0, Y: box.Y},
-			paint.PtF{X: x0 + past, Y: box.Y},
-			[]paint.GradientStop{{Offset: 0, Color: page.WithAlpha(0)}, {Offset: 1, Color: page}},
-		)
-		p.FillPathBrush(pb.Commands(), paint.FillNonZero, brush)
+		p.FillBrush(geom.RectF{X: float64(x0), Y: float64(box.Y), W: float64(past), H: float64(box.H)}, [4]float32{},
+			ui.LinearGradientPoints(0, 0, 1, 0, ui.ColorStop(0, page.WithAlpha(0)), ui.ColorStop(1, page)))
 	}
 }
 

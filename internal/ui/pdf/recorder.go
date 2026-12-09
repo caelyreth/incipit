@@ -76,6 +76,23 @@ func (r *Recorder) Ops() []RecordOp {
 	return r.ops
 }
 
+// GlyphOutlineCount returns the total number of glyphs emitted in text operations.
+func (r *Recorder) GlyphOutlineCount() int {
+	if r == nil {
+		return 0
+	}
+	n := 0
+	for _, op := range r.ops {
+		if op.Kind != OpText || op.TextLayout == nil {
+			continue
+		}
+		for i := range op.TextLayout.Lines {
+			n += len(op.TextLayout.Lines[i].Glyphs)
+		}
+	}
+	return n
+}
+
 func (r *Recorder) state() RecordState {
 	return RecordState{
 		Transform: r.xf,
@@ -138,6 +155,13 @@ func (r *Recorder) Border(rect geom.RectF, radii [4]float32, width float32, col 
 		BorderWidth: width,
 		Color:       c,
 	})
+}
+
+func (r *Recorder) Shadow(rect geom.RectF, radii [4]float32, sh ui.Shadow) {
+	// PDF printing records flat ink geometry; drop shadows are screen chrome.
+	_ = rect
+	_ = radii
+	_ = sh
 }
 
 func (r *Recorder) Line(p0, p1 [2]float32, width float32, col ui.Color) {
@@ -208,6 +232,49 @@ func (r *Recorder) DrawTextColored(x, y float32, layout *text.Layout, defaultCol
 		Color:          r.applyOpacity(defaultCol),
 		TextColorSpans: copiedSpans,
 	})
+}
+
+type svgRecorderAdapter struct{ r *Recorder }
+
+func (s *svgRecorderAdapter) PushTransform(m scene.Transform2D)             { s.r.PushTransform(m) }
+func (s *svgRecorderAdapter) PopTransform()                               { s.r.PopTransform() }
+func (s *svgRecorderAdapter) PushClipRect(r geom.RectF, radii [4]float32) { s.r.PushRoundedClip(r, radii) }
+func (s *svgRecorderAdapter) PopClip()                                    { s.r.PopClip() }
+func (s *svgRecorderAdapter) PushOpacity(opacity float32)                 { s.r.PushOpacity(opacity) }
+func (s *svgRecorderAdapter) PopOpacity()                                 { s.r.PopOpacity() }
+func (s *svgRecorderAdapter) FillPath(p svg.Path, rule svg.FillRule, paint svg.Paint) {
+	c := paintColor(paint)
+	s.r.FillPath(p, rule, c)
+}
+func (s *svgRecorderAdapter) StrokePath(p svg.Path, stroke svg.StrokeStyle, paint svg.Paint) {
+	c := paintColor(paint)
+	s.r.StrokePath(p, stroke, c)
+}
+func (s *svgRecorderAdapter) DrawText(x, y float32, layout *text.Layout, paint svg.Paint) {
+	s.r.DrawText(x, y, layout, paintColor(paint))
+}
+
+func paintColor(p svg.Paint) ui.Color {
+	if p.Kind == svg.PaintLinearGradient || p.Kind == svg.PaintRadialGradient {
+		if len(p.Stops) > 0 {
+			c := p.Stops[0].Color
+			return ui.PremulRGBA(c[0], c[1], c[2], c[3])
+		}
+		return ui.Transparent
+	}
+	c := p.Color
+	return ui.PremulRGBA(c[0], c[1], c[2], c[3])
+}
+
+func (r *Recorder) DrawSVG(doc *svg.Doc, dst geom.RectF, opts ...svg.DrawOptions) {
+	if r == nil || doc == nil || dst.W <= 0 || dst.H <= 0 || r.op <= 0 {
+		return
+	}
+	var o svg.DrawOptions
+	if len(opts) > 0 {
+		o = opts[0]
+	}
+	doc.Emit(&svgRecorderAdapter{r: r}, dst, o)
 }
 
 func (r *Recorder) DrawImage(dst geom.RectF, img gpu.ImageHandle, uv geom.RectF, tint ui.Color, radius float32) {

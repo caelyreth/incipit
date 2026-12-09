@@ -11,7 +11,6 @@ import (
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 	"github.com/caelyreth/incipit/internal/ui/components"
 	"github.com/caelyreth/incipit/internal/ui/theme"
-	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/text"
 )
 
@@ -236,7 +235,7 @@ func selectionCovers(paints []present.Paint) []present.Cover {
 //     the view ends.
 //
 // Every mark is in the hint's ink.
-func (el *Element) paintGuides(p *paint.Painter, view text.Rect, ox, oy float32) {
+func (el *Element) paintGuides(p components.VectorPainter, view text.Rect, ox, oy float32) {
 	shown := el.shownGuides()
 	if len(shown) == 0 {
 		return
@@ -324,7 +323,7 @@ func (el *Element) paintGuides(p *paint.Painter, view text.Rect, ox, oy float32)
 // out with it. Where the margin is too narrow for the keys side by side,
 // they stack along the bracket; while the range scrolls past, its keys
 // stay in view along it.
-func (el *Element) paintBracket(p *paint.Painter, style components.Keycap, keys []string, view, r text.Rect, head, ox, oy, alpha float32) {
+func (el *Element) paintBracket(p components.VectorPainter, style components.Keycap, keys []string, view, r text.Rect, head, ox, oy, alpha float32) {
 	scale := el.chromeScale()
 	weight := bracketWeight * scale
 	gap := style.Gap * 3

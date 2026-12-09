@@ -12,7 +12,6 @@ import (
 	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/caelyreth/incipit/locales"
 	"github.com/caelyreth/untie"
-	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
@@ -227,7 +226,7 @@ func (el *Element) hintInk(src string, editing bool, a float32) ui.Color {
 // paintInline draws an inline formula in its object box o: its math or
 // hint, centered, and, while its card is open, an accent underline that
 // grows out from its middle.
-func (el *Element) paintInline(p *paint.Painter, sg seg, o text.Rect) {
+func (el *Element) paintInline(p components.VectorPainter, sg seg, o text.Rect) {
 	lk := el.mathLookOf(sg.node.ID())
 	cx := o.X + o.W/2
 	base := o.Y + o.H - sg.face.Size*0.25
@@ -249,7 +248,7 @@ func (el *Element) paintInline(p *paint.Painter, sg seg, o text.Rect) {
 		paintText(p, el.scaleFactor(), lay, cx-w/2, base-h*0.78, el.hintInk(sg.text, sg.open, lk.hint), el.textMoving)
 	}
 	if d := lk.drawn; lk.ink > 0.001 && d.box != nil {
-		drawFormula(p, el.scaleFactor(), d.box, paint.PtF{X: cx - (d.to-d.from)/2 - d.from, Y: base}, el.inks(lk.ink), el.textMoving)
+		drawFormula(p, el.scaleFactor(), d.box, components.PtF{X: cx - (d.to-d.from)/2 - d.from, Y: base}, el.inks(lk.ink), el.textMoving)
 	}
 }
 
@@ -257,7 +256,7 @@ func (el *Element) paintInline(p *paint.Painter, sg seg, o text.Rect) {
 // while it has none, centered in its column, crossfading as one comes and
 // the other goes. It returns how strongly its frame, and with it its
 // panel, shows.
-func (el *Element) paintMath(p *paint.Painter, u *unitLayout, ux, uy float32) float32 {
+func (el *Element) paintMath(p components.VectorPainter, u *unitLayout, ux, uy float32) float32 {
 	t, m, ml := el.Theme, el.Editor.metrics, u.math
 	lk := el.mathLookOf(u.pres.Unit)
 	a := min(panelOpened(u), lk.open)
@@ -284,7 +283,7 @@ func (el *Element) paintMath(p *paint.Painter, u *unitLayout, ux, uy float32) fl
 		return a
 	}
 	pad := (ml.h - d.ascent - d.descent) / 2
-	drawFormula(p, el.scaleFactor(), d.box, paint.PtF{X: ux, Y: uy + pad + d.ascent}, el.inks(lk.ink), el.textMoving)
+	drawFormula(p, el.scaleFactor(), d.box, components.PtF{X: ux, Y: uy + pad + d.ascent}, el.inks(lk.ink), el.textMoving)
 	return a
 }
 
@@ -354,7 +353,7 @@ func fadeColor(c ui.Color, a float32) ui.Color {
 	return mulAlpha(c, a)
 }
 
-func (el *Element) paintDialectPill(p *paint.Painter, rect text.Rect, key controlKey, dialect profile.MathDialect, alpha float32) {
+func (el *Element) paintDialectPill(p components.VectorPainter, rect text.Rect, key controlKey, dialect profile.MathDialect, alpha float32) {
 	scale := el.chromeScale()
 	lit := el.lit(key)
 	radius := 4 * scale
@@ -370,12 +369,12 @@ func (el *Element) paintDialectPill(p *paint.Painter, rect text.Rect, key contro
 type clickControlDrag struct {
 	id     controlKey
 	rect   text.Rect
-	last   paint.PtF
+	last   components.PtF
 	action func(at time.Time)
 }
 
 func (d *clickControlDrag) key() controlKey                { return d.id }
-func (d *clickControlDrag) move(x, y float32, _ time.Time) { d.last = paint.PtF{X: x, Y: y} }
+func (d *clickControlDrag) move(x, y float32, _ time.Time) { d.last = components.PtF{X: x, Y: y} }
 func (d *clickControlDrag) cursor() input.Cursor           { return input.CursorPointer }
 func (d *clickControlDrag) finish(canceled bool, at time.Time) {
 	if !canceled && contains(d.rect, d.last.X, d.last.Y) && d.action != nil {
@@ -396,7 +395,7 @@ func (el *Element) dialectControl(id doc.ID, key controlKey, rect text.Rect, dia
 			return &clickControlDrag{
 				id:   key,
 				rect: rect,
-				last: paint.PtF{X: x, Y: y},
+				last: components.PtF{X: x, Y: y},
 				action: func(at time.Time) {
 					el.Editor.Glance(vocab.Input{Intent: profile.SetMathDialect{ID: id, Dialect: next}, At: at})
 				},

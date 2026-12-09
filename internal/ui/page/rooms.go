@@ -4,7 +4,7 @@ import (
 	"time"
 
 	"github.com/caelyreth/incipit/internal/editor/doc"
-	"github.com/ekesti/etch/gfx/paint"
+	"github.com/caelyreth/incipit/internal/ui/components"
 	"github.com/ekesti/etch/gfx/text"
 )
 
@@ -192,7 +192,7 @@ func (el *Element) closing(u *unitLayout) (*unitLayout, float32) {
 
 // veil fades what is drawn under it into the page: a surface opening or
 // closing shows at a, its text and fill alike.
-func (el *Element) veil(p *paint.Painter, r text.Rect, a float32) {
+func (el *Element) veil(p components.VectorPainter, r text.Rect, a float32) {
 	if a < 0.999 {
 		fillRect(p, r, el.Theme.Surface.Page.WithAlpha(1-a), 0)
 	}

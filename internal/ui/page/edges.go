@@ -1,7 +1,7 @@
 package page
 
 import (
-	"github.com/ekesti/etch/gfx/paint"
+	"github.com/caelyreth/incipit/internal/ui/components"
 	"github.com/ekesti/etch/gfx/text"
 )
 
@@ -22,7 +22,7 @@ func (el *Element) edgeFades() (top, bottom float32) {
 	return el.Top / 2, min(el.Dock, el.Bottom)
 }
 
-func (el *Element) paintEdges(p *paint.Painter, view text.Rect) {
+func (el *Element) paintEdges(p components.VectorPainter, view text.Rect) {
 	top, bottom := el.edgeFades()
 	el.edges.Paint(p, rectF(view), el.Theme.Surface.Page, top, bottom)
 }

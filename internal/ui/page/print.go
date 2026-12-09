@@ -8,7 +8,6 @@ import (
 	"github.com/caelyreth/incipit/internal/ui/pdf"
 	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/text"
 )
 
@@ -33,11 +32,10 @@ func Print(e *engine.Engine, colors theme.Theme, prose theme.ProseStyle, picture
 	}
 	_, height := el.Still(width)
 	h := float32(math.Ceil(float64(height))) + 1
-	rec := paint.NewRecorder(paint.RecorderOptions{OutlineGlyphs: true})
-	p := paint.NewPainter(rec)
+	rec := pdf.NewRecorder()
 	r := text.Rect{W: width, H: h}
 	el.viewport = r
-	el.paintAt(p, r, false, time.Time{}, false)
+	el.paintAt(rec, r, false, time.Time{}, false)
 	return &pdf.Drawing{
 		Width:    width,
 		Height:   h,

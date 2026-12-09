@@ -55,7 +55,7 @@ type EdgeFade struct {
 
 // Paint draws the top and bottom edge fades of height top and bottom over
 // view in ink.
-func (f *EdgeFade) Paint(cv *ui.Canvas, view geom.RectF, ink ui.Color, top, bottom float32) {
+func (f *EdgeFade) Paint(cv VectorPainter, view geom.RectF, ink ui.Color, top, bottom float32) {
 	if cv == nil || view.H <= 0 || top+bottom <= 0 || top+bottom >= float32(view.H) {
 		return
 	}

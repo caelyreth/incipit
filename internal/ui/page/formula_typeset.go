@@ -1,5 +1,5 @@
 // formula_typeset sets a page's TeX as math with untie, in the math font the
-// theme bundles, and draws what it sets with MyGo.
+// theme bundles, and draws what it sets via VectorPainter.
 package page
 
 import (
@@ -16,7 +16,7 @@ import (
 	"github.com/caelyreth/untie"
 	"github.com/caelyreth/untie/render"
 	untiesource "github.com/caelyreth/untie/source"
-	"github.com/ekesti/etch/gfx/paint"
+	"github.com/ekesti/etch/gfx/svg"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/ui"
 )
@@ -61,9 +61,9 @@ type formulaDrawing struct {
 }
 
 type formulaOp struct {
-	baked paint.Path
+	baked svg.Path
 	rect  text.Rect
-	at    paint.PtF
+	at    components.PtF
 	paint untie.Paint
 	rule  bool
 }
@@ -76,7 +76,7 @@ type formulaGlyphKey struct {
 
 type cachedFormulaGlyph struct {
 	segments []untie.Segment
-	baked    paint.Path
+	baked    svg.Path
 }
 
 // set is what a source set, and whether it set all of it: nothing it could
@@ -201,7 +201,7 @@ type formulaInks struct {
 
 // Draw draws box with its baseline's start at origin. Colors the formula
 // names itself are kept.
-func drawFormula(p *paint.Painter, scale float32, box *untie.Box, origin paint.PtF, inks formulaInks, moving bool) {
+func drawFormula(p components.VectorPainter, scale float32, box *untie.Box, origin components.PtF, inks formulaInks, moving bool) {
 	if p == nil || box == nil {
 		return
 	}
@@ -209,13 +209,13 @@ func drawFormula(p *paint.Painter, scale float32, box *untie.Box, origin paint.P
 	if drawing == nil || len(drawing.ops) == 0 {
 		return
 	}
-	components.WithTextOrigin(p, scale, origin, moving, func(origin paint.PtF) {
+	components.WithTextOrigin(p, scale, origin.X, origin.Y, moving, func(ox, oy float32) {
 		// The viewport is the box's ink, a pad around it so its edges keep
 		// their smoothing: set from its start and centered across its height,
 		// it puts the baseline's start at origin.
 		const pad = 1
 		viewport := text.Rect{
-			X: origin.X + drawing.bounds.X - pad, Y: origin.Y + drawing.bounds.Y - pad,
+			X: ox + drawing.bounds.X - pad, Y: oy + drawing.bounds.Y - pad,
 			W: drawing.bounds.W + 2*pad, H: drawing.bounds.H + 2*pad,
 		}
 		clipRect(p, viewport, 0, func() {
@@ -224,15 +224,15 @@ func drawFormula(p *paint.Painter, scale float32, box *untie.Box, origin paint.P
 				color := resolveFormulaColor(inks, op.paint)
 				if op.rule {
 					fillRect(p, text.Rect{
-						X: origin.X + op.rect.X,
-						Y: origin.Y + op.rect.Y,
+						X: ox + op.rect.X,
+						Y: oy + op.rect.Y,
 						W: op.rect.W,
 						H: op.rect.H,
 					}, color, 0)
 					continue
 				}
-				p.PushTranslate(origin.X+op.at.X, origin.Y+op.at.Y)
-				p.FillCompiledPath(op.baked, paint.FillNonZero, color.Paint())
+				p.PushTranslate(ox+op.at.X, oy+op.at.Y)
+				p.FillPath(op.baked, svg.FillNonZero, color)
 				p.PopTransform()
 			}
 		})
@@ -284,7 +284,7 @@ func cachedFormulaDrawing(box *untie.Box) *formulaDrawing {
 			}
 			d.ops = append(d.ops, formulaOp{
 				baked: baked,
-				at:    paint.PtF{X: cmd.At.X, Y: cmd.At.Y},
+				at:    components.PtF{X: cmd.At.X, Y: cmd.At.Y},
 				paint: cmd.Paint,
 			})
 		}
@@ -304,9 +304,9 @@ func cachedFormulaDrawing(box *untie.Box) *formulaDrawing {
 	return d
 }
 
-func bakeFormulaGlyph(segs []untie.Segment, em float32) paint.Path {
+func bakeFormulaGlyph(segs []untie.Segment, em float32) svg.Path {
 	if len(segs) == 0 || em <= 0 {
-		return paint.Path{}
+		return svg.Path{}
 	}
 	key := formulaGlyphKey{
 		emBits:   math.Float32bits(em),
@@ -322,7 +322,7 @@ func bakeFormulaGlyph(segs []untie.Segment, em float32) paint.Path {
 	}
 	formulaGlyphCache.Unlock()
 
-	var pb paint.PathBuilder
+	var pb svg.PathBuilder
 	for _, seg := range segs {
 		switch seg.Op {
 		case untie.SegMoveTo:
@@ -341,9 +341,9 @@ func bakeFormulaGlyph(segs []untie.Segment, em float32) paint.Path {
 			pb.Close()
 		}
 	}
-	baked := paint.NewPath(pb.Commands())
+	baked := svg.WrapPath(pb.Commands())
 	if baked.Empty() {
-		return paint.Path{}
+		return svg.Path{}
 	}
 	cloned := slices.Clone(segs)
 

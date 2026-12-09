@@ -12,10 +12,8 @@ import (
 	"github.com/caelyreth/incipit/internal/ui/components"
 	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/caelyreth/incipit/locales"
-	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/text"
 	kitctrl "github.com/ekesti/etch/kit/control"
-	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -68,7 +66,7 @@ type tagPicker struct {
 	// the page, pointed whether it was over it: only the pointer's moves
 	// choose, so rows passing under a resting pointer leave the choice to
 	// the keys.
-	pointer paint.PtF
+	pointer components.PtF
 	pointed bool
 }
 
@@ -260,12 +258,13 @@ func (el *Element) tagPickerView(c *ui.Ctx, focused bool) {
 	if tp.above {
 		rise = -rise
 	}
-	tr := motion.TransitionSpec{Instant: true}
+	tr := ui.PresenceSpec{
+		Enter: ui.SpringSpec{Instant: true},
+		Exit:  ui.SpringSpec{Instant: true},
+	}
 	if animate {
-		tr = motion.TransitionSpec{
-			Duration: components.MotionNormal,
-			Curve:    components.GlideEase,
-		}
+		glide := components.Glide(components.MotionNormal)
+		tr = ui.PresenceSpec{Enter: glide, Exit: glide}
 	}
 	ui.Presence(c, open, tr, func(c *ui.Ctx, st ui.PresenceState) {
 		rows := cache.rows
@@ -306,11 +305,11 @@ func (el *Element) tagPickerView(c *ui.Ctx, focused bool) {
 		panel = components.OutlinedSurface(panel, semantic, scale).
 			Input(ui.Input{
 				OnPointerMove: func(ev *ui.InputEvent) {
-					p := paint.PtF{X: ev.LocalX, Y: ev.LocalY}
+					p := components.PtF{X: ev.LocalX, Y: ev.LocalY}
 					if tp.pointed && p != tp.pointer {
 						if i := int((ev.LocalY - border - pad) / row); i >= 0 && i < len(tp.rows) {
 							tp.chosen, tp.steered = i, true
-							c.RequestFrame()
+							el.wake()
 						}
 					}
 					tp.pointer, tp.pointed = p, true
@@ -342,7 +341,7 @@ func (el *Element) tagPickerView(c *ui.Ctx, focused bool) {
 					btn = kitctrl.Button(c, func() {
 						el.pickTag(i, time.Now())
 						el.Focus()
-						c.RequestFrame()
+						el.wake()
 					}, kitctrl.ButtonOpts{
 						Label:         label,
 						PreserveFocus: true,
@@ -354,7 +353,7 @@ func (el *Element) tagPickerView(c *ui.Ctx, focused bool) {
 						Access(ui.Access{Role: input.RoleListItem, Label: label, States: states, Actions: input.ActionPress})
 				})
 				if animate {
-					btn = btn.LayoutTransition(ui.LayoutTransitionOpts{Spring: slide})
+					btn = btn.FLIP(tagFLIPKey(key), slide)
 				}
 				btn.Body(func() {
 					components.TagChip(c, "#"+tr.name, theme.TextSmall, chipPad, width, semantic.Tag.Background, semantic.Tag.Foreground)
@@ -368,4 +367,16 @@ func (el *Element) tagPickerView(c *ui.Ctx, focused bool) {
 			}
 		})
 	})
+}
+
+func tagFLIPKey(key string) uint64 {
+	var h uint64 = 14695981039346656037
+	for i := 0; i < len(key); i++ {
+		h ^= uint64(key[i])
+		h *= 1099511628211
+	}
+	if h == 0 {
+		return 1
+	}
+	return h
 }

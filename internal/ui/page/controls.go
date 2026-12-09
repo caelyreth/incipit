@@ -10,7 +10,6 @@ import (
 	"github.com/caelyreth/incipit/internal/ui/components"
 	"github.com/caelyreth/incipit/internal/ui/page/table"
 	"github.com/caelyreth/incipit/internal/ui/theme"
-	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/sys/input"
 )
@@ -435,7 +434,7 @@ func (el *Element) controlGutter() float32 {
 	return controlReach*el.chromeScale() + el.controlMetrics().Height
 }
 
-func (el *Element) paintChipOf(p *paint.Painter, label string, place func(text.Rect) (text.Rect, bool)) {
+func (el *Element) paintChipOf(p components.VectorPainter, label string, place func(text.Rect) (text.Rect, bool)) {
 	el.paintChip(p, label, place)
 }
 

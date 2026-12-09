@@ -4,31 +4,28 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/caelyreth/incipit/internal/ui/components"
 	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/ui"
 )
 
-func paintReferenceEdges(p *paint.Painter, view geom.RectF, pageBg ui.Color, top, bottom float32) {
+func paintReferenceEdges(p components.VectorPainter, view geom.RectF, pageBg ui.Color, top, bottom float32) {
 	ease := [...]float32{0, 0.156, 0.5, 0.844, 1}
-	bg := pageBg.Paint()
 	paintBand := func(y0, y1 float32, fromTop bool) {
-		var pb paint.PathBuilder
-		pb.Rect(float32(view.X), y0, float32(view.W), y1-y0)
-		stops := make([]paint.GradientStop, len(ease))
+		stops := make([]ui.GradientStop, len(ease))
 		for i, a := range ease {
 			alpha := 1 - a
 			if !fromTop {
 				alpha = a
 			}
-			stops[i] = paint.GradientStop{Offset: float32(i) / 4, Color: bg.WithAlpha(alpha)}
+			stops[i] = ui.GradientStop{Offset: float32(i) / 4, Color: pageBg.WithAlpha(alpha)}
 		}
-		p.FillPathBrush(pb.Commands(), paint.FillNonZero, paint.LinearGradientBrush(
-			paint.PtF{X: float32(view.X), Y: y0},
-			paint.PtF{X: float32(view.X), Y: y1},
-			stops,
+		p.FillBrush(geom.RectF{X: view.X, Y: float64(y0), W: view.W, H: float64(y1 - y0)}, [4]float32{}, ui.LinearGradientPoints(
+			0, 0,
+			0, 1,
+			stops...,
 		))
 	}
 	if top > 0 {
@@ -51,25 +48,25 @@ func TestEdgeFadesMatchGradientMasks(t *testing.T) {
 					el.Theme = settings.Semantic()
 					el.Top, el.Bottom, el.Dock = 64, 48, 48
 					top, bottom := el.edgeFades()
-					draw := func(p *paint.Painter, view geom.RectF) {
-						p.FillRect(geom.RectF{X: view.X + 8, Y: view.Y, W: 24, H: view.H}, el.Theme.Accent.Foreground.Paint())
-						p.FillRect(geom.RectF{X: view.X + 40, Y: view.Y, W: 24, H: view.H}, el.Theme.Prose.Selection.Paint())
+					draw := func(p *ui.Canvas, view geom.RectF) {
+						p.FillRect(geom.RectF{X: view.X + 8, Y: view.Y, W: 24, H: view.H}, el.Theme.Accent.Foreground)
+						p.FillRect(geom.RectF{X: view.X + 40, Y: view.Y, W: 24, H: view.H}, el.Theme.Prose.Selection)
 						l1 := el.textSys().Layout(text.Params{Text: "Title", Style: text.Style{Family: theme.UIFontFamily, Size: 19}})
 						l2 := el.textSys().Layout(text.Params{Text: "Text", Style: text.Style{Family: theme.UIFontFamily, Size: 19}})
-						p.Text(paint.PtF{X: float32(view.X) + 72, Y: float32(view.Y) + 8}, l1, el.Theme.Text.Default.Paint())
-						p.Text(paint.PtF{X: float32(view.X) + 72, Y: float32(view.Y+view.H) - 28}, l2, el.Theme.Text.Default.Paint())
+						p.DrawText(float32(view.X)+72, float32(view.Y)+8, l1, el.Theme.Text.Default)
+						p.DrawText(float32(view.X)+72, float32(view.Y+view.H)-28, l2, el.Theme.Text.Default)
 					}
 					tt := newTester(t, func(c *ui.Ctx) {
-						if rt := c.Runtime(); rt != nil {
-							el.textSystem = rt.Text
+						if sys := c.TextSystem(); sys != nil {
+							el.textSystem = sys
 						}
 						ui.Box(c).Fill().Bg(el.Theme.Surface.Page).Body(func() {
 							ui.Box(c).Float().Pos(0, 0).Size(ui.Px(160), ui.Px(float32(height))).
-								Draw(draw).DrawOver(func(p *paint.Painter, bounds geom.RectF) {
+								Draw(draw).DrawOver(func(p *ui.Canvas, bounds geom.RectF) {
 								paintReferenceEdges(p, bounds, el.Theme.Surface.Page, top, bottom)
 							})
 							ui.Box(c).Float().Pos(160, 0).Size(ui.Px(160), ui.Px(float32(height))).
-								Draw(draw).DrawOver(func(p *paint.Painter, bounds geom.RectF) {
+								Draw(draw).DrawOver(func(p *ui.Canvas, bounds geom.RectF) {
 								el.paintEdges(p, textRect(bounds))
 							})
 						})

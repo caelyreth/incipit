@@ -173,7 +173,7 @@ func (el *Element) binding(id vocab.CommandID) string {
 func (el *Element) toolsAnchor(c *ui.Ctx, pl *pageLayout, focused bool) (text.Rect, time.Duration, bool) {
 	t := &el.tools
 	ed := el.Editor
-	now := c.Now()
+	now := time.Unix(0, 0).Add(c.Now())
 	sel := ed.Selection()
 	if sel != t.at {
 		// Another selection: one a tool made keeps the tools as they are;

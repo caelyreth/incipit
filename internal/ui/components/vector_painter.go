@@ -9,6 +9,11 @@ import (
 	"github.com/ekesti/etch/ui"
 )
 
+// PtF is a 2D DIP coordinate point shared across vector painting and layout helpers.
+type PtF struct {
+	X, Y float32
+}
+
 // VectorPainter is the screen-and-PDF vector drawing surface shared by
 // Incipit components and page renderers. Both *ui.Canvas and Incipit's
 // pdf.Recorder satisfy it directly.
@@ -17,11 +22,13 @@ type VectorPainter interface {
 	FillRoundedRect(r geom.RectF, radii [4]float32, col ui.Color)
 	FillBrush(r geom.RectF, radii [4]float32, br ui.Brush)
 	Border(r geom.RectF, radii [4]float32, width float32, col ui.Color)
+	Shadow(r geom.RectF, radii [4]float32, sh ui.Shadow)
 	Line(p0, p1 [2]float32, width float32, col ui.Color)
 	FillPath(p svg.Path, rule svg.FillRule, col ui.Color)
 	StrokePath(p svg.Path, st svg.StrokeStyle, col ui.Color)
 	DrawText(x, y float32, layout *text.Layout, col ui.Color)
 	DrawTextColored(x, y float32, layout *text.Layout, defaultCol ui.Color, spans []ui.TextColorSpan)
+	DrawSVG(doc *svg.Doc, dst geom.RectF, opts ...svg.DrawOptions)
 	DrawImage(dst geom.RectF, img gpu.ImageHandle, uv geom.RectF, tint ui.Color, radius float32)
 	PushTranslate(dx, dy float32)
 	PushScale(sx, sy float32)

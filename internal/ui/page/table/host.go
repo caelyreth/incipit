@@ -13,7 +13,6 @@ import (
 	"github.com/caelyreth/incipit/internal/ui/components"
 	"github.com/caelyreth/incipit/internal/ui/motion"
 	"github.com/caelyreth/incipit/internal/ui/theme"
-	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/sys/input"
 )
@@ -46,7 +45,7 @@ type Surface struct {
 	X, Y      float32
 	W, H      float32
 	Shown     bool
-	Paint     func(p *paint.Painter, sx, sy float32)
+	Paint     func(p components.VectorPainter, sx, sy float32)
 	SetPos    func(x, y float32)
 	CaretRect func(u int) text.Rect
 }
@@ -198,7 +197,7 @@ type Host interface {
 	Column() float32
 	Near() doc.ID
 	HotKey() ControlKey
-	Pointer() paint.PtF
+	Pointer() components.PtF
 	PointerIn() bool
 	Viewport() text.Rect
 	ToPage(x, y float32) (float32, float32)
@@ -224,7 +223,7 @@ type Host interface {
 	ControlMetrics() ControlMetrics
 	ObjectRadius(m Metrics) float32
 	TextSystem() *text.System
-	PaintChip(p *paint.Painter, text string, place func(text.Rect) (text.Rect, bool))
+	PaintChip(p components.VectorPainter, text string, place func(text.Rect) (text.Rect, bool))
 	CursorAt(x, y float32) (input.Cursor, bool)
 	PlaceForMenu(x, y float32, at time.Time)
 }

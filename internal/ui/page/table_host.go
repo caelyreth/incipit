@@ -10,7 +10,6 @@ import (
 	"github.com/caelyreth/incipit/internal/ui/components"
 	"github.com/caelyreth/incipit/internal/ui/page/table"
 	"github.com/caelyreth/incipit/internal/ui/theme"
-	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/sys/input"
 )
@@ -35,11 +34,11 @@ func (tableKind) lay(lc *layoutCache, u *unitLayout, p *present.Presentation, co
 	u.frame = objectRadius(m)
 }
 
-func (tableKind) paint(el *Element, p *paint.Painter, u *unitLayout, ux, uy float32) float32 {
+func (tableKind) paint(el *Element, p components.VectorPainter, u *unitLayout, ux, uy float32) float32 {
 	return table.Kind{}.Paint(el.tableHost(), p, el.tableUnit(u), ux, uy)
 }
 
-func (tableKind) over(el *Element, p *paint.Painter, u *unitLayout, ux, uy float32) {
+func (tableKind) over(el *Element, p components.VectorPainter, u *unitLayout, ux, uy float32) {
 	table.Kind{}.Over(el.tableHost(), p, el.tableUnit(u), ux, uy)
 }
 
@@ -137,7 +136,7 @@ func (tableKind) anchor(el *Element, was *unitLayout, wasY float32, u *unitLayou
 	return table.Kind{}.Anchor(el.tableHost(), el.tableUnit(was), wasY, el.tableUnit(u))
 }
 
-func (tableKind) chrome(el *Element, p *paint.Painter, u *unitLayout, ox, oy float32) bool {
+func (tableKind) chrome(el *Element, p components.VectorPainter, u *unitLayout, ox, oy float32) bool {
 	return table.Kind{}.Chrome(el.tableHost(), p, el.tableUnit(u), ox, oy)
 }
 
@@ -157,7 +156,7 @@ func (h tableHost) Near() doc.ID            { return h.el.near }
 func (h tableHost) HotKey() table.ControlKey {
 	return toTableControlKey(h.el.hotKey)
 }
-func (h tableHost) Pointer() paint.PtF { return h.el.pointer }
+func (h tableHost) Pointer() components.PtF { return h.el.pointer }
 func (h tableHost) PointerIn() bool    { return h.el.pointerIn }
 func (h tableHost) Viewport() text.Rect { return h.el.viewport }
 func (h tableHost) ToPage(x, y float32) (float32, float32) {
@@ -226,7 +225,7 @@ func (h tableHost) ObjectRadius(m table.Metrics) float32 {
 	return objectRadius(Metrics{Body: m.Body, Spacing: m.Spacing, Width: m.Width, Reach: m.Reach})
 }
 func (h tableHost) TextSystem() *text.System { return h.el.textSys() }
-func (h tableHost) PaintChip(p *paint.Painter, text string, place func(text.Rect) (text.Rect, bool)) {
+func (h tableHost) PaintChip(p components.VectorPainter, text string, place func(text.Rect) (text.Rect, bool)) {
 	h.el.paintChip(p, text, place)
 }
 func (h tableHost) CursorAt(x, y float32) (input.Cursor, bool) {
@@ -306,7 +305,7 @@ func surfaceTableView(el *Element, s *surfaceLayout) table.Surface {
 		},
 	}
 	if el != nil {
-		ts.Paint = func(p *paint.Painter, sx, sy float32) {
+		ts.Paint = func(p components.VectorPainter, sx, sy float32) {
 			el.paintSurface(p, s, sx, sy, false, 1)
 		}
 	}
