@@ -72,6 +72,17 @@ func GlyphCenterBaseline(centerY, glyphSize float32) float32 {
 	return centerY + 0.36*glyphSize
 }
 
+func labelStyled(c *ui.Ctx, text string, size theme.TextSize, color ui.Color, features string) ui.Handle {
+	scale := UIFontSize(c)
+	pt := size.Size(scale)
+	return ui.Text(c, text, ui.TextStyle{
+		Family:     theme.UIFontFamily,
+		Size:       pt,
+		LineHeight: size.LineHeight(scale) / max(pt, 1),
+		Features:   features,
+	}).Fg(color)
+}
+
 // Label applies Incipit's chrome type scale, including its paired line height.
 func Label(
 	c *ui.Ctx,
@@ -79,13 +90,17 @@ func Label(
 	size theme.TextSize,
 	color ui.Color,
 ) ui.Handle {
-	scale := UIFontSize(c)
-	pt := size.Size(scale)
-	return ui.Text(c, text, ui.TextStyle{
-		Family:     theme.UIFontFamily,
-		Size:       pt,
-		LineHeight: size.LineHeight(scale) / max(pt, 1),
-	}).Fg(color)
+	return labelStyled(c, text, size, color, "")
+}
+
+// TabularLabel is Label with tabular numerals ("tnum") enabled.
+func TabularLabel(
+	c *ui.Ctx,
+	text string,
+	size theme.TextSize,
+	color ui.Color,
+) ui.Handle {
+	return labelStyled(c, text, size, color, "tnum")
 }
 
 // CenteredLabel returns a single-line UI-face label lifted so its
@@ -99,6 +114,17 @@ func CenteredLabel(
 ) ui.Handle {
 	scale := UIFontSize(c)
 	return Lift(Label(c, text, size, color).MaxLines(1).Truncate(ui.TruncateEnd), capLift(c, size.Size(scale)))
+}
+
+// TabularCenteredLabel is CenteredLabel with tabular numerals ("tnum") enabled.
+func TabularCenteredLabel(
+	c *ui.Ctx,
+	text string,
+	size theme.TextSize,
+	color ui.Color,
+) ui.Handle {
+	scale := UIFontSize(c)
+	return Lift(TabularLabel(c, text, size, color).MaxLines(1).Truncate(ui.TruncateEnd), capLift(c, size.Size(scale)))
 }
 
 // BaselineRow returns a horizontal row that aligns mixed-size chrome labels on
