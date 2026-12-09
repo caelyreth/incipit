@@ -86,7 +86,7 @@ func (n note) drawsLive(*State) bool {
 	return false
 }
 
-func (n note) view(_ *State, c *ui.Ctx, semantic theme.Theme, box ui.Handle, _ stageFrame, sh shape, _ bool, m blockMetrics, _ bool) {
+func (n note) view(_ *State, c *ui.Ctx, semantic theme.Theme, box ui.Handle, _ stageFrame, sh shape, _ bool, m blockMetrics, animate bool) {
 	box.Gap(m.headGap).Body(func() {
 		cardHead(c, semantic, n.icon, n.title, m)
 		cardRows(c, sh, m, func(r row) {
@@ -103,7 +103,7 @@ func (n note) view(_ *State, c *ui.Ctx, semantic theme.Theme, box ui.Handle, _ s
 						Access(ui.Access{Role: input.RoleButton, Label: r.line.text, Actions: input.ActionPress}).
 						OnClick(func(*ui.InputEvent) { run() }).
 						Radius(6 * m.k).
-						HoverBg(semantic.GhostElement.Hover)
+						Interactive(ui.Style{}.Bg(semantic.GhostElement.Hover), components.HoverSpring(animate))
 					ink = semantic.Text.Default
 					line = btn
 				})

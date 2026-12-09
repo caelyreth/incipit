@@ -9,7 +9,6 @@ import (
 	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/caelyreth/incipit/locales"
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/kit/edit"
 	"github.com/ekesti/etch/kit/focus"
@@ -24,7 +23,7 @@ type queryInput struct {
 	caret      int
 	suggestion int
 	first      int
-	pointer    paint.PtF
+	pointer    components.PtF
 	pointed    bool
 	dismissed  string
 	selectAll  bool
@@ -266,7 +265,7 @@ func (s *State) suggestions(c *ui.Ctx, semantic theme.Theme, in *queryInput, slo
 				slot.openSt.Set(nextOpen)
 			}
 			if nextOpen {
-				slot.revSt.Set(slot.revSt.Peek() + 1)
+				slot.revSt.Touch()
 			}
 		},
 		func(c *ui.Ctx, p overlay.PopoverContent) {
@@ -285,11 +284,11 @@ func (s *State) suggestions(c *ui.Ctx, semantic theme.Theme, in *queryInput, slo
 				width = 240
 			}
 			components.OutlinedSurface(panel, semantic, scale).
-				W(ui.Px(width)).PadAll(pad).BindOpacity(p.Presence.Progress).
+				W(ui.Px(width)).PadAll(pad).BindOpacity(p.State.Progress).
 				Access(ui.Access{Role: input.RoleList, Label: locales.Suggestions()}).
 				Input(ui.Input{
 					OnPointerMove: func(ev *ui.InputEvent) {
-						pt := paint.PtF{X: ev.LocalX, Y: ev.LocalY}
+						pt := components.PtF{X: ev.LocalX, Y: ev.LocalY}
 						if in.pointed && pt != in.pointer {
 							if i := int((ev.LocalY - 1 - pad) / row); i >= 0 && i < len(items) {
 								in.suggestion = in.first + i
@@ -312,7 +311,7 @@ func (s *State) suggestions(c *ui.Ctx, semantic theme.Theme, in *queryInput, slo
 					Radius(metrics.PanelRadius - pad).Bg(semantic.GhostElement.Hover).ZOrder(-1).
 					PassThrough()
 				if animate {
-					hl.LayoutTransition(ui.LayoutTransitionOpts{Spring: components.Settle(components.MotionNormal)})
+					hl.FLIP(shellFLIPKey("qf-hl-"+prefix), components.Settle(components.MotionNormal))
 				}
 				for _, item := range items {
 					item := item

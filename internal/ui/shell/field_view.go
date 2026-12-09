@@ -8,7 +8,6 @@ import (
 	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/caelyreth/incipit/locales"
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -80,7 +79,7 @@ func (s *State) fieldView(c *ui.Ctx, semantic theme.Theme, look stageLook, x, w,
 			s.field.next = change{}
 		}
 		s.field.listed = listed
-		f := s.results(c.Now())
+		f := s.results(frameNow(c))
 		shapes := s.shapes(c, f, m)
 		heights := make([]float32, len(shapes))
 		for i, sh := range shapes {
@@ -156,10 +155,8 @@ func (s *State) fieldView(c *ui.Ctx, semantic theme.Theme, look stageLook, x, w,
 		}
 		var scrolling bool
 		s.field.scroll, scrolling = components.OverscrollPanel.Step(&s.field.wheel, &s.field.over,
-			s.field.scroll, s.field.lo, s.field.hi, h, s.Settings.UIFontSize, c.Now(), animate)
-		if scrolling {
-			c.RequestFrame()
-		}
+			s.field.scroll, s.field.lo, s.field.hi, h, s.Settings.UIFontSize, frameNow(c), animate)
+		s.requestNextFrame(c, "field-scroll", scrolling)
 		s.field.rail = s.field.rail[:0]
 		if listed {
 			s.field.rail = railStops(s.field.rail, &f, frames)
@@ -181,7 +178,7 @@ func (s *State) fieldView(c *ui.Ctx, semantic theme.Theme, look stageLook, x, w,
 			s.field.entered = false
 			s.enter(s.field.enteredAside)
 		}
-		manual := c.Now().Before(s.field.manual) || s.field.wheel.Moving()
+		manual := frameNow(c).Before(s.field.manual) || s.field.wheel.Moving()
 		atEnd := !manual && (listed || reached > 0) && s.field.scroll >= reached-0.5
 		place := placeKey(listed, f.query)
 		switch {
@@ -222,10 +219,11 @@ func (s *State) fieldView(c *ui.Ctx, semantic theme.Theme, look stageLook, x, w,
 			}
 		}
 		s.comeHome(c, view, animate)
-		if s.field.hold {
+		held := s.field.hold
+		if held {
 			s.field.hold = false
-			c.RequestFrame()
 		}
+		s.requestNextFrame(c, "field-hold", held)
 		live := make(map[string]bool, len(frames))
 		for _, fr := range frames {
 			live[fr.ID] = true
@@ -413,7 +411,7 @@ func (s *State) fieldView(c *ui.Ctx, semantic theme.Theme, look stageLook, x, w,
 				ground := semantic.Surface.Background
 				ui.Key(c, "field-edges", func() {
 					ui.Box(c).Float().Pos(0, 0).Size(ui.Px(w), ui.Px(h)).PassThrough().
-						Draw(func(p *paint.Painter, r geom.RectF) {
+						Draw(func(p *ui.Canvas, r geom.RectF) {
 							s.field.edges.Paint(p, r, ground, topFade, bottomFade)
 						})
 				})

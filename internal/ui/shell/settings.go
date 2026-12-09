@@ -283,14 +283,13 @@ func (s *State) settingsCategoryHead(c *ui.Ctx, semantic theme.Theme, sc setting
 			Access(ui.Access{Role: input.RoleButton, Label: sc.title, Actions: input.ActionPress}).
 			OnClick(func(*ui.InputEvent) { s.intoSettings(sc.category, "", fr.Rect) }).
 			Bg(semantic.GhostElement.Background).
-			HoverBg(semantic.GhostElement.Hover).
-			LookTransition(components.LookSpec(animate))
+			Interactive(ui.Style{}.Bg(semantic.GhostElement.Hover), components.HoverSpring(animate))
 		head.Body(func() {
 			components.Icon(c, settingsCategoryIcon(sc.category).SVG(), 15*m.k, semantic.Icon.Muted).Shrink(0)
 			components.BaselineRow(c).W(ui.Flex(1)).MinW(ui.Px(0)).Gap(8*m.k).Body(func() {
 				components.Label(c, sc.title, theme.TextDefault, semantic.Text.Heading).W(ui.Flex(1)).MinW(ui.Px(0)).MaxLines(1)
-				components.Label(c, thousands(len(sc.sections)), theme.TextXSmall, semantic.Text.Muted).
-					MaxLines(1).Shrink(0).UpdateTextStyle(func(s *ui.TextStyle) { s.Features = "tnum" })
+				components.TabularLabel(c, thousands(len(sc.sections)), theme.TextXSmall, semantic.Text.Muted).
+					MaxLines(1).Shrink(0)
 			})
 		})
 	})
@@ -326,7 +325,7 @@ func (s *State) settingsMoreRow(c *ui.Ctx, semantic theme.Theme, category string
 		OnClick(func(*ui.InputEvent) { s.intoSettings(category, "", fr.Rect) })
 	s.rowFill(c, semantic, btn, "", animate)
 	btn.Body(func() {
-		components.CenteredLabel(c, label, theme.TextXSmall, semantic.Text.Muted).UpdateTextStyle(func(s *ui.TextStyle) { s.Features = "tnum" })
+		components.TabularCenteredLabel(c, label, theme.TextXSmall, semantic.Text.Muted)
 	})
 }
 
@@ -355,7 +354,7 @@ func (settingsCard) drawsLive(*State) bool { return true }
 func (sc settingsCard) view(s *State, c *ui.Ctx, semantic theme.Theme, box ui.Handle, fr stageFrame, sh shape, current bool, m blockMetrics, animate bool) {
 	// Pressed in its category's card, it is marked a moment as it arrives
 	// where it always stands.
-	if a := s.arrivalAt(fr.ID, c.Now()); a > 0 {
+	if a := s.arrivalAt(fr.ID, frameNow(c)); a > 0 {
 		box = box.Bg(semantic.Accent.Tint.WithAlpha(a * semantic.Accent.Tint.A))
 	}
 	box.Body(func() {

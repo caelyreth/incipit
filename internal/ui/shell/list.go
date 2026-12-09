@@ -256,10 +256,9 @@ func (s *State) viewSwitch(c *ui.Ctx, semantic theme.Theme, size float32, animat
 				btn = components.Hint(c, semantic, btn, hint, binding, components.HintAfter)
 				// How far the fill stands behind this choice.
 				on := max(0, 1-abs32(at-float32(i)))
-				btn = btn.Bg(semantic.GhostElement.Hover.WithAlpha(0)).
-					LookTransition(components.LookSpec(animate))
+				btn = btn.Bg(semantic.GhostElement.Hover.WithAlpha(0))
 				if open && !choice.on {
-					btn = btn.HoverBg(semantic.GhostElement.Hover)
+					btn = btn.Interactive(ui.Style{}.Bg(semantic.GhostElement.Hover), components.HoverSpring(animate))
 				}
 				btn.Body(func() {
 					components.Icon(c, choice.icon.SVG(), face/2,

@@ -75,7 +75,7 @@ func (s *State) shift(c *ui.Ctx, field ui.Handle, frames []stageFrame, f found, 
 		s.field.now = s.field.next
 		s.field.next = change{}
 		s.field.rest = frames
-		s.field.swapAt = c.Now()
+		s.field.swapAt = frameNow(c)
 		if s.field.now.depth == stageSwap {
 			// What was drawn goes as it was. A card the new view shows too,
 			// as a group's card that is its divider in the list, goes under
@@ -140,11 +140,9 @@ func (s *State) shift(c *ui.Ctx, field ui.Handle, frames []stageFrame, f found, 
 		// the next, so the time this one takes is not a leap.
 		t = 0
 	case animate && s.field.now.depth == stageSwap:
-		elapsed := c.Now().Sub(s.field.swapAt)
+		elapsed := frameNow(c).Sub(s.field.swapAt)
 		t = max(0, min(1, float32(elapsed)/float32(components.MotionScene)))
-		if t < 1 {
-			c.RequestFrame()
-		}
+		s.requestNextFrame(c, "field-swap", t < 1)
 	case animate:
 		// A change of the query glides on a spring, which the cards follow
 		// as it goes: unhurried, and never past their places.

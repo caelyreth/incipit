@@ -52,9 +52,9 @@ func (s *State) springLoad(c *ui.Ctx, id string, g GroupItem, over bool, from st
 		}
 		return
 	case sp.id != id:
-		*sp = springing{id: id, at: c.Now()}
+		*sp = springing{id: id, at: frameNow(c)}
 	}
-	if left := springFor - c.Now().Sub(sp.at); left > 0 {
+	if left := springFor - frameNow(c).Sub(sp.at); left > 0 {
 		after(c, "spring-"+id, left)
 		return
 	}

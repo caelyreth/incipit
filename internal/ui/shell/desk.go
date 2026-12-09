@@ -9,8 +9,6 @@ import (
 	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/caelyreth/incipit/locales"
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/paint"
-	rtmotion "github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -88,8 +86,8 @@ type deskState struct {
 	// window, and pointed whether it moved since; claim is a column to give
 	// the keyboard to as it is built (desk_front.go).
 	at, held, holding string
-	pointer           paint.PtF
-	nextPointer       paint.PtF
+	pointer     components.PtF
+	nextPointer components.PtF
 	pointerOver       bool
 	pointed           bool
 	claim             string
@@ -234,21 +232,20 @@ func (s *State) deskEmpty(c *ui.Ctx, semantic theme.Theme, hovered bool, w, h, k
 		box := ui.Row(c).Float().Pos(0, 0).Size(ui.Px(w), ui.Px(h)).
 			Pad(ui.Edge{Right: max(0, w-visible)}).Align(ui.AlignCenter, ui.AlignCenter).
 			BindOpacity(st.Progress).
-			Draw(func(p *paint.Painter, r geom.RectF) { components.DashedOutline(p, r, radius, inv, line) })
+			Draw(func(p *ui.Canvas, r geom.RectF) { components.DashedOutline(p, r, radius, inv, line) })
 		box.Body(func() {
 			components.Icon(c, components.IconNewSheet.SVG(), 18*k*inv, semantic.Icon.Muted)
 		})
 	})
 }
 
-func emptySpec(animate bool) rtmotion.TransitionSpec {
+func emptySpec(animate bool) ui.PresenceSpec {
 	if !animate {
-		return rtmotion.TransitionSpec{Instant: true}
+		snap := ui.SpringSpec{Instant: true}
+		return ui.PresenceSpec{Enter: snap, Exit: snap}
 	}
-	return rtmotion.TransitionSpec{
-		Duration: components.MotionScene,
-		Curve:    components.SettleEase,
-	}
+	sp := components.Glide(components.MotionScene)
+	return ui.PresenceSpec{Enter: sp, Exit: sp}
 }
 
 // deskStrip draws the strip's columns.
@@ -273,7 +270,7 @@ func (s *State) deskStrip(c *ui.Ctx, semantic theme.Theme, animate bool) {
 	strip.Input(ui.Input{
 		OnScroll: func(ev *ui.InputEvent) {
 			s.desk.inputs++
-			s.desk.inputAt = c.Now()
+			s.desk.inputAt = frameNow(c)
 			s.desk.armed = true
 			s.desk.touching = motion.Phase(ev.Precise, ev.Momentum) == motion.Direct && (ev.DX != 0 || ev.DY != 0)
 			ms := motion.ScrollState{X: s.stripX(), MaxX: s.stripMaxX()}
@@ -393,7 +390,7 @@ func (s *State) stripAt(x float32) {
 // the desk moves the strip itself, it goes where it is sent.
 func (s *State) magnet(c *ui.Ctx, k float32, animate bool) {
 	x := s.stripX()
-	since := c.Now().Sub(s.desk.inputAt)
+	since := frameNow(c).Sub(s.desk.inputAt)
 	quiet := !s.desk.inputAt.IsZero() && since >= magnetQuiet
 	if s.desk.armed && !s.desk.inputAt.IsZero() && since < magnetQuiet {
 		after(c, "desk-magnet-quiet", magnetQuiet-since)
@@ -447,10 +444,11 @@ func (s *State) column(c *ui.Ctx, of deskColumn, w, settled, origin float32, ani
 	colHovered := ui.Use(c, func() *bool { return new(bool) })
 	colRef := ui.UseRef(c)
 	col := ui.Col(c).Ref(colRef).W(ui.Px(w)).Shrink(0).H(ui.Pct(1)).
-		LayoutTransition(ui.LayoutTransitionOpts{Spring: components.Glide(components.MotionPanel)}).
 		OnHover(s.hoverSetter(colHovered))
-	if !animate {
-		col = col.LayoutTransition(ui.LayoutTransitionOpts{Spring: ui.SpringSpec{Instant: true}})
+	if animate {
+		col = col.FLIP(shellFLIPKey("desk-col-"+key), components.Glide(components.MotionPanel))
+	} else {
+		col = col.FLIP(shellFLIPKey("desk-col-"+key), ui.SpringSpec{Instant: true})
 	}
 	col.OnLayout(func(b, _ geom.RectF) {
 		if s.desk.colBounds == nil {
@@ -477,9 +475,12 @@ func (s *State) column(c *ui.Ctx, of deskColumn, w, settled, origin float32, ani
 		s.moveStrip(to, animate && !s.desk.bringAtOnce)
 		if to <= s.stripMaxX()+0.5 {
 			s.desk.bring = ""
+			s.requestNextFrame(c, "desk-bring-"+key, false)
 		} else {
-			c.RequestFrame()
+			s.requestNextFrame(c, "desk-bring-"+key, true)
 		}
+	} else {
+		s.requestNextFrame(c, "desk-bring-"+key, false)
 	}
 	return col, colRef, *colHovered, s.inFront(colRef, *colHovered, of), shown
 }
@@ -542,10 +543,8 @@ func (s *State) statistics(c *ui.Ctx, semantic theme.Theme, layout theme.Layout,
 		Access(ui.Access{Role: input.RoleButton, Label: s.Statistics, Actions: input.ActionPress}).
 		OnClick(func(*ui.InputEvent) { s.ShowInfo(s.ActivePage) })
 	button.Body(func() {
-		components.CenteredLabel(c, s.Statistics, theme.TextXSmall, semantic.Text.Muted).
-			UpdateTextStyle(func(s *ui.TextStyle) { s.Features = "tnum" }).
-			Hover(ui.Style{}.Fg(semantic.Text.Default)).
-			LookTransition(components.LookSpec(animate))
+		components.TabularCenteredLabel(c, s.Statistics, theme.TextXSmall, semantic.Text.Muted).
+			Interactive(ui.Style{}.Fg(semantic.Text.Default), components.HoverSpring(animate))
 	})
 	components.Hint(c, semantic, button, locales.CommandSheetInfo(), s.binding(verbInfo), components.HintAbove)
 }

@@ -194,7 +194,6 @@ func (s *State) actionsButton(c *ui.Ctx, semantic theme.Theme, acts []fieldActio
 	end := ui.Row(c).Size(ui.Px(width), ui.Pct(1)).Shrink(0).PadAll(pad).
 		Align(ui.AlignEnd, ui.AlignCenter).Justify(ui.AlignEnd).
 		PreserveFocus().Cursor(input.CursorDefault).
-		Group().LookTransition(components.LookSpec(animate)).
 		Access(ui.Access{Role: input.RoleButton, Label: label, Actions: input.ActionPress})
 	if len(acts) == 0 {
 		end.Disabled(true)
@@ -210,7 +209,7 @@ func (s *State) actionsButton(c *ui.Ctx, semantic theme.Theme, acts []fieldActio
 	open := followHandle(c, end, "open", boolFloat(s.field.acting), components.MotionQuick, animate)
 	face := max(float32(0), pillH-2*(pillBorder+pad))
 	end.Body(func() {
-		hover := ui.GroupHover(c)
+		hover := end.HoverFloat(components.HoverSpring(animate))
 		restBg := components.Blend(semantic.GhostElement.Background, semantic.Surface.Chosen, open)
 		ui.Row(c).Size(ui.Px(face), ui.Px(face)).Shrink(0).Radius(face/2).
 			Align(ui.AlignCenter, ui.AlignCenter).Justify(ui.AlignCenter).PassThrough().

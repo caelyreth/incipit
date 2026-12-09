@@ -139,9 +139,9 @@ func (s *State) undoNotice() bool {
 func (s *State) noticeView(c *ui.Ctx, semantic theme.Theme, r stageRect, w, gap, k float32, animate bool) {
 	if n := s.field.notice; n != nil {
 		if n.at.IsZero() {
-			n.at = c.Now()
+			n.at = frameNow(c)
 		}
-		if left := noticeFor - c.Now().Sub(n.at); left <= 0 || n.query != s.wholeQuery() {
+		if left := noticeFor - frameNow(c).Sub(n.at); left <= 0 || n.query != s.wholeQuery() {
 			s.field.notice = nil
 		} else {
 			after(c, "notice", left)
@@ -181,8 +181,7 @@ func (s *State) noticeView(c *ui.Ctx, semantic theme.Theme, r stageRect, w, gap,
 			}).
 			OnClick(func(*ui.InputEvent) { s.undoNotice() }).
 			Bg(semantic.GhostElement.Background).
-			HoverBg(semantic.GhostElement.Hover).
-			LookTransition(components.LookSpec(animate))
+			Interactive(ui.Style{}.Bg(semantic.GhostElement.Hover), components.HoverSpring(animate))
 		btn.Body(func() {
 			components.CenteredLabel(c, locales.Undo(), theme.RowNote, semantic.Accent.Foreground).MaxLines(1)
 		})

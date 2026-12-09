@@ -281,9 +281,7 @@ func (s *State) pillView(c *ui.Ctx, semantic theme.Theme, r stageRect, acts []fi
 	})
 
 	caret := slot.buf.RuneSelection()[1]
-	if s.offer(byteOffset(s.field.words, caret)) {
-		c.RequestFrame()
-	}
+	needFrame := s.offer(byteOffset(s.field.words, caret))
 	focused := c.Env().Focused && inputRef.IsFocused()
 	if pressing := focused && s.pressesKeys(); pressing != s.field.pressing && s.AppSettings != nil {
 		s.field.pressing = pressing
@@ -295,8 +293,9 @@ func (s *State) pillView(c *ui.Ctx, semantic theme.Theme, r stageRect, acts []fi
 		if !open {
 			s.settleQuery()
 		}
-		c.RequestFrame()
+		needFrame = true
 	}
+	s.requestNextFrame(c, "pill-next", needFrame)
 	pill.Input(ui.Input{
 		OnPointerDown: func(*ui.InputEvent) {
 			if !s.field.home {

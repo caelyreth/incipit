@@ -36,12 +36,17 @@ func dangerTone(
 	if keyed {
 		base = hoverGround
 	}
+	focused := ui.Use(c, func() *ui.State[bool] { return ui.NewState(false) })
+	bdrCol := components.Blend(restBorder, danger.Border, amount)
+	if focused.Get(c) {
+		bdrCol = semantic.Border.Focused
+	}
 	btn = btn.Bg(components.Blend(base, danger.Background, amount)).
-		Border(ui.Border{Width: 1, Color: components.Blend(restBorder, danger.Border, amount)}).
-		FocusBorder(ui.Border{Width: 1, Color: semantic.Border.Focused}).
-		LookTransition(components.LookSpec(animate))
+		Border(ui.Border{Width: 1, Color: bdrCol}).
+		OnFocus(func(visible bool) { focused.Set(visible) }).
+		OnBlur(func() { focused.Set(false) })
 	if !keyed {
-		btn.HoverBg(components.Blend(hoverGround, danger.Background, amount))
+		btn.Interactive(ui.Style{}.Bg(components.Blend(hoverGround, danger.Background, amount)), components.HoverSpring(animate))
 	}
 	return amount, danger.Foreground
 }
@@ -59,7 +64,7 @@ func (s *State) armed(c *ui.Ctx, key string) bool {
 	if s.armedKey != key {
 		return false
 	}
-	now := c.Now()
+	now := frameNow(c)
 	if s.armedAt.IsZero() {
 		s.armedAt = now
 	}

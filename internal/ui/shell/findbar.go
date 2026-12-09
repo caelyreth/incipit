@@ -86,7 +86,7 @@ func (s *State) stepFind(forward bool) {
 func (s *State) findBarView(c *ui.Ctx, semantic theme.Theme, animate bool) {
 	scale := s.Settings.UIFontSize
 	metrics := theme.DefaultControls.Scaled(scale)
-	ui.Presence(c, true, popTransitionSpec(animate), func(c *ui.Ctx, st ui.PresenceState) {
+	ui.Presence(c, true, components.PopoverPresence(scale, animate), func(c *ui.Ctx, st ui.PresenceState) {
 		bar := ui.Row(c).
 			W(ui.Px(480*scale/theme.DefaultUIFontSize)).MaxW(ui.Pct(1)).
 			Align(ui.AlignStart, ui.AlignCenter).Gap(theme.Space06.DIPs(scale)).PadAll(theme.Space04.DIPs(scale)).
@@ -110,7 +110,7 @@ func (s *State) findBarView(c *ui.Ctx, semantic theme.Theme, animate bool) {
 			if note != "" && s.FindCount.Total == 0 {
 				color = semantic.Status.Danger.Foreground
 			}
-			components.CenteredLabel(c, note, theme.RowMeta, color).UpdateTextStyle(func(s *ui.TextStyle) { s.Features = "tnum" }).
+			components.TabularCenteredLabel(c, note, theme.RowMeta, color).
 				Access(ui.Access{Role: input.RoleStatus}).Shrink(0)
 			components.VerticalDivider(c, semantic)
 			step := func(key, label, binding string, icon components.IconName, forward bool) {

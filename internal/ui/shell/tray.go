@@ -183,10 +183,9 @@ func (s *State) trayCard(c *ui.Ctx, semantic theme.Theme, sh SheetItem, width, s
 			}).
 			Bg(semantic.Surface.Page).
 			Border(ui.Border{Width: 1, Color: semantic.Border.Variant}).
-			Hover(ui.Style{}.
+			Interactive(ui.Style{}.
 				Bg(components.Blend(semantic.Surface.Page, semantic.GhostElement.Hover, 1)).
-				Border(ui.Border{Width: 1, Color: semantic.Border.Default})).
-			LookTransition(components.LookSpec(animate))
+				Border(ui.Border{Width: 1, Color: semantic.Border.Default}), components.HoverSpring(animate))
 		if s.dragFrom(c, btn, sheetDrag{id: sh.ID, tray: true}) {
 			shown = 1
 		}
@@ -197,7 +196,7 @@ func (s *State) trayCard(c *ui.Ctx, semantic theme.Theme, sh SheetItem, width, s
 					components.Label(c, sh.Excerpt, theme.TextXSmall, semantic.Text.Muted).MaxLines(2)
 				}
 				if sh.Words > 0 {
-					components.Label(c, locales.WordsCount(sh.Words, thousands(sh.Words)), theme.TextXSmall, semantic.Text.Muted).MaxLines(1).UpdateTextStyle(func(s *ui.TextStyle) { s.Features = "tnum" })
+					components.TabularLabel(c, locales.WordsCount(sh.Words, thousands(sh.Words)), theme.TextXSmall, semantic.Text.Muted).MaxLines(1)
 				}
 			})
 		})

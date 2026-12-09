@@ -12,7 +12,6 @@ import (
 	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/caelyreth/incipit/locales"
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
@@ -555,7 +554,7 @@ func (s *State) ribbon(c *ui.Ctx, semantic theme.Theme, p ribbonPlace, k float32
 			Scale(0.93 + 0.07*prog).
 			Opacity(shown * prog)
 		if moves {
-			outer.LayoutTransition(ui.LayoutTransitionOpts{Spring: components.Settle(components.MotionScene)})
+			outer.FLIP(shellFLIPKey("ribbon-"+key), components.Settle(components.MotionScene))
 		}
 		if shown < 0.5 {
 			outer.PassThrough().Disabled(true)
@@ -570,11 +569,10 @@ func (s *State) ribbon(c *ui.Ctx, semantic theme.Theme, p ribbonPlace, k float32
 				btn.PassThrough().Disabled(true)
 			}
 			if l.fill.A > 0 {
-				btn.Bg(l.fill).HoverBg(l.fill.WithAlpha(min(1, float32(l.fill.A)/255+0.1)))
+				btn.Bg(l.fill).Interactive(ui.Style{}.Bg(l.fill.WithAlpha(min(1, l.fill.A+0.1))), components.HoverSpring(animate))
 			} else {
-				btn.Bg(semantic.GhostElement.Background).HoverBg(semantic.GhostElement.Hover)
+				btn.Bg(semantic.GhostElement.Background).Interactive(ui.Style{}.Bg(semantic.GhostElement.Hover), components.HoverSpring(animate))
 			}
-			btn.LookTransition(components.LookSpec(animate))
 			if l.edge == edgeSolid {
 				btn.Border(ui.Border{Width: 1, Color: semantic.Border.Focused})
 			}
@@ -617,7 +615,7 @@ func (s *State) ribbon(c *ui.Ctx, semantic theme.Theme, p ribbonPlace, k float32
 			btn.Body(func() {
 				if l.edge == edgeDashed {
 					rim := semantic.Border.Default
-					ui.Box(c).Float().Fill().PassThrough().Draw(func(pt *paint.Painter, r geom.RectF) {
+					ui.Box(c).Float().Fill().PassThrough().Draw(func(pt *ui.Canvas, r geom.RectF) {
 						components.DashedOutline(pt, r, h/2, 1, rim)
 					})
 				}
@@ -627,7 +625,7 @@ func (s *State) ribbon(c *ui.Ctx, semantic theme.Theme, p ribbonPlace, k float32
 				components.BaselineRow(c).W(ui.Flex(1)).MinW(ui.Px(0)).Gap(6*k).Body(func() {
 					components.Label(c, l.label, theme.TextSmall, l.text).MaxLines(1).Shrink(0).W(ui.Flex(1))
 					if l.count != "" {
-						components.Label(c, l.count, theme.TextXSmall, semantic.Text.Muted).MaxLines(1).Shrink(0).UpdateTextStyle(func(s *ui.TextStyle) { s.Features = "tnum" })
+						components.TabularLabel(c, l.count, theme.TextXSmall, semantic.Text.Muted).MaxLines(1).Shrink(0)
 					}
 				})
 				if !l.closes {

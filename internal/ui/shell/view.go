@@ -25,11 +25,10 @@ func (s *State) Typing() bool {
 // and the writing actions floating over them.
 func (s *State) View(c *ui.Ctx) {
 	_ = s.revState().Get(c)
-	semantic, changing := s.Colors.At(s.Settings, c.Now())
-	if changing {
-		c.RequestFrame()
-	}
-	followWait := s.follow(c.Now())
+	now := frameNow(c)
+	semantic, changing := s.Colors.At(s.Settings, now)
+	s.requestNextFrame(c, "view-colors", changing)
+	followWait := s.follow(now)
 	w, h := viewportSize(c)
 	layout := theme.DefaultLayout
 	rootRef := ui.UseRef(c)
@@ -47,7 +46,7 @@ func (s *State) View(c *ui.Ctx) {
 		}).
 		OnKeyDown(func(ev *ui.InputEvent) {
 			if matchesShortcut(ev, 0, input.KeyEscape) {
-				if s.deskEscape(c.Now()) {
+				if s.deskEscape(frameNow(c)) {
 					ev.StopPropagation()
 				}
 			}

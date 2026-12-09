@@ -32,6 +32,7 @@ type testAccessNode struct {
 
 type shellTester struct {
 	tv    *uitest.TestView
+	rev   *ui.State[uint64]
 	now   time.Time
 	ts    time.Duration
 	lastX float64
@@ -43,13 +44,16 @@ type shellTester struct {
 
 func newShellTester(t testing.TB, build func(*ui.Ctx), w, h int) *shellTester {
 	t.Helper()
+	rev := ui.NewState[uint64](0)
 	st := &shellTester{
+		rev: rev,
 		vpW: float64(w),
 		vpH: float64(h),
 		env: input.Env{Focused: true, Active: true},
 	}
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		st.now = c.Now()
+		_ = rev.Get(c)
+		st.now = frameNow(c)
 		build(c)
 	}, uitest.TestViewOptions{
 		Width:   w,
@@ -61,13 +65,14 @@ func newShellTester(t testing.TB, build func(*ui.Ctx), w, h int) *shellTester {
 		t.Fatalf("uitest.NewTestView: %v", err)
 	}
 	st.tv = tv
+	tv.SetEnv(st.env, input.EnvFocused|input.EnvActive)
 	tv.Harness.SetAccessibility(true)
 	t.Cleanup(func() {
 		if st.tv != nil {
 			for _, w := range st.tv.DevWarnings() {
-				switch w.Code {
+				switch w.Kind {
 				case "duplicate_key", "duplicate_use_key", "duplicate_motion_key", "duplicate_presence_key", "duplicate_ref", "hook_type_mismatch", "anchor_missing":
-					t.Errorf("unexpected dev diagnostic %s: %s", w.Code, w.Message)
+					t.Errorf("unexpected dev diagnostic %s: %s", w.Kind, w.Message)
 				}
 			}
 		}
@@ -86,7 +91,7 @@ func (st *shellTester) Close() {
 func (st *shellTester) Now() time.Time { return st.now }
 
 func (st *shellTester) Frame() {
-	st.tv.View.RequestFrame()
+	st.rev.Touch()
 	st.tv.StepFrame(16 * time.Millisecond)
 	st.ts += 16 * time.Millisecond
 }
@@ -249,7 +254,7 @@ func (st *shellTester) findExact(label string) (uitest.Node, bool) {
 }
 
 func (st *shellTester) Find(label string) (testRect, bool) {
-	st.tv.View.RequestFrame()
+	st.rev.Touch()
 	st.tv.StepFrame(0)
 	n, ok := st.findExact(label)
 	if !ok {
@@ -259,7 +264,7 @@ func (st *shellTester) Find(label string) (testRect, bool) {
 }
 
 func (st *shellTester) Click(label string) error {
-	st.tv.View.RequestFrame()
+	st.rev.Touch()
 	st.tv.StepFrame(0)
 	if n, ok := st.findExact(label); ok {
 		cx, cy := n.Center()
@@ -270,7 +275,7 @@ func (st *shellTester) Click(label string) error {
 }
 
 func (st *shellTester) RightClick(label string) error {
-	st.tv.View.RequestFrame()
+	st.rev.Touch()
 	st.tv.StepFrame(0)
 	if n, ok := st.findExact(label); ok {
 		st.tv.RightClick(n)
@@ -433,15 +438,13 @@ func settle(tester *shellTester) {
 	for range 120 {
 		tester.tv.StepFrame(16 * time.Millisecond)
 		tester.ts += 16 * time.Millisecond
-		surf := tester.tv.Harness.Surface
-		mot := surf.Motion()
-		tbl := surf.Bindings()
-		pendingScopes := tbl != nil && tbl.Scopes.Count() > 0
-		hasShortTimer := surf.ActiveTimerCount() > 0 && timerTicks < 35
+		audit := tester.tv.View.Dev().AuditIdle()
+		bank := tester.tv.Harness.Surface.ChannelBank()
+		hasShortTimer := audit.ActiveTimers > 0 && timerTicks < 35
 		if hasShortTimer {
 			timerTicks++
 		}
-		if !tester.FramePending() && mot.ActiveCount() == 0 && mot.PendingSettleCount() == 0 && !pendingScopes && !hasShortTimer {
+		if !tester.FramePending() && audit.ActiveChannels == 0 && bank.ActiveHoverLeases == 0 && audit.ActiveTasks == 0 && !hasShortTimer {
 			idle++
 			if idle >= 2 {
 				return
@@ -910,12 +913,14 @@ func (f *fakeSettings) SectionView(c *ui.Ctx, _ theme.Theme, id string, _ Settin
 			f.drawn = map[string]time.Time{}
 		}
 		if _, ok := f.drawn[id]; !ok {
-			f.drawn[id] = c.Now()
+			f.drawn[id] = frameNow(c)
 		}
-		if h := f.grow * (1 + float32(c.Now().Sub(f.drawn[id])/(16*time.Millisecond))); h < f.tall {
+		if h := f.grow * (1 + float32(frameNow(c).Sub(f.drawn[id])/(16*time.Millisecond))); h < f.tall {
+			rev := ui.Use(c, func() *ui.State[uint64] { return ui.NewState[uint64](0) })
+			_ = rev.Get(c)
 			ui.Key(c, "grow", func() {
 				ui.Box(c).H(ui.Px(h))
-				c.RequestFrame()
+				ui.After(c, true, time.Millisecond, rev.Touch)
 			})
 		} else {
 			ui.Key(c, "grow", func() {

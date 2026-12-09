@@ -730,11 +730,10 @@ func TestSettingsCategoryHoverIsIsolatedPerCard(t *testing.T) {
 	tester.Move(keymap.X+keymap.W/2, keymap.Y+keymap.H/2)
 	settle(tester)
 
-	btnRole := fmt.Sprintf("role(%d)", input.RoleButton)
 	hoveredByLabel := map[string]bool{}
 	scopeByLabel := map[string]uint32{}
 	for _, nd := range tester.tv.View.Dev().TreeSnapshot() {
-		if nd.Role != btnRole {
+		if nd.Role != input.RoleButton {
 			continue
 		}
 		if nd.Label == "Keymap" || nd.Label == "Appearance" || nd.Label == "Editor" {
@@ -762,7 +761,7 @@ func TestSettingsCategoryHoverIsIsolatedPerCard(t *testing.T) {
 	}
 
 	for _, w := range tester.tv.DevWarnings() {
-		if w.Code == "duplicate_use_key" || w.Code == "duplicate_motion_key" || w.Code == "duplicate_presence_key" || w.Code == "duplicate_key" {
+		if w.Kind == "duplicate_use_key" || w.Kind == "duplicate_motion_key" || w.Kind == "duplicate_presence_key" || w.Kind == "duplicate_key" {
 			t.Fatalf("unexpected duplicate key/slot warning in settings view: %+v", w)
 		}
 	}

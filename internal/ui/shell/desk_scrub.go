@@ -74,7 +74,7 @@ func (s *State) deskFoot(c *ui.Ctx, semantic theme.Theme, gutter float32, animat
 	view := float32(s.desk.viewport.W) - 2*gutter
 	if stripX != s.desk.scrub.x {
 		s.desk.scrub.x = stripX
-		s.desk.scrub.movedAt = c.Now()
+		s.desk.scrub.movedAt = frameNow(c)
 	}
 	if len(spans) < 2 && !open && sw.grown < 0.001 {
 		s.desk.scrub.drawn = false
@@ -111,7 +111,7 @@ func (s *State) deskFoot(c *ui.Ctx, semantic theme.Theme, gutter float32, animat
 	// The stay counts from the strip's last move for scrubLinger.
 	moving := false
 	if !s.desk.scrub.movedAt.IsZero() {
-		if rem := scrubLinger - c.Now().Sub(s.desk.scrub.movedAt); rem > 0 {
+		if rem := scrubLinger - frameNow(c).Sub(s.desk.scrub.movedAt); rem > 0 {
 			moving = true
 			after(c, "scrub-rest", rem)
 		}

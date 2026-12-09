@@ -280,7 +280,7 @@ func (s *State) cardView(c *ui.Ctx, semantic theme.Theme, fr stageFrame, cd card
 			// Arriving, it is marked, unless it is its own row, which is.
 			arriving := float32(0)
 			if !slices.Contains(cd.rows, fr.ID) {
-				arriving = s.arrivalAt(fr.ID, c.Now())
+				arriving = s.arrivalAt(fr.ID, frameNow(c))
 			}
 			groundColor = components.Blend(semantic.Surface.Page, semantic.Accent.Tint, arriving)
 			frame = frame.Bg(groundColor).Border(ui.Border{Width: rim, Color: semantic.Border.Variant})
@@ -377,6 +377,6 @@ func cardHead(c *ui.Ctx, semantic theme.Theme, icon components.IconName, title s
 // moreLabel says how many rows a card leaves out.
 func moreLabel(c *ui.Ctx, semantic theme.Theme, more int, h float32, m blockMetrics) {
 	ui.Row(c).H(ui.Px(h)).PadXY(rowPad(m.scale), 0).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
-		components.CenteredLabel(c, locales.More(thousands(more)), theme.TextXSmall, semantic.Text.Muted).UpdateTextStyle(func(s *ui.TextStyle) { s.Features = "tnum" })
+		components.TabularCenteredLabel(c, locales.More(thousands(more)), theme.TextXSmall, semantic.Text.Muted)
 	})
 }

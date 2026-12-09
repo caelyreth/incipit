@@ -97,27 +97,20 @@ func (s *State) infoView(c *ui.Ctx, semantic theme.Theme, animate bool) {
 	if openSt.Peek() != s.info.open {
 		openSt.Set(s.info.open)
 	}
-	revSt := ui.Use(c, func() *ui.State[int] {
-		return ui.NewState(0)
-	})
-	if s.info.open {
-		revSt.Set(revSt.Peek() + 1)
-	}
 	tr := rtmotion.TransitionSpec{Instant: true}
 	if animate {
 		tr = rtmotion.TransitionSpec{Duration: components.MotionQuick, Curve: components.GlideEase}
 	}
 	overlay.Dialog(c, openSt, func(c *ui.Ctx, d overlay.DialogParts) {
-		_ = revSt.Get(c)
 		sheet := s.info.sheet
 		scale := s.Settings.UIFontSize
 		k := scale / theme.DefaultUIFontSize
 		pad := theme.Space20.DIPs(scale)
 		d.Backdrop.Bg(semantic.Surface.Background.WithAlpha(0.6)).
-			BindOpacity(d.Presence.Progress).PadAll(pad)
+			BindOpacity(d.State.Progress).PadAll(pad)
 		components.ElevatedSurface(d.Panel, semantic, scale, components.PanelElevation).
 			W(ui.Px(infoWidth*k)).MaxW(ui.Pct(1)).PadAll(pad).
-			BindOpacity(d.Presence.Progress).
+			BindOpacity(d.State.Progress).
 			Body(func() {
 				ui.Col(c).W(ui.Pct(1)).MinW(ui.Px(0)).Gap(theme.Space16.DIPs(scale)).Body(func() {
 					ui.Col(c).W(ui.Pct(1)).MinW(ui.Px(0)).Gap(theme.Space02.DIPs(scale)).Body(func() {
@@ -126,7 +119,7 @@ func (s *State) infoView(c *ui.Ctx, semantic theme.Theme, animate bool) {
 						components.Label(c, sheet.Place, theme.TextSmall, semantic.Text.Muted).
 							MaxLines(1).MinW(ui.Px(0))
 					})
-					now := c.Now()
+					now := frameNow(c)
 					s.infoRows(c, func() {
 						s.infoTime(c, semantic, locales.InfoCreated(), sheet.Created, now)
 						s.infoTime(c, semantic, locales.InfoEdited(), sheet.Updated, now)
@@ -170,9 +163,9 @@ func (s *State) infoRow(c *ui.Ctx, semantic theme.Theme, name, value, note strin
 	ui.Row(c).W(ui.Pct(1)).MinW(ui.Px(0)).Gap(theme.Space12.DIPs(scale)).Align(ui.AlignStart, ui.AlignStart).Body(func() {
 		components.Label(c, name, theme.TextSmall, semantic.Text.Muted).
 			W(ui.Px(infoLabel*scale/theme.DefaultUIFontSize)).Shrink(0)
-		components.Label(c, value, theme.TextSmall, semantic.Text.Default).W(ui.Flex(1)).MinW(ui.Px(0)).UpdateTextStyle(func(s *ui.TextStyle) { s.Features = "tnum" })
+		components.TabularLabel(c, value, theme.TextSmall, semantic.Text.Default).W(ui.Flex(1)).MinW(ui.Px(0))
 		if note != "" {
-			components.Label(c, note, theme.TextSmall, semantic.Text.Muted).Shrink(0).MaxLines(1).UpdateTextStyle(func(s *ui.TextStyle) { s.Features = "tnum" })
+			components.TabularLabel(c, note, theme.TextSmall, semantic.Text.Muted).Shrink(0).MaxLines(1)
 		}
 	})
 }

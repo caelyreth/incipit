@@ -6,7 +6,6 @@ import (
 	"github.com/caelyreth/incipit/internal/ui/components"
 	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -166,9 +165,9 @@ func (s *State) shelfView(c *ui.Ctx, semantic theme.Theme, sh shelf, st *shelfSt
 		st.top, st.height = top-24*k, height
 
 		box.Body(func() {
-			ui.Box(c).Float().Fill().PassThrough().Draw(func(p *paint.Painter, r geom.RectF) {
+			ui.Box(c).Float().Fill().PassThrough().Draw(func(p *ui.Canvas, r geom.RectF) {
 				edge := geom.RectF{X: r.X + float64(at), Y: r.Y, W: float64(paper), H: r.H}
-				p.FillRoundedRect(edge, radius, fill.Paint())
+				p.FillRoundedRect(edge, [4]float32{radius, radius, radius, radius}, fill)
 				strokeRoundedRect(p, edge, radius, 1, stroke)
 			})
 			listMaxH := max(0, most-padTop-padFoot)
@@ -192,7 +191,7 @@ func (s *State) shelfView(c *ui.Ctx, semantic theme.Theme, sh shelf, st *shelfSt
 						ui.Box(c).W(ui.Pct(1)).MaxH(ui.Px(listMaxH)).Clip(ui.ClipRect).Scroll(ui.ScrollOpts{State: sc, Axes: ui.ScrollVertical}).Body(func() {
 							ui.Col(c).W(ui.Pct(1)).Gap(6 * k).Body(func() { list(out) })
 						})
-						ui.Box(c).Float().Fill().PassThrough().Draw(func(p *paint.Painter, r geom.RectF) {
+						ui.Box(c).Float().Fill().PassThrough().Draw(func(p *ui.Canvas, r geom.RectF) {
 							left := float32(r.X)
 							if right {
 								left = float32(r.X) + at - inner
@@ -248,7 +247,7 @@ func shelfOut(c *ui.Ctx, st *shelfState, sh shelf, hidden, hovered, over bool) f
 		st.open, st.hoverAt = true, time.Time{}
 		return 1
 	}
-	now := c.Now()
+	now := frameNow(c)
 	if st.hoverAt.IsZero() {
 		st.hoverAt = now
 	}

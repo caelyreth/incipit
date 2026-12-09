@@ -10,7 +10,6 @@ import (
 	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/caelyreth/incipit/locales"
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -80,7 +79,7 @@ func TestDocumentWriterReceivesDefiniteViewportHeight(t *testing.T) {
 	inFront(state, "1")
 	var painted geom.RectF
 	state.Sheet = func(c *ui.Ctx, _ Page, _ SheetFrame) {
-		ui.Box(c).Fill().Draw(func(_ *paint.Painter, rect geom.RectF) {
+		ui.Box(c).Fill().Draw(func(_ *ui.Canvas, rect geom.RectF) {
 			painted = rect
 		})
 	}

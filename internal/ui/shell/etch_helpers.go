@@ -7,17 +7,47 @@ import (
 
 	"github.com/caelyreth/incipit/internal/ui/components"
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/paint"
+	"github.com/ekesti/etch/gfx/svg"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
 
 func shellTextSystem(c *ui.Ctx) *text.System {
-	if c != nil && c.Runtime() != nil && c.Runtime().Text != nil {
-		return c.Runtime().Text
+	if c != nil && c.TextSystem() != nil {
+		return c.TextSystem()
 	}
 	return text.Shared()
+}
+
+var wallClockEpoch = time.Now()
+
+func frameNow(c *ui.Ctx) time.Time {
+	if c == nil {
+		return wallClockEpoch
+	}
+	return wallClockEpoch.Add(c.Now())
+}
+
+func (s *State) requestNextFrame(c *ui.Ctx, key string, active bool) {
+	if s == nil || c == nil {
+		return
+	}
+	ui.Key(c, key, func() {
+		ui.After(c, active, time.Millisecond, s.markDirty)
+	})
+}
+
+func shellFLIPKey(key string) uint64 {
+	var h uint64 = 14695981039346656037
+	for i := 0; i < len(key); i++ {
+		h ^= uint64(key[i])
+		h *= 1099511628211
+	}
+	if h == 0 {
+		return 1
+	}
+	return h
 }
 
 // measureText lays out txt at maxW (<=0 disables wrapping) and returns its DIP size.
@@ -71,7 +101,7 @@ func after(c *ui.Ctx, key string, d time.Duration) {
 		if slot.fired.Swap(false) {
 			slot.flip ^= 1
 		}
-		at := c.Now().Add(d)
+		at := frameNow(c).Add(d)
 		diff := at.Sub(slot.deadline)
 		if diff < 0 {
 			diff = -diff
@@ -185,7 +215,7 @@ func surfaceEventFromInput(ev *ui.InputEvent) input.SurfaceEvent {
 	}
 }
 
-func strokeRoundedRect(p *paint.Painter, r geom.RectF, radius, width float32, color ui.Color) {
+func strokeRoundedRect(p components.VectorPainter, r geom.RectF, radius, width float32, color ui.Color) {
 	if r.W <= 0 || r.H <= 0 || width <= 0 {
 		return
 	}
@@ -194,7 +224,7 @@ func strokeRoundedRect(p *paint.Painter, r geom.RectF, radius, width float32, co
 	x1, y1 := float32(r.X+r.W)-inset, float32(r.Y+r.H)-inset
 	rad := max(0, min(radius-inset, (x1-x0)/2, (y1-y0)/2))
 	q := rad * (1 - 0.5522848)
-	var pb paint.PathBuilder
+	var pb svg.PathBuilder
 	pb.MoveTo(x0+rad, y0)
 	pb.LineTo(x1-rad, y0)
 	pb.CubicTo(x1-q, y0, x1, y0+q, x1, y0+rad)
@@ -205,5 +235,5 @@ func strokeRoundedRect(p *paint.Painter, r geom.RectF, radius, width float32, co
 	pb.LineTo(x0, y0+rad)
 	pb.CubicTo(x0, y0+q, x0+q, y0, x0+rad, y0)
 	pb.Close()
-	p.StrokePath(pb.Commands(), width, color.Paint())
+	p.StrokePath(svg.WrapPath(pb.Commands()), svg.StrokeStyle{Width: width}, color)
 }

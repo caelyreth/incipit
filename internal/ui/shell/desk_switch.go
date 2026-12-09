@@ -351,12 +351,12 @@ func (s *State) switcherView(c *ui.Ctx, semantic theme.Theme, width, list float3
 		// The keyboard stays in the field while the switcher is open.
 		sw.focus = sw.open && !inputRef.IsFocused()
 		if sw.query != prevQuery {
-			sw.typed = c.Now()
+			sw.typed = frameNow(c)
 		}
 		if sw.query != sw.applied {
 			// The lists follow what is written once it pauses, or at once
 			// when it is cleared.
-			if wait := switchPause - c.Now().Sub(sw.typed); wait > 0 && strings.TrimSpace(sw.query) != "" {
+			if wait := switchPause - frameNow(c).Sub(sw.typed); wait > 0 && strings.TrimSpace(sw.query) != "" {
 				after(c, "desk-switch-wait", wait)
 			} else {
 				s.applySwitchQuery()
@@ -443,7 +443,7 @@ func (s *State) switchSection(c *ui.Ctx, semantic theme.Theme, name string) {
 			PadXY(theme.Space08.DIPs(scale), 0).Gap(theme.Space08.DIPs(scale)).Body(func() {
 			components.CenteredLabel(c, name, theme.RowNote, semantic.Text.Muted).W(ui.Flex(1)).MinW(ui.Px(0))
 			if note != "" {
-				components.CenteredLabel(c, note, theme.RowMeta, semantic.Text.Muted).Shrink(0).UpdateTextStyle(func(s *ui.TextStyle) { s.Features = "tnum" })
+				components.TabularCenteredLabel(c, note, theme.RowMeta, semantic.Text.Muted).Shrink(0)
 			}
 		})
 	})
@@ -499,7 +499,7 @@ func (s *State) switchRowView(c *ui.Ctx, semantic theme.Theme, i int, row switch
 					face, ink = semantic.Accent.Muted, semantic.Accent.Foreground
 				}
 				mark.Bg(face).Access(ui.Access{Label: locales.ColumnNumber(fmt.Sprint(row.number))}).Body(func() {
-					components.CenteredLabel(c, fmt.Sprint(row.number), theme.TextXSmall, ink).UpdateTextStyle(func(s *ui.TextStyle) { s.Features = "tnum" })
+					components.TabularCenteredLabel(c, fmt.Sprint(row.number), theme.TextXSmall, ink)
 				})
 			} else {
 				mark.Bg(semantic.Surface.Inset).Border(ui.Border{Width: 1, Color: semantic.Border.Variant}).Body(func() {
@@ -537,7 +537,7 @@ func switchMeta(row switchRow, c *ui.Ctx) string {
 	if row.group.Name != "" {
 		parts = append(parts, row.group.Title())
 	}
-	if at := when(row.sheet.Updated, c.Now()); at != "" {
+	if at := when(row.sheet.Updated, frameNow(c)); at != "" {
 		parts = append(parts, at)
 	}
 	parts = append(parts, words(row.sheet.Words))

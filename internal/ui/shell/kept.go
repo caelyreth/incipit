@@ -9,7 +9,7 @@ import (
 	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/caelyreth/incipit/locales"
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/paint"
+	"github.com/ekesti/etch/gfx/svg"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -364,17 +364,17 @@ func (s *State) bookmark(c *ui.Ctx, semantic theme.Theme, r keptRow, current boo
 				})
 			}
 			btn.Body(func() {
-				ui.Box(c).Float().Fill().PassThrough().Draw(func(p *paint.Painter, r geom.RectF) {
+				ui.Box(c).Float().Fill().PassThrough().Draw(func(p *ui.Canvas, r geom.RectF) {
 					r.W -= float64(keptPull * k * (1 - pulled))
-					var ribbon paint.PathBuilder
+					var ribbon svg.PathBuilder
 					bookmarkOutline(&ribbon, r, 5*k, keptNotch*k)
-					p.FillPath(ribbon.Commands(), paint.FillNonZero, fill.Paint())
+					p.FillPath(svg.WrapPath(ribbon.Commands()), svg.FillNonZero, fill)
 					if place != 0 {
 						y := float32(r.Y)
 						if place > 0 {
 							y = float32(r.Y+r.H) - 2*k
 						}
-						p.FillRoundedRect(geom.RectF{X: r.X, Y: float64(y), W: r.W, H: float64(2 * k)}, k, mark.Paint())
+						p.FillRoundedRect(geom.RectF{X: r.X, Y: float64(y), W: r.W, H: float64(2 * k)}, [4]float32{k, k, k, k}, mark)
 					}
 				})
 				if d, ok := s.field.drag.(groupDrag); ok && d.id != g.ID && !r.leaving && s.isBookmark(d.id) {
@@ -404,8 +404,8 @@ func (s *State) bookmark(c *ui.Ctx, semantic theme.Theme, r keptRow, current boo
 				components.Lift(components.Label(c, g.Name, theme.TextXSmall, semantic.Surface.Page).MaxLines(2).W(ui.Flex(1)).MinW(ui.Px(0)).Opacity(shown),
 					components.UIOpticalLift(c, s.Settings.UIFontSize))
 				ui.Box(c).Shrink(0).Align(ui.AlignCenter, ui.AlignCenter).Justify(ui.AlignCenter).Body(func() {
-					components.CenteredLabel(c, thousands(g.Count), theme.TextXSmall, semantic.Surface.Page).
-						UpdateTextStyle(func(s *ui.TextStyle) { s.Features = "tnum" }).Opacity(shown * (1 - hover))
+					components.TabularCenteredLabel(c, thousands(g.Count), theme.TextXSmall, semantic.Surface.Page).
+						Opacity(shown * (1 - hover))
 					cb := s.miniCloseButton(c, semantic, "delete", locales.DeleteNamed(g.Name), locales.Delete(), 18*k, 11*k,
 						semantic.Surface.Page, semantic.Surface.Page.WithAlpha(0.25), animate,
 						func() { s.deleteBookmark(g.ID) }).
@@ -435,7 +435,7 @@ func (s *State) tintFamily(semantic theme.Theme, tint int) theme.Family {
 	return semantic.Families[s.Settings.Accent]
 }
 
-func bookmarkOutline(path *paint.PathBuilder, r geom.RectF, radius, notch float32) {
+func bookmarkOutline(path *svg.PathBuilder, r geom.RectF, radius, notch float32) {
 	x0, y0, x1, y1 := float32(r.X), float32(r.Y), float32(r.X+r.W), float32(r.Y+r.H)
 	q := radius * (1 - 0.5522848)
 	path.MoveTo(x0+radius, y0)
@@ -461,12 +461,12 @@ func (s *State) draftBookmark(c *ui.Ctx, semantic theme.Theme, txt string, f the
 	components.Hint(c, semantic, btn, locales.KeepThisSearch(), "", components.HintAfter)
 	hover := hoverAmount(c, btn, *hovered, animate)
 	btn.Body(func() {
-		ui.Box(c).Float().Fill().PassThrough().Draw(func(p *paint.Painter, r geom.RectF) {
+		ui.Box(c).Float().Fill().PassThrough().Draw(func(p *ui.Canvas, r geom.RectF) {
 			r.W -= float64(keptPull * k)
-			var ribbon paint.PathBuilder
+			var ribbon svg.PathBuilder
 			bookmarkOutline(&ribbon, r, 5*k, keptNotch*k)
-			p.FillPath(ribbon.Commands(), paint.FillNonZero, f.Foreground.WithAlpha(0.10+0.12*hover).Paint())
-			var edge paint.PathBuilder
+			p.FillPath(svg.WrapPath(ribbon.Commands()), svg.FillNonZero, f.Foreground.WithAlpha(0.10+0.12*hover))
+			var edge svg.PathBuilder
 			bookmarkOutline(&edge, geom.RectF{X: r.X + 0.5, Y: r.Y + 0.5, W: r.W - 1, H: r.H - 1}, 5*k, keptNotch*k)
 			components.StrokeDashed(p, edge.Commands(), 1, 4*k, 3*k, f.Foreground.WithAlpha(0.55+0.35*hover))
 		})

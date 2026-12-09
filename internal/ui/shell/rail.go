@@ -196,7 +196,7 @@ func (s *State) contentsRail(c *ui.Ctx, semantic theme.Theme, mid, top, bottom, 
 				}
 				components.CenteredLabel(c, st.name, theme.TextDefault, semantic.Text.Heading).MinW(ui.Px(0))
 			})
-			components.CenteredLabel(c, locales.SheetsTotal(st.sheets, thousands(st.sheets)), theme.TextSmall, semantic.Text.Muted).UpdateTextStyle(func(s *ui.TextStyle) { s.Features = "tnum" })
+			components.TabularCenteredLabel(c, locales.SheetsTotal(st.sheets, thousands(st.sheets)), theme.TextSmall, semantic.Text.Muted)
 		},
 	}, k, animate)
 }
