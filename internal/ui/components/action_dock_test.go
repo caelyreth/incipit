@@ -131,7 +131,7 @@ func TestActionDockGrowsAsAGroupComes(t *testing.T) {
 	t.Parallel()
 	settings := theme.DefaultSettings()
 	semantic := settings.Semantic()
-	more := false
+	more := ui.NewState(false)
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		theme.Provide(c, settings, semantic, func() {
 			button := func(key string) func() {
@@ -140,7 +140,7 @@ func TestActionDockGrowsAsAGroupComes(t *testing.T) {
 				}
 			}
 			groups := []ActionGroup{{Key: "first", Label: "First", Actions: []func(){button("One"), button("Two")}}}
-			if more {
+			if more.Get(c) {
 				groups = append(groups, ActionGroup{Key: "more", Label: "More", Actions: []func(){button("Three")}})
 			}
 			ui.Row(c).Fill().Bg(semantic.Surface.Background).Align(ui.AlignCenter, ui.AlignCenter).Body(func() {
@@ -155,8 +155,7 @@ func TestActionDockGrowsAsAGroupComes(t *testing.T) {
 
 	tv.StepFrame(16 * time.Millisecond)
 	from := renderedDockWidth(tv)
-	more = true
-	tv.View.RequestFrame()
+	more.Set(true)
 	tv.StepFrame(16 * time.Millisecond)
 	for elapsed := time.Duration(0); elapsed < MotionScene/3; elapsed += 16 * time.Millisecond {
 		tv.StepFrame(16 * time.Millisecond)
@@ -178,14 +177,14 @@ func TestActionDockShrinksAsFirstGroupLeaves(t *testing.T) {
 	t.Parallel()
 	settings := theme.DefaultSettings()
 	semantic := settings.Semantic()
-	showFirst := true
+	showFirst := ui.NewState(true)
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		theme.Provide(c, settings, semantic, func() {
 			renderBtn := func(ctx *ui.Ctx, key string) {
 				IconButton{Key: key, Label: key, Icon: IconBold.SVG(), Style: SubtleButton, Size: MediumButton}.View(ctx, semantic)
 			}
 			var groups []ActionGroup
-			if showFirst {
+			if showFirst.Get(c) {
 				groups = append(groups, ActionGroup{
 					Key: "style", Label: "Style",
 					Render: func(ctx *ui.Ctx) { renderBtn(ctx, "Style"); renderBtn(ctx, "Choice") },
@@ -207,8 +206,7 @@ func TestActionDockShrinksAsFirstGroupLeaves(t *testing.T) {
 
 	tv.StepFrame(16 * time.Millisecond)
 	from := renderedDockWidth(tv)
-	showFirst = false
-	tv.View.RequestFrame()
+	showFirst.Set(false)
 	tv.StepFrame(16 * time.Millisecond)
 	for elapsed := time.Duration(0); elapsed < MotionScene/3; elapsed += 16 * time.Millisecond {
 		tv.StepFrame(16 * time.Millisecond)

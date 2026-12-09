@@ -13,6 +13,7 @@ import (
 
 type selectionFixture struct {
 	selected int
+	rev      *ui.State[int]
 	track    *SelectionTrack
 	tops     [3]float32
 	at       [3]bool
@@ -25,6 +26,9 @@ func stepFrames(tv *uitest.TestView, d time.Duration) {
 }
 
 func (f *selectionFixture) view(c *ui.Ctx) {
+	if f.rev != nil {
+		_ = f.rev.Get(c)
+	}
 	settings := theme.DefaultSettings()
 	semantic := settings.Semantic()
 	theme.Provide(c, settings, semantic, func() {
@@ -50,7 +54,7 @@ func (f *selectionFixture) view(c *ui.Ctx) {
 
 func TestSelectionTrackAtFollowsTheVisibleHighlight(t *testing.T) {
 	t.Parallel()
-	fixture := &selectionFixture{selected: 0}
+	fixture := &selectionFixture{selected: 0, rev: ui.NewState(0)}
 	tv, err := uitest.NewTestView(fixture.view, uitest.TestViewOptions{Width: 300, Height: 200, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatal(err)
@@ -59,22 +63,22 @@ func TestSelectionTrackAtFollowsTheVisibleHighlight(t *testing.T) {
 
 	tv.StepFrame(16 * time.Millisecond)
 	stepFrames(tv, time.Second)
-	tv.View.RequestFrame()
+	fixture.rev.Set(1)
 	tv.StepFrame(16 * time.Millisecond)
 	if !fixture.at[0] || fixture.at[2] {
 		t.Fatalf("highlight positions = %v", fixture.at)
 	}
 	fixture.selected = 2
-	tv.View.RequestFrame()
+	fixture.rev.Set(2)
 	tv.StepFrame(16 * time.Millisecond)
 	stepFrames(tv, 48*time.Millisecond)
-	tv.View.RequestFrame()
+	fixture.rev.Set(3)
 	tv.StepFrame(16 * time.Millisecond)
 	if fixture.at[2] {
 		t.Fatal("highlight reported arrival while it was still gliding")
 	}
 	stepFrames(tv, time.Second)
-	tv.View.RequestFrame()
+	fixture.rev.Set(4)
 	tv.StepFrame(16 * time.Millisecond)
 	if !fixture.at[2] || fixture.at[0] {
 		t.Fatalf("highlight positions after moving = %v", fixture.at)
@@ -194,9 +198,8 @@ func TestHoverEasesInQuicklyAndOutGently(t *testing.T) {
 					Access(ui.Access{Role: input.RoleListItem, Label: "Hover me"}).
 					W(ui.Pct(1)).
 					H(ui.Px(32)).
-					LookTransition(LookSpec(true)).
 					Bg(semantic.GhostElement.Background).
-					HoverBg(semantic.GhostElement.Hover)
+					Interactive(ui.Style{}.Bg(semantic.GhostElement.Hover), HoverSpring(true))
 			})
 		})
 	}, uitest.TestViewOptions{Width: 300, Height: 120, Scale: 1, Backend: "software"})

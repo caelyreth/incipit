@@ -55,7 +55,7 @@ func (m *Menu) overlayItems(rev *ui.State[uint64]) []overlay.MenuItem {
 	return out
 }
 
-func renderIncipitMenuContainer(c *ui.Ctx, h ui.Handle, st ui.PresenceState, semantic theme.Theme, scale float32) {
+func renderIncipitMenuContainer(c *ui.Ctx, h ui.Handle, st overlay.OverlayState, semantic theme.Theme, scale float32) {
 	k := scale / theme.DefaultUIFontSize
 	controls := theme.DefaultControls.Scaled(scale)
 	inset := theme.Space04.DIPs(scale) + 1
@@ -126,7 +126,7 @@ func renderIncipitMenuItem(c *ui.Ctx, h ui.Handle, it overlay.MenuItem, st overl
 					if sw.checked {
 						outer.Border(ui.Border{Width: 1.5 * k, Color: semantic.Accent.Foreground})
 					} else {
-						outer.HoverBg(wash)
+						outer.Interactive(ui.Style{}.Bg(wash), HoverSpring(true))
 					}
 					outer.Body(func() {
 						ui.Box(c).Size(ui.Px(swatchSz), ui.Px(swatchSz)).Radius(swatchSz / 2).
@@ -141,15 +141,14 @@ func renderIncipitMenuItem(c *ui.Ctx, h ui.Handle, it overlay.MenuItem, st overl
 		ink = semantic.Status.Danger.Foreground
 	}
 	h = h.AlignSelf(ui.AlignStretch).Radius(controls.PanelRadius - inset).PadXY(padX, padY).
-		Align(ui.AlignStart, ui.AlignCenter).Gap(8 * k).
-		LookTransition(LookSpec(true))
+		Align(ui.AlignStart, ui.AlignCenter).Gap(8 * k)
 	if st.Disabled {
 		h = h.Opacity(DisabledOpacity)
 	} else {
 		if st.Highlighted || st.Focused {
 			h = h.Bg(wash)
 		} else {
-			h = h.HoverBg(wash)
+			h = h.Interactive(ui.Style{}.Bg(wash), HoverSpring(true))
 		}
 	}
 	h.Body(func() {

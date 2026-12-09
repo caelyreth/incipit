@@ -32,10 +32,10 @@ func TestSmoothstepMatchesIncipitChromeCurve(t *testing.T) {
 
 func TestMotionEnabledCombinesWindowAndDesktopPolicy(t *testing.T) {
 	t.Parallel()
-	enabled := true
+	enabled := ui.NewState(true)
 	var got bool
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		got = MotionEnabled(c, enabled)
+		got = MotionEnabled(c, enabled.Get(c))
 		ui.Box(c).Fill()
 	}, uitest.TestViewOptions{Width: 100, Height: 100, Scale: 1, Backend: "software"})
 	if err != nil {
@@ -58,13 +58,12 @@ func TestMotionEnabledCombinesWindowAndDesktopPolicy(t *testing.T) {
 		t.Fatal("hidden window animated")
 	}
 	tv.SetEnv(input.Env{Occluded: false}, input.EnvOccluded)
-	enabled = false
-	tv.View.RequestFrame()
+	enabled.Set(false)
 	tv.StepFrame(16 * time.Millisecond)
 	if got {
 		t.Fatal("disabled motion animated")
 	}
-	enabled = true
+	enabled.Set(true)
 	tv.SetEnv(input.Env{Preferences: input.Preferences{ReduceMotion: true}}, input.EnvPreferences)
 	tv.StepFrame(16 * time.Millisecond)
 	if got {

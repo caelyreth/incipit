@@ -216,6 +216,9 @@ func buttonElement(
 		pressBg = Blend(hover, semantic.Text.Muted, 0.35)
 	}
 
+	pressed := ui.UseState(c, false)
+	focused := ui.UseState(c, false)
+
 	tb := ui.Read(c, toolbarScopeKey)
 	var btn ui.Handle
 	if options.hasHandle {
@@ -246,19 +249,33 @@ func buttonElement(
 	} else {
 		btn = btn.Focusable()
 	}
+	bg := rest
+	bdr := ui.Border{Width: 1, Color: border}
+	if !options.disabled {
+		if pressed.Get(c) {
+			bg = pressBg
+		}
+		if focused.Get(c) {
+			bdr = ui.Border{Width: 1.5, Color: semantic.Border.Focused}
+		}
+	}
 	btn = btn.
 		H(ui.Px(height)).
 		Align(ui.AlignCenter, ui.AlignCenter).
 		Radius(theme.DefaultControls.Scaled(scale).Radius).
-		Border(ui.Border{Width: 1, Color: border}).
-		Bg(rest).
-		LookTransition(LookSpec(options.animate))
+		Border(bdr).
+		Bg(bg)
 
 	if !options.disabled {
 		btn = btn.
-			HoverBg(hover).
-			PressBg(pressBg).
-			FocusBorder(ui.Border{Width: 1.5, Color: semantic.Border.Focused})
+			Interactive(ui.Style{}.Bg(hover), HoverSpring(options.animate)).
+			OnFocus(func(visible bool) { focused.Set(visible) }).
+			OnBlur(func() { focused.Set(false) }).
+			Input(ui.Input{
+				OnPointerDown:   func(_ *ui.InputEvent) { pressed.Set(true) },
+				OnPointerUp:     func(_ *ui.InputEvent) { pressed.Set(false) },
+				OnPointerCancel: func(_ *ui.InputEvent) { pressed.Set(false) },
+			})
 	} else {
 		btn = btn.Opacity(DisabledOpacity)
 	}

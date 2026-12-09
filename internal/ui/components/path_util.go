@@ -3,14 +3,14 @@ package components
 import (
 	"math"
 
-	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/svg"
+	"github.com/ekesti/etch/ui"
 )
 
 // trimPath flattens cmds to line segments and returns the prefix of total
 // arclength within [0, clamp(end, 0, 1)]. When end >= 1 it returns cmds
 // unchanged; when end <= 0 it returns nil.
-func trimPath(cmds []paint.PathCmd, end float32) []paint.PathCmd {
+func trimPath(cmds []svg.PathCmd, end float32) []svg.PathCmd {
 	if end <= 0 || len(cmds) == 0 {
 		return nil
 	}
@@ -49,14 +49,14 @@ func trimPath(cmds []paint.PathCmd, end float32) []paint.PathCmd {
 	const bezSteps = 16
 	for _, c := range cmds {
 		switch c.Op {
-		case paint.PathMove:
+		case svg.PathMove:
 			polys = append(polys, subpoly{pts: [][2]float32{{c.X0, c.Y0}}, lens: []float32{total}})
 			cur = &polys[len(polys)-1]
 			startX, startY = c.X0, c.Y0
 			curX, curY = c.X0, c.Y0
-		case paint.PathLine:
+		case svg.PathLine:
 			addPt(c.X0, c.Y0)
-		case paint.PathQuad:
+		case svg.PathQuad:
 			x0, y0 := curX, curY
 			for i := 1; i <= bezSteps; i++ {
 				t := float32(i) / bezSteps
@@ -65,7 +65,7 @@ func trimPath(cmds []paint.PathCmd, end float32) []paint.PathCmd {
 				y := u*u*y0 + 2*u*t*c.Y0 + t*t*c.Y1
 				addPt(x, y)
 			}
-		case paint.PathCubic:
+		case svg.PathCubic:
 			x0, y0 := curX, curY
 			for i := 1; i <= bezSteps; i++ {
 				t := float32(i) / bezSteps
@@ -75,7 +75,7 @@ func trimPath(cmds []paint.PathCmd, end float32) []paint.PathCmd {
 				y := u2*u*y0 + 3*u2*t*c.Y0 + 3*u*t2*c.Y1 + t2*t*c.Y2
 				addPt(x, y)
 			}
-		case paint.PathClose:
+		case svg.PathClose:
 			if cur != nil {
 				addPt(startX, startY)
 				cur = nil
@@ -86,7 +86,7 @@ func trimPath(cmds []paint.PathCmd, end float32) []paint.PathCmd {
 		return nil
 	}
 	target := total * end
-	var pb paint.PathBuilder
+	var pb svg.PathBuilder
 	for i := range polys {
 		p := &polys[i]
 		if len(p.pts) == 0 || p.lens[0] >= target {
@@ -112,16 +112,16 @@ func trimPath(cmds []paint.PathCmd, end float32) []paint.PathCmd {
 }
 
 // strokeStyled paints cmds with arbitrary cap, join, and dash styles.
-func strokeStyled(p *paint.Painter, cmds []paint.PathCmd, st svg.StrokeStyle, col paint.Color) {
+func strokeStyled(p VectorPainter, cmds []svg.PathCmd, st svg.StrokeStyle, col ui.Color) {
 	if p == nil || len(cmds) == 0 || st.Width <= 0 || col.A <= 0 {
 		return
 	}
 	if !svg.NeedsStrokeExpansion(st) {
-		p.StrokePath(cmds, st.Width, col)
+		p.StrokePath(svg.WrapPath(cmds), st, col)
 		return
 	}
 	expanded := svg.ExpandStroke(cmds, st)
 	if len(expanded) > 0 {
-		p.FillPath(expanded, paint.FillNonZero, col)
+		p.FillPath(svg.WrapPath(expanded), svg.FillNonZero, col)
 	}
 }

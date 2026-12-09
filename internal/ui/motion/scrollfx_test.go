@@ -391,7 +391,7 @@ func TestOverscrollApplyRebuildsSubscribedScopeOnly(t *testing.T) {
 			scopeBuilds++
 			over.Apply(c, ui.Box(c).Size(ui.Px(100), ui.Px(100)), true)
 		})
-	}, uitest.TestViewOptions{Width: 200, Height: 200, Scale: 1, Backend: "noop"})
+	}, uitest.TestViewOptions{Width: 200, Height: 200, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}

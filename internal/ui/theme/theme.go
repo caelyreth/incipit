@@ -477,10 +477,14 @@ func Provide(c *ui.Ctx, settings Settings, semantic Theme, body func()) {
 // DarkFor reports whether a possibly-interpolated semantic theme's background
 // relative luminance is below perceptual mid-gray.
 func DarkFor(semantic Theme) bool {
-	p := semantic.Surface.Background.Paint()
-	r := uint8(math.Round(float64(p.R * 255)))
-	g := uint8(math.Round(float64(p.G * 255)))
-	b := uint8(math.Round(float64(p.B * 255)))
+	p := semantic.Surface.Background
+	inv := float32(1)
+	if p.A > 1e-6 && p.A < 1 {
+		inv = 1 / p.A
+	}
+	r := uint8(math.Round(float64(clamp(p.R*inv, 0, 1) * 255)))
+	g := uint8(math.Round(float64(clamp(p.G*inv, 0, 1) * 255)))
+	b := uint8(math.Round(float64(clamp(p.B*inv, 0, 1) * 255)))
 	return themes.RGB(r, g, b).RelativeLuminance() < 0.184
 }
 

@@ -6,7 +6,6 @@ import (
 
 	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/ui"
 )
@@ -69,16 +68,16 @@ func (k Keycap) Lift() float32 { return capLift(nil, k.scale) }
 // Keycaps is a run of caps as an element, labelled for assistive
 // technology as label.
 func Keycaps(c *ui.Ctx, style Keycap, keys []string, label string) ui.Handle {
-	if c != nil && c.Runtime() != nil && c.Runtime().Text != nil {
-		style.sys = c.Runtime().Text
+	if c != nil && c.TextSystem() != nil {
+		style.sys = c.TextSystem()
 	}
 	_, width := style.Widths(keys)
 	h := ui.Box(c).Size(ui.Px(width), ui.Px(style.Height))
 	if label != "" {
 		h = h.Access(ui.Access{Label: label})
 	}
-	return h.Draw(func(p *paint.Painter, rect geom.RectF) {
-		style.Paint(p, keys, float32(rect.X), float32(rect.Y), 1)
+	return h.Draw(func(cv *ui.Canvas, rect geom.RectF) {
+		style.Paint(cv, keys, float32(rect.X), float32(rect.Y), 1)
 	})
 }
 
@@ -127,32 +126,36 @@ func (k Keycap) CaptionedWidth(keys []string, caption string) float32 {
 
 // PaintCaptioned draws keys as Paint does, caption after them in their
 // ink, on their line.
-func (k Keycap) PaintCaptioned(p *paint.Painter, keys []string, caption string, left, top, alpha float32) {
+func (k Keycap) PaintCaptioned(p VectorPainter, keys []string, caption string, left, top, alpha float32) {
 	k.Paint(p, keys, left, top, alpha)
-	if caption == "" {
+	if p == nil || caption == "" {
 		return
 	}
 	_, width := k.Widths(keys)
 	line := k.Text.LineHeight(k.scale)
-	p.Text(paint.PtF{X: left + width + 2*k.Gap, Y: top + (k.Height-line)/2 - k.Lift()}, k.glyphs(caption), k.Ink.WithAlpha(alpha).Paint())
+	p.DrawText(left+width+2*k.Gap, top+(k.Height-line)/2-k.Lift(), k.glyphs(caption), k.Ink.WithAlpha(alpha))
 }
 
 // Paint draws keys as a run of caps from left, their tops at top, faded by
 // alpha.
-func (k Keycap) Paint(p *paint.Painter, keys []string, left, top, alpha float32) {
+func (k Keycap) Paint(p VectorPainter, keys []string, left, top, alpha float32) {
+	if p == nil {
+		return
+	}
 	widths, _ := k.Widths(keys)
 	line := k.Text.LineHeight(k.scale)
-	faceCol := k.Face.WithAlpha(alpha).Paint()
-	borderCol := k.Border.WithAlpha(alpha).Paint()
-	inkCol := k.Ink.WithAlpha(alpha).Paint()
+	faceCol := k.Face.WithAlpha(alpha)
+	borderCol := k.Border.WithAlpha(alpha)
+	inkCol := k.Ink.WithAlpha(alpha)
+	radii := [4]float32{k.Radius, k.Radius, k.Radius, k.Radius}
 	for index, key := range keys {
 		box := geom.RectF{X: float64(left), Y: float64(top), W: float64(widths[index]), H: float64(k.Height)}
-		p.FillRoundedRect(box, k.Radius, faceCol)
-		p.Border(box, paint.BorderStyle{Width: 1, Radii: paint.Radii(k.Radius), Color: borderCol})
+		p.FillRoundedRect(box, radii, faceCol)
+		p.Border(box, radii, 1, borderCol)
 		glyphs := k.glyphs(key)
 		x := float32(box.X) + (float32(box.W)-glyphs.Width)/2
 		y := float32(box.Y) + (float32(box.H)-line)/2 + glyphDrop(key)*k.Text.Size(k.scale)
-		p.Text(paint.PtF{X: x, Y: y - k.Lift()}, glyphs, inkCol)
+		p.DrawText(x, y-k.Lift(), glyphs, inkCol)
 		left += widths[index] + k.Gap
 	}
 }

@@ -139,6 +139,8 @@ func (d ActionDock) View(c *ui.Ctx, semantic theme.Theme) ui.Handle {
 	var st *actionDockState
 	var dock ui.Handle
 	ui.Key(c, d.Key, func() {
+		dockTick := ui.UseState(c, 0)
+		_ = dockTick.Get(c)
 		st = ui.Use(c, func() *actionDockState {
 			return &actionDockState{}
 		})
@@ -163,7 +165,7 @@ func (d ActionDock) View(c *ui.Ctx, semantic theme.Theme) ui.Handle {
 							*seeded = true
 							ui.AnimateFloat(c, 0, motion.SpringSpec{Instant: true})
 							p = 0
-							c.RequestFrame()
+							dockTick.Set(dockTick.Peek() + 1)
 							return
 						}
 						if slot.naturalW <= 0 {
@@ -293,7 +295,7 @@ func (d ActionDock) View(c *ui.Ctx, semantic theme.Theme) ui.Handle {
 												slot.naturalW = float32(b.W)
 												slot.naturalH = float32(b.H)
 												if measuring {
-													c.RequestFrame()
+													dockTick.Set(dockTick.Peek() + 1)
 												}
 											}
 										})

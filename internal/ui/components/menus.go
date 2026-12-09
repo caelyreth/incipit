@@ -220,7 +220,7 @@ func AttachMenu(c *ui.Ctx, semantic theme.Theme, label string, build func(*Menu)
 		if cfg.presentation == SystemMenus && surf != nil && build != nil {
 			var m Menu
 			build(&m)
-			if showNativeMenu(surf, &m, slot.rev, slot.triggerBounds.X, slot.triggerBounds.Y+slot.triggerBounds.H) {
+			if showNativeMenu(c, &m, slot.rev, slot.triggerBounds.X, slot.triggerBounds.Y+slot.triggerBounds.H) {
 				return
 			}
 		}
@@ -242,7 +242,7 @@ func AttachMenu(c *ui.Ctx, semantic theme.Theme, label string, build func(*Menu)
 			Label:      label,
 			ZOrder:     240,
 			Transition: PopoverTransition(scale, true),
-			RenderContainer: func(c *ui.Ctx, h ui.Handle, st ui.PresenceState) {
+			RenderContainer: func(c *ui.Ctx, h ui.Handle, st overlay.OverlayState) {
 				renderIncipitMenuContainer(c, h, st, semantic, scale)
 			},
 		},
@@ -274,7 +274,7 @@ func AttachContextMenu(c *ui.Ctx, semantic theme.Theme, label string, build func
 		onNativeOpen = func(x, y float32) bool {
 			var m Menu
 			build(&m)
-			return showNativeMenu(surf, &m, slot.rev, float64(x), float64(y))
+			return showNativeMenu(c, &m, slot.rev, float64(x), float64(y))
 		}
 	}
 	closeMenu := func() { slot.open.Set(false) }
@@ -289,7 +289,7 @@ func AttachContextMenu(c *ui.Ctx, semantic theme.Theme, label string, build func
 			ZOrder:       240,
 			OnNativeOpen: onNativeOpen,
 			Transition:   PopoverTransition(scale, true),
-			RenderContainer: func(c *ui.Ctx, h ui.Handle, st ui.PresenceState) {
+			RenderContainer: func(c *ui.Ctx, h ui.Handle, st overlay.OverlayState) {
 				renderIncipitMenuContainer(c, h, st, semantic, scale)
 			},
 		},

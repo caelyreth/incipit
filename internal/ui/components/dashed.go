@@ -6,7 +6,6 @@ import (
 
 	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/svg"
 	"github.com/ekesti/etch/ui"
 )
@@ -17,12 +16,12 @@ type dashedKey struct {
 
 var (
 	dashedMu    sync.RWMutex
-	dashedCache = map[dashedKey][4][]paint.PathCmd{}
+	dashedCache = map[dashedKey][4][]svg.PathCmd{}
 )
 
 // DashedOutline strokes a dashed outline width wide just inside r, its
 // corners rounded by radius.
-func DashedOutline(p *paint.Painter, r geom.RectF, radius, width float32, color ui.Color) {
+func DashedOutline(p VectorPainter, r geom.RectF, radius, width float32, color ui.Color) {
 	if p == nil || width <= 0 || color.A <= 0 {
 		return
 	}
@@ -43,13 +42,12 @@ func DashedOutline(p *paint.Painter, r geom.RectF, radius, width float32, color 
 			{x + w - radius, y + h - radius}, {x + radius, y + h - radius},
 		}
 		sides := [4]float32{w - 2*radius, h - 2*radius, w - 2*radius, h - 2*radius}
-		var run paint.PathBuilder
 		for side := range 4 {
 			from := float64(225+90*side) * math.Pi / 180
 			length := sides[side] + float32(math.Pi)*radius/2
 			n := max(1, float32(math.Round(float64(length/(dash+gap)))))
 			scale := length / (n * (dash + gap))
-			run.Reset()
+			var run svg.PathBuilder
 			start := corners[side]
 			end := corners[(side+1)%4]
 			arc(&run, start, radius, from, from+math.Pi/4, true)
@@ -70,19 +68,18 @@ func DashedOutline(p *paint.Painter, r geom.RectF, radius, width float32, color 
 		dashedCache[key] = cmds
 		dashedMu.Unlock()
 	}
-	col := color.Paint()
 	if r.X != 0 || r.Y != 0 {
 		p.PushTranslate(float32(r.X), float32(r.Y))
 		defer p.PopTransform()
 	}
 	for side := range 4 {
 		if len(cmds[side]) > 0 {
-			p.FillPath(cmds[side], paint.FillNonZero, col)
+			p.FillPath(svg.WrapPath(cmds[side]), svg.FillNonZero, color)
 		}
 	}
 }
 
-func arc(path *paint.PathBuilder, center [2]float32, radius float32, a0, a1 float64, begin bool) {
+func arc(path *svg.PathBuilder, center [2]float32, radius float32, a0, a1 float64, begin bool) {
 	point := func(a float64) (float32, float32) {
 		return center[0] + radius*float32(math.Cos(a)), center[1] + radius*float32(math.Sin(a))
 	}
@@ -105,23 +102,23 @@ func arc(path *paint.PathBuilder, center [2]float32, radius float32, a0, a1 floa
 }
 
 // StrokeDashed strokes cmds as a dashed outline of width, dash, and gap DIPs.
-func StrokeDashed(p *paint.Painter, cmds []paint.PathCmd, width, dash, gap float32, color ui.Color) {
+func StrokeDashed(p VectorPainter, cmds []svg.PathCmd, width, dash, gap float32, color ui.Color) {
 	strokeStyled(p, cmds, svg.StrokeStyle{
 		Width:      width,
 		Cap:        svg.CapButt,
 		Join:       svg.JoinMiter,
 		DashArray:  []float32{dash, gap},
 		DashOffset: dash / 2,
-	}, color.Paint())
+	}, color)
 }
 
 // DropFrame is where something dragged would land: a dashed outline in the
 // accent over its faint tint, as a list's drop place and the page's show.
 // shown fades it in and out.
-func DropFrame(p *paint.Painter, r geom.RectF, radius, shown float32, t theme.Theme) {
-	if r.W <= 0.5 || r.H <= 0.5 || shown <= 0 {
+func DropFrame(p VectorPainter, r geom.RectF, radius, shown float32, t theme.Theme) {
+	if p == nil || r.W <= 0.5 || r.H <= 0.5 || shown <= 0 {
 		return
 	}
-	p.FillRoundedRect(r, radius, t.Accent.Hint.WithAlpha(shown).Paint())
+	p.FillRoundedRect(r, [4]float32{radius, radius, radius, radius}, t.Accent.Hint.WithAlpha(shown))
 	DashedOutline(p, r, radius, 1, t.Accent.Foreground.WithAlpha(0.65*shown))
 }

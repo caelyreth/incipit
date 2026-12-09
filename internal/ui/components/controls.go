@@ -115,7 +115,7 @@ func (b MenuButton) View(c *ui.Ctx, semantic theme.Theme) ui.Handle {
 				Label:      b.Label,
 				ZOrder:     240,
 				Transition: PopoverTransition(scale, b.Animate),
-				RenderContainer: func(c *ui.Ctx, h ui.Handle, st ui.PresenceState) {
+				RenderContainer: func(c *ui.Ctx, h ui.Handle, st overlay.OverlayState) {
 					renderIncipitMenuContainer(c, h, st, semantic, scale)
 				},
 			},

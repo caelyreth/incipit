@@ -15,13 +15,13 @@ func TestBrandMarkProgressiveInkSoak(t *testing.T) {
 		t.Fatalf("BrandAspect = %v", aspect)
 	}
 	settings := theme.DefaultSettings()
-	drawn := float32(0)
+	drawn := ui.NewState(float32(0))
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		semantic := settings.Semantic()
 		theme.Provide(c, settings, semantic, func() {
 			ui.Box(c).Fill().Bg(semantic.Surface.Background).Align(ui.AlignCenter, ui.AlignCenter).Body(func() {
 				var mark BrandMark
-				mark.View(c, 120, 120, semantic.Text.Default, drawn)
+				mark.View(c, 120, 120, semantic.Text.Default, drawn.Get(c))
 			})
 		})
 	}, uitest.TestViewOptions{Width: 160, Height: 160, Scale: 1, Backend: "software"})
@@ -40,13 +40,11 @@ func TestBrandMarkProgressiveInkSoak(t *testing.T) {
 	tv.StepFrame(16 * time.Millisecond)
 	w, h, emptyPx := tv.Readback()
 
-	drawn = 0.45
-	tv.View.RequestFrame()
+	drawn.Set(0.45)
 	tv.StepFrame(16 * time.Millisecond)
 	_, _, midPx := tv.Readback()
 
-	drawn = 1.0
-	tv.View.RequestFrame()
+	drawn.Set(1.0)
 	tv.StepFrame(16 * time.Millisecond)
 	_, _, fullPx := tv.Readback()
 

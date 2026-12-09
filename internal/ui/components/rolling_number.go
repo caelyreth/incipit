@@ -27,8 +27,8 @@ type rollEntry struct {
 
 func measureTextWidth(c *ui.Ctx, txt, features string, size float32) float32 {
 	var sys *text.System
-	if c != nil && c.Runtime() != nil && c.Runtime().Text != nil {
-		sys = c.Runtime().Text
+	if c != nil && c.TextSystem() != nil {
+		sys = c.TextSystem()
 	} else {
 		sys = text.Shared()
 	}

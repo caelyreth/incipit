@@ -73,7 +73,7 @@ func Hint(c *ui.Ctx, semantic theme.Theme, el ui.Handle, label, binding string, 
 			}
 		})
 
-		ui.Presence(c, shown, PopoverTransition(scale, true), func(c *ui.Ctx, ps ui.PresenceState) {
+		ui.Presence(c, shown, PopoverPresence(scale, true), func(c *ui.Ctx, ps ui.PresenceState) {
 			ElevatedSurface(
 				ui.Box(c).
 					AnchorTo(trigRef, anchor).

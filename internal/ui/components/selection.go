@@ -6,7 +6,6 @@ import (
 	"github.com/caelyreth/incipit/internal/ui/motion"
 	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/ui"
 )
 
@@ -47,7 +46,8 @@ type SelectionTrack struct {
 	selectionHighlight
 	list      geom.RectF
 	animate   bool
-	view      *ui.View
+	listRef   *ui.Ref
+	now       time.Duration
 	scale     float32
 	rowBounds map[ui.NodeKey]geom.RectF
 	observed  map[ui.NodeKey]bool
@@ -83,29 +83,41 @@ type selectionHighlight struct {
 func TrackSelection(c *ui.Ctx, list ui.Handle, style SelectionStyle, animate bool) *SelectionTrack {
 	track := ui.Use(c, func() *SelectionTrack {
 		return &SelectionTrack{
+			listRef:   ui.NewRef(),
 			rowBounds: make(map[ui.NodeKey]geom.RectF),
 			observed:  make(map[ui.NodeKey]bool),
 		}
 	})
-	track.view = c.View()
-	track.scale = max(1, c.Scale())
+	if c != nil {
+		track.now = c.Now()
+		track.scale = max(1, c.Scale())
+	} else {
+		track.scale = 1
+	}
 	track.marked, track.known, track.hidden, track.animate = false, false, false, animate
 	track.markKey, track.markerKey = 0, 0
 	track.marker.marked, track.marker.known, track.markerHeld = false, false, false
 	track.picks, track.beneath, track.ring = track.picks[:0], track.beneath[:0], nil
 	clear(track.observed)
 
+	list.Ref(track.listRef)
 	list.OnLayout(func(bounds, _ geom.RectF) {
 		track.list = bounds
 	})
-	list.Draw(func(p *paint.Painter, rect geom.RectF) {
-		track.paint(p, rect, style)
-		track.paintBeneath(p, rect, style)
-		track.paintPicks(p, rect, style)
+	list.Draw(func(cv *ui.Canvas, rect geom.RectF) {
+		if now := cv.Now(); now > 0 {
+			track.now = now
+		}
+		track.paint(cv, rect, style)
+		track.paintBeneath(cv, rect, style)
+		track.paintPicks(cv, rect, style)
 	})
-	list.DrawOver(func(p *paint.Painter, rect geom.RectF) {
-		track.paintMarker(p, rect, style)
-		track.paintRing(p, rect, style)
+	list.DrawOver(func(cv *ui.Canvas, rect geom.RectF) {
+		if now := cv.Now(); now > 0 {
+			track.now = now
+		}
+		track.paintMarker(cv, rect, style)
+		track.paintRing(cv, rect, style)
 	})
 	return track
 }
@@ -122,15 +134,15 @@ func (t *SelectionTrack) observe(row ui.Handle) {
 }
 
 func (t *SelectionTrack) frameNow() time.Time {
-	if t.view != nil {
-		return t.view.FrameNow()
+	if t.now > 0 {
+		return time.Unix(0, 0).Add(t.now)
 	}
 	return time.Now()
 }
 
 func (t *SelectionTrack) requestFrame() {
-	if t.view != nil {
-		t.view.RequestFrame()
+	if t.listRef != nil {
+		t.listRef.RequestDraw()
 	}
 }
 
@@ -229,7 +241,7 @@ func (t *SelectionTrack) relativeKey(key ui.NodeKey) geom.RectF {
 	return bounds
 }
 
-func (t *SelectionTrack) paint(p *paint.Painter, rect geom.RectF, style SelectionStyle) {
+func (t *SelectionTrack) paint(p VectorPainter, rect geom.RectF, style SelectionStyle) {
 	if !t.known && t.markKey != 0 {
 		if bounds := t.relativeKey(t.markKey); bounds.W > 0 && bounds.H > 0 {
 			t.target = bounds
@@ -245,17 +257,14 @@ func (t *SelectionTrack) paint(p *paint.Painter, rect geom.RectF, style Selectio
 	}
 	box.X += rect.X
 	box.Y += rect.Y
-	p.FillRoundedRect(box, style.Radius, style.Fill.WithAlpha(alpha).Paint())
+	radii := [4]float32{style.Radius, style.Radius, style.Radius, style.Radius}
+	p.FillRoundedRect(box, radii, style.Fill.WithAlpha(alpha))
 	if style.Border.A > 0 {
-		p.Border(box, paint.BorderStyle{
-			Width: 1,
-			Radii: paint.Radii(style.Radius),
-			Color: style.Border.WithAlpha(alpha).Paint(),
-		})
+		p.Border(box, radii, 1, style.Border.WithAlpha(alpha))
 	}
 }
 
-func (t *SelectionTrack) paintMarker(p *paint.Painter, rect geom.RectF, style SelectionStyle) {
+func (t *SelectionTrack) paintMarker(p VectorPainter, rect geom.RectF, style SelectionStyle) {
 	if style.Marker.A == 0 {
 		return
 	}
@@ -290,8 +299,7 @@ func (t *SelectionTrack) paintMarker(p *paint.Painter, rect geom.RectF, style Se
 	}
 	box.X += rect.X
 	box.Y += rect.Y
-	mc := style.Marker.Paint()
-	paintSelectionMarker(p, box, style.Marker.WithAlpha(alpha*mc.A).Paint(), press)
+	paintSelectionMarker(p, box, style.Marker.WithAlpha(alpha*style.Marker.A), press)
 }
 
 func (t *selectionHighlight) step(now time.Time, animate bool) (geom.RectF, float32, bool) {
@@ -342,7 +350,7 @@ func (t *selectionHighlight) step(now time.Time, animate bool) (geom.RectF, floa
 	}, alpha, animate && moving
 }
 
-func paintSelectionMarker(p *paint.Painter, row geom.RectF, color paint.Color, press float32) {
+func paintSelectionMarker(p VectorPainter, row geom.RectF, color ui.Color, press float32) {
 	const width = 3
 	inset := float32(row.H) * (0.28 - 0.14*max(0, min(press, 1)))
 	p.FillRoundedRect(geom.RectF{
@@ -350,7 +358,7 @@ func paintSelectionMarker(p *paint.Painter, row geom.RectF, color paint.Color, p
 		Y: row.Y + float64(inset),
 		W: width,
 		H: float64(max(0, float32(row.H)-2*inset)),
-	}, width/2, color)
+	}, [4]float32{width / 2, width / 2, width / 2, width / 2}, color)
 }
 
 func (t *selectionHighlight) place(rect geom.RectF, opacity float32, now time.Time) {

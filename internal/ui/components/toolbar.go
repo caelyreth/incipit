@@ -105,15 +105,14 @@ func (b ToolBar) View(c *ui.Ctx, semantic theme.Theme) ui.Handle {
 	tools := b.Groups
 	var settleWait time.Duration
 	if b.Settle != nil {
-		tools, settleWait = b.Settle.settled(tools, c.Now())
+		tools, settleWait = b.Settle.settled(tools, time.Unix(0, 0).Add(c.Now()))
 	}
 	if settleWait > 0 {
-		v := c.View()
+		settleTick := ui.UseState(c, 0)
+		_ = settleTick.Get(c)
 		ui.Key(c, b.Key, func() {
 			ui.After(c, true, settleWait, func() {
-				if v != nil {
-					v.RequestFrame()
-				}
+				settleTick.Set(settleTick.Peek() + 1)
 			})
 		})
 	}
@@ -225,7 +224,7 @@ func (b ToolBar) choice(c *ui.Ctx, semantic theme.Theme, g ToolGroup) {
 					}, trigH, true)
 				},
 				func(c *ui.Ctx, p overlay.PopoverContent) {
-					b.menu(c, semantic, p.Handle, p.Presence, g)
+					b.menu(c, semantic, p.Handle, p.State, g)
 				},
 				overlay.PopoverOpts{
 					Anchor: ui.AnchorOpts{
@@ -250,7 +249,7 @@ func (b ToolBar) choice(c *ui.Ctx, semantic theme.Theme, g ToolGroup) {
 	})
 }
 
-func (b ToolBar) menu(c *ui.Ctx, semantic theme.Theme, panel ui.Handle, ps ui.PresenceState, g ToolGroup) {
+func (b ToolBar) menu(c *ui.Ctx, semantic theme.Theme, panel ui.Handle, ps overlay.OverlayState, g ToolGroup) {
 	scale := UIFontSize(c)
 	pad := theme.Space04.DIPs(scale)
 	row := theme.DefaultControls.Scaled(scale).Height
@@ -301,12 +300,11 @@ func (b ToolBar) menu(c *ui.Ctx, semantic theme.Theme, panel ui.Handle, ps ui.Pr
 							PadXY(theme.Space08.DIPs(scale), 0).
 							Gap(theme.Space08.DIPs(scale)).
 							Align(ui.AlignStart, ui.AlignCenter).
-							Radius(theme.DefaultControls.Scaled(scale).Radius).
-							LookTransition(LookSpec(b.Animate))
+							Radius(theme.DefaultControls.Scaled(scale).Radius)
 						if !t.Enabled {
 							item = item.Opacity(DisabledOpacity)
 						} else {
-							item = item.HoverBg(semantic.GhostElement.Hover)
+							item = item.Interactive(ui.Style{}.Bg(semantic.GhostElement.Hover), HoverSpring(b.Animate))
 						}
 						item.Body(func() {
 							markSize := 14 * scale / theme.DefaultUIFontSize

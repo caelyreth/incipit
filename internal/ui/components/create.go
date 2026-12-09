@@ -5,7 +5,6 @@ import (
 
 	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/kit/control"
 	"github.com/ekesti/etch/ui"
 )
@@ -99,8 +98,8 @@ func (a CreateArea) View(c *ui.Ctx, semantic theme.Theme) ui.Handle {
 			}).
 			OnFocus(func(visible bool) { st.focused.Set(visible) }).
 			OnBlur(func() { st.focused.Set(false) }).
-			Draw(func(p *paint.Painter, r geom.RectF) {
-				DashedOutline(p, r, metrics.Radius, 1, line)
+			Draw(func(cv *ui.Canvas, r geom.RectF) {
+				DashedOutline(cv, r, metrics.Radius, 1, line)
 			})
 		if a.Compact {
 			area = area.PadXY(0, 0).Align(ui.AlignCenter, ui.AlignCenter)

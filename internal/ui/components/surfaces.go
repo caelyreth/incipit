@@ -3,7 +3,6 @@ package components
 import (
 	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/ui"
 )
 
@@ -46,57 +45,42 @@ func OutlinedSurface(element ui.Handle, semantic theme.Theme, scale float32) ui.
 		Bg(semantic.Surface.Elevated)
 }
 
-// EdgeFade caches the top and bottom eased fade gradient stops for a background
+// EdgeFade caches the top and bottom eased fade gradient brushes for a background
 // color so scrolled content softens at the view's edges cleanly.
 type EdgeFade struct {
 	ink    ui.Color
-	top    []paint.GradientStop
-	bottom []paint.GradientStop
+	top    ui.Brush
+	bottom ui.Brush
 }
 
 // Paint draws the top and bottom edge fades of height top and bottom over
 // view in ink.
-func (f *EdgeFade) Paint(p *paint.Painter, view geom.RectF, ink ui.Color, top, bottom float32) {
-	if view.H <= 0 || top+bottom <= 0 || top+bottom >= float32(view.H) {
+func (f *EdgeFade) Paint(cv *ui.Canvas, view geom.RectF, ink ui.Color, top, bottom float32) {
+	if cv == nil || view.H <= 0 || top+bottom <= 0 || top+bottom >= float32(view.H) {
 		return
 	}
-	if f.ink != ink || len(f.top) == 0 {
+	if f.ink != ink || !f.top.Active() {
 		f.ink = ink
-		f.top = edgeStops(ink, true)
-		f.bottom = edgeStops(ink, false)
+		f.top = ui.LinearGradientPoints(0, 0, 0, 1, edgeStops(ink, true)...)
+		f.bottom = ui.LinearGradientPoints(0, 0, 0, 1, edgeStops(ink, false)...)
 	}
-	var pb paint.PathBuilder
 	if top > 0 {
-		pb.Reset()
-		pb.Rect(float32(view.X), float32(view.Y), float32(view.W), top)
-		brush := paint.LinearGradientBrush(
-			paint.PtF{X: float32(view.X), Y: float32(view.Y)},
-			paint.PtF{X: float32(view.X), Y: float32(view.Y) + top},
-			f.top,
-		)
-		p.FillPathBrush(pb.Commands(), paint.FillNonZero, brush)
+		cv.FillBrush(geom.RectF{X: view.X, Y: view.Y, W: view.W, H: float64(top)}, [4]float32{}, f.top)
 	}
 	if bottom > 0 {
-		y0 := float32(view.Y+view.H) - bottom
-		pb.Reset()
-		pb.Rect(float32(view.X), y0, float32(view.W), bottom)
-		brush := paint.LinearGradientBrush(
-			paint.PtF{X: float32(view.X), Y: y0},
-			paint.PtF{X: float32(view.X), Y: float32(view.Y + view.H)},
-			f.bottom,
-		)
-		p.FillPathBrush(pb.Commands(), paint.FillNonZero, brush)
+		y0 := view.Y + view.H - float64(bottom)
+		cv.FillBrush(geom.RectF{X: view.X, Y: y0, W: view.W, H: float64(bottom)}, [4]float32{}, f.bottom)
 	}
 }
 
-func edgeStops(ink ui.Color, top bool) []paint.GradientStop {
+func edgeStops(ink ui.Color, top bool) []ui.GradientStop {
 	ease := [...]float32{0, 0.156, 0.5, 0.844, 1}
-	stops := make([]paint.GradientStop, len(ease))
+	stops := make([]ui.GradientStop, len(ease))
 	for index, alpha := range ease {
 		if top {
 			alpha = 1 - alpha
 		}
-		stops[index] = paint.GradientStop{Color: ink.WithAlpha(alpha).Paint(), Offset: float32(index) / 4}
+		stops[index] = ui.ColorStop(float32(index)/4, ink.WithAlpha(alpha))
 	}
 	return stops
 }

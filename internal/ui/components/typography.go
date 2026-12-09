@@ -5,20 +5,13 @@ import (
 	"sync"
 
 	"github.com/caelyreth/incipit/internal/ui/theme"
-	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/ui"
 )
 
-// WithTextOrigin draws moving text without settled per-glyph pixel snapping
-// so animated Draw runs and formulas glide smoothly along X and Y, then
-// returns to crisp integer-pixel snapping once settled at rest.
-func WithTextOrigin(p *paint.Painter, _ float32, at paint.PtF, moving bool, draw func(paint.PtF)) {
-	if moving && p != nil {
-		p.PushSubpixelText(true)
-		defer p.PopSubpixelText()
-	}
-	draw(at)
+// WithTextOrigin calls draw at (x, y) on p.
+func WithTextOrigin(_ VectorPainter, _ float32, x, y float32, _ bool, draw func(x, y float32)) {
+	draw(x, y)
 }
 
 // UIFontSize returns the window's current rem size in DIPs.
@@ -51,8 +44,8 @@ func capLift(c *ui.Ctx, size float32) float32 {
 		return v.(float32)
 	}
 	var sys *text.System
-	if c != nil && c.Runtime() != nil {
-		sys = c.Runtime().Text
+	if c != nil && c.TextSystem() != nil {
+		sys = c.TextSystem()
 	}
 	if sys != nil {
 		style := text.Style{Family: theme.UIFontFamily, Size: size}

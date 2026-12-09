@@ -82,29 +82,12 @@ func Glide(settle time.Duration) rtmotion.SpringSpec {
 	}
 }
 
-// LookSpec returns an Etch LookSpec matching Incipit's HoverIn / HoverOut /
-// press timings for zero-rebuild GPU interactive state transitions.
-func LookSpec(animate bool) ui.LookSpec {
+// HoverSpring returns an L1 SpringSpec matching Incipit's hover glide timing.
+func HoverSpring(animate bool) ui.SpringSpec {
 	if !animate {
-		snap := rtmotion.SpringSpec{Instant: true}
-		return ui.LookSpec{
-			HoverIn: snap, HoverOut: snap,
-			PressIn: snap, PressOut: snap,
-			FocusIn: snap, FocusOut: snap,
-			Disable: snap,
-		}
+		return ui.SpringSpec{Instant: true}
 	}
-	quick := Glide(MotionQuick)
-	normal := Glide(HoverOut)
-	return ui.LookSpec{
-		HoverIn:  quick,
-		HoverOut: normal,
-		PressIn:  quick,
-		PressOut: quick,
-		FocusIn:  quick,
-		FocusOut: quick,
-		Disable:  quick,
-	}
+	return Glide(160 * time.Millisecond)
 }
 
 // SettleEase is t of the way along a Settle as a curve, for what arrives
@@ -192,18 +175,38 @@ func Jump[K comparable](c *ui.Ctx, key K, value float32) {
 // matching Incipit's hover/press color layer blends.
 func Blend(base, overlay ui.Color, amount float32) ui.Color {
 	amount = max(0, min(amount, 1))
-	bp := base.Paint()
-	op := overlay.Paint()
-	baseAlpha := bp.A
-	overlayAlpha := op.A * amount
-	outAlpha := overlayAlpha + baseAlpha*(1-overlayAlpha)
+	unpremul := func(c ui.Color) (r, g, b, a float32) {
+		a = c.A
+		if a <= 1e-6 {
+			return 0, 0, 0, 0
+		}
+		if a >= 1 {
+			return max(0, min(1, c.R)), max(0, min(1, c.G)), max(0, min(1, c.B)), 1
+		}
+		inv := 1 / a
+		return max(0, min(1, c.R*inv)), max(0, min(1, c.G*inv)), max(0, min(1, c.B*inv)), a
+	}
+	br, bg, bb, ba := unpremul(base)
+	or, og, ob, oa := unpremul(overlay)
+	overlayAlpha := oa * amount
+	outAlpha := overlayAlpha + ba*(1-overlayAlpha)
 	if outAlpha <= 0 {
 		return ui.Transparent
 	}
 	mix := func(a, b float32) float32 {
-		return max(0, min(1, (b*overlayAlpha+a*baseAlpha*(1-overlayAlpha))/outAlpha))
+		return max(0, min(1, (b*overlayAlpha+a*ba*(1-overlayAlpha))/outAlpha))
 	}
-	return ui.RGBA(mix(bp.R, op.R), mix(bp.G, op.G), mix(bp.B, op.B), outAlpha)
+	return ui.RGBA(mix(br, or), mix(bg, og), mix(bb, ob), outAlpha)
+}
+
+// PopoverPresence returns the L1 PresenceSpec for anchored popovers and tooltips.
+func PopoverPresence(_ float32, animate bool) ui.PresenceSpec {
+	if !animate {
+		snap := ui.SpringSpec{Instant: true}
+		return ui.PresenceSpec{Enter: snap, Exit: snap}
+	}
+	sp := Glide(MotionNormal)
+	return ui.PresenceSpec{Enter: sp, Exit: sp}
 }
 
 // PopoverTransition returns the enter/exit TransitionSpec for anchored menus and popovers.

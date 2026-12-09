@@ -5,7 +5,6 @@ import (
 
 	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/kit/control"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
@@ -99,9 +98,8 @@ func (s Specimen) View(c *ui.Ctx, semantic theme.Theme, preview func()) ui.Handl
 					Radius(controls.PanelRadius).
 					W(ui.Flex(1)).Shrink(1).MinW(ui.Px(0)).
 					Bg(semantic.Surface.Page).
-					Hover(ui.Style{}.Bg(Blend(semantic.Surface.Page, semantic.Surface.Elevated, 0.5)).Border(ui.Border{Width: 1, Color: semantic.Border.Default})).
+					Interactive(ui.Style{}.Bg(Blend(semantic.Surface.Page, semantic.Surface.Elevated, 0.5)).Border(ui.Border{Width: 1, Color: semantic.Border.Default}), HoverSpring(s.Animate)).
 					Border(ui.Border{Width: 1, Color: semantic.Border.Variant}).
-					LookTransition(LookSpec(s.Animate)).
 					Input(ui.Input{
 						OnPointerHover:  func(entered bool, _ *ui.InputEvent) { st.hovered.Set(entered) },
 						OnPointerDown:   func(_ *ui.InputEvent) { st.pressed.Set(true) },
@@ -109,11 +107,11 @@ func (s Specimen) View(c *ui.Ctx, semantic theme.Theme, preview func()) ui.Handl
 						OnPointerCancel: func(_ *ui.InputEvent) { st.pressed.Set(false) },
 					}).
 					Scale(1 - 0.012*press).
-					DrawOver(func(p *paint.Painter, r geom.RectF) {
+					DrawOver(func(cv *ui.Canvas, r geom.RectF) {
 						if ring <= 0.001 {
 							return
 						}
-						InkRing(p, geom.RectF{X: r.X + 2, Y: r.Y + 2, W: r.W - 4, H: r.H - 4}, ink, 2*scale/theme.DefaultUIFontSize, s.Seed, ring)
+						InkRing(cv, geom.RectF{X: r.X + 2, Y: r.Y + 2, W: r.W - 4, H: r.H - 4}, ink, 2*scale/theme.DefaultUIFontSize, s.Seed, ring)
 					})
 				h.Body(func() {
 					ui.Col(c).W(ui.Pct(1)).Gap(theme.Space08.DIPs(scale)).Body(func() {

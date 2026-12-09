@@ -4,7 +4,6 @@ import (
 	"math"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/svg"
 	"github.com/ekesti/etch/ui"
 )
@@ -27,8 +26,8 @@ func wobble(seed, t float32) float32 {
 // superellipse hugging the box's corners, so it never cuts across what
 // it circles. width
 // is the pen's.
-func InkRing(p *paint.Painter, box geom.RectF, ink ui.Color, width, seed, drawn float32) {
-	if drawn <= 0 || box.W <= 0 || box.H <= 0 {
+func InkRing(p VectorPainter, box geom.RectF, ink ui.Color, width, seed, drawn float32) {
+	if p == nil || drawn <= 0 || box.W <= 0 || box.H <= 0 {
 		return
 	}
 	steps := 64
@@ -45,7 +44,7 @@ func InkRing(p *paint.Painter, box geom.RectF, ink ui.Color, width, seed, drawn 
 	if max(box.W, box.H) < 32 {
 		n = 2
 	}
-	var pb paint.PathBuilder
+	var pb svg.PathBuilder
 	start := float32(-2.4) + 0.15*wobble(seed, 0)
 	for i := 0; i <= steps; i++ {
 		u := float32(i) / float32(steps)
@@ -68,15 +67,15 @@ func InkRing(p *paint.Painter, box geom.RectF, ink ui.Color, width, seed, drawn 
 		Width: width,
 		Cap:   svg.CapRound,
 		Join:  svg.JoinRound,
-	}, ink.Paint())
+	}, ink)
 }
 
 // InkCheck draws a check in box, its short stroke then its long one.
-func InkCheck(p *paint.Painter, box geom.RectF, ink ui.Color, width, drawn float32) {
-	if drawn <= 0 {
+func InkCheck(p VectorPainter, box geom.RectF, ink ui.Color, width, drawn float32) {
+	if p == nil || drawn <= 0 {
 		return
 	}
-	var pb paint.PathBuilder
+	var pb svg.PathBuilder
 	x, y, w, h := float32(box.X), float32(box.Y), float32(box.W), float32(box.H)
 	pb.MoveTo(x+w*0.12, y+h*0.55)
 	pb.QuadTo(x+w*0.3, y+h*0.68, x+w*0.4, y+h*0.86)
@@ -86,21 +85,23 @@ func InkCheck(p *paint.Painter, box geom.RectF, ink ui.Color, width, drawn float
 		Width: width,
 		Cap:   svg.CapRound,
 		Join:  svg.JoinRound,
-	}, ink.Paint())
+	}, ink)
 }
 
 // InkStar draws a small four-pointed spark at (x, y), size across, as a
 // margin doodle, twinkling as glow goes from 0 to 1.
-func InkStar(p *paint.Painter, x, y, size float32, ink ui.Color, glow float32) {
+func InkStar(p VectorPainter, x, y, size float32, ink ui.Color, glow float32) {
+	if p == nil {
+		return
+	}
 	r := size / 2 * (0.8 + 0.2*glow)
 	w := r * 0.22
-	var pb paint.PathBuilder
+	var pb svg.PathBuilder
 	pb.MoveTo(x, y-r)
 	pb.QuadTo(x+w, y-w, x+r, y)
 	pb.QuadTo(x+w, y+w, x, y+r)
 	pb.QuadTo(x-w, y+w, x-r, y)
 	pb.QuadTo(x-w, y-w, x, y-r)
 	pb.Close()
-	c := ink.Paint()
-	p.FillPath(pb.Commands(), paint.FillNonZero, ink.WithAlpha((0.45+0.55*glow)*c.A).Paint())
+	p.FillPath(svg.WrapPath(pb.Commands()), svg.FillNonZero, ink.WithAlpha(0.45+0.55*glow))
 }

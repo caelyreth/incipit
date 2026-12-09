@@ -12,8 +12,7 @@ import (
 	"github.com/caelyreth/incipit/assets"
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/gfx/paint"
-	"github.com/ekesti/etch/rt/engine"
+	"github.com/ekesti/etch/gfx/svg"
 	"github.com/ekesti/etch/ui"
 )
 
@@ -124,23 +123,23 @@ func brandStampSoftwareFrag(in gpu.CustomFragInput) [4]float32 {
 }
 
 type brandTextureKey struct {
-	rt *engine.Runtime
-	w  int
+	tex *gpu.TextureRegistry
+	w   int
 }
 
 var (
-	brandMaterials sync.Map // *engine.Runtime -> gpu.MaterialHandle
+	brandMaterials sync.Map // *gpu.MaterialRegistry -> gpu.MaterialHandle
 	brandTextures  sync.Map // brandTextureKey -> gpu.TextureHandle
 )
 
-func brandMaterialFor(rt *engine.Runtime) (gpu.MaterialHandle, bool) {
-	if rt == nil || rt.Materials == nil {
+func brandMaterialFor(mats *gpu.MaterialRegistry) (gpu.MaterialHandle, bool) {
+	if mats == nil {
 		return gpu.MaterialHandle{}, false
 	}
-	if h, ok := brandMaterials.Load(rt); ok {
+	if h, ok := brandMaterials.Load(mats); ok {
 		return h.(gpu.MaterialHandle), true
 	}
-	mat, ok := rt.Materials.Register(gpu.MaterialDesc{
+	mat, ok := mats.Register(gpu.MaterialDesc{
 		Name:            "incipit-brand-stamp",
 		ExpectsTextures: 1,
 		BlendMode:       gpu.MaterialBlendPremul,
@@ -150,21 +149,21 @@ func brandMaterialFor(rt *engine.Runtime) (gpu.MaterialHandle, bool) {
 	if !ok {
 		return gpu.MaterialHandle{}, false
 	}
-	actual, _ := brandMaterials.LoadOrStore(rt, mat)
+	actual, _ := brandMaterials.LoadOrStore(mats, mat)
 	return actual.(gpu.MaterialHandle), true
 }
 
-func brandMaskTextureFor(rt *engine.Runtime, art brandArt, w int) (gpu.TextureHandle, bool) {
-	if rt == nil || rt.Textures == nil || w <= 0 || art.w <= 0 {
+func brandMaskTextureFor(texs *gpu.TextureRegistry, art brandArt, w int) (gpu.TextureHandle, bool) {
+	if texs == nil || w <= 0 || art.w <= 0 {
 		return gpu.TextureHandle{}, false
 	}
-	key := brandTextureKey{rt: rt, w: w}
+	key := brandTextureKey{tex: texs, w: w}
 	if h, ok := brandTextures.Load(key); ok {
 		return h.(gpu.TextureHandle), true
 	}
 	hPx := max(1, int(math.Ceil(float64(art.h*float32(w)/art.w))))
 	pix := rasterizeBrandMask(art, w, hPx)
-	tex, ok := rt.Textures.Register(gpu.ExternalTextureDesc{
+	tex, ok := texs.Register(gpu.ExternalTextureDesc{
 		Kind:          gpu.ExternalHandleSoftwareBuffer,
 		Width:         w,
 		Height:        hPx,
@@ -192,17 +191,17 @@ func (b *BrandMark) View(c *ui.Ctx, width, height float32, ink ui.Color, drawn f
 	}
 	s := min(width/art.w, height/art.h)
 	drawW, drawH := art.w*s, art.h*s
-	var rt *engine.Runtime
+	var res gpu.Resources
 	if c != nil {
-		rt = c.Runtime()
+		res = c.Resources()
 	}
-	mat, matOK := brandMaterialFor(rt)
+	mat, matOK := brandMaterialFor(res.Materials)
 	scale := float32(1)
 	if c != nil && c.Scale() > 0 {
 		scale = c.Scale()
 	}
 	stepW := brandStep * max(1, int(math.Ceil(float64(drawW*scale)/brandStep)))
-	tex, texOK := brandMaskTextureFor(rt, art, stepW)
+	tex, texOK := brandMaskTextureFor(res.Textures, art, stepW)
 
 	if matOK && texOK {
 		return ui.Box(c).Size(ui.Px(width), ui.Px(height)).Align(ui.AlignCenter, ui.AlignCenter).Body(func() {
@@ -217,33 +216,33 @@ func (b *BrandMark) View(c *ui.Ctx, width, height float32, ink ui.Color, drawn f
 		})
 	}
 	// Fallback when rendered outside an active shader runtime.
-	return ui.Box(c).Size(ui.Px(width), ui.Px(height)).Draw(func(p *paint.Painter, box geom.RectF) {
-		b.Paint(p, box, ink, drawn)
+	return ui.Box(c).Size(ui.Px(width), ui.Px(height)).Draw(func(cv *ui.Canvas, box geom.RectF) {
+		b.Paint(cv, box, ink, drawn)
 	})
 }
 
-// Paint draws the mark directly into box on p (fallback vector path for Draw callbacks).
-func (b *BrandMark) Paint(p *paint.Painter, box geom.RectF, ink ui.Color, drawn float32) {
+// Paint draws the mark directly into box on cv (fallback vector path for Draw callbacks).
+func (b *BrandMark) Paint(cv *ui.Canvas, box geom.RectF, ink ui.Color, drawn float32) {
 	art, err := brandArtwork()
-	if err != nil || art.w == 0 || box.W <= 0 || box.H <= 0 || drawn <= 0 {
+	if err != nil || cv == nil || art.w == 0 || box.W <= 0 || box.H <= 0 || drawn <= 0 {
 		return
 	}
 	s := float32(min(float32(box.W)/art.w, float32(box.H)/art.h))
 	ox := float32(box.X) + (float32(box.W)-art.w*s)/2
 	oy := float32(box.Y) + (float32(box.H)-art.h*s)/2
-	col := ink.WithAlpha(Smoothstep(min(drawn, 1))).Paint()
-	p.PushTranslate(ox, oy)
-	defer p.PopTransform()
+	col := ink.WithAlpha(Smoothstep(min(drawn, 1)))
+	cv.PushTranslate(ox, oy)
+	defer cv.PopTransform()
 	for _, shape := range art.shapes {
-		var pb paint.PathBuilder
-		if walkPathData(shape.data, s, paintPathSink{&pb}) != nil {
+		var pb svg.PathBuilder
+		if walkPathData(shape.data, s, svgPathSink{&pb}) != nil {
 			continue
 		}
-		rule := paint.FillNonZero
+		rule := svg.FillNonZero
 		if shape.evenOdd {
-			rule = paint.FillEvenOdd
+			rule = svg.FillEvenOdd
 		}
-		p.FillPath(pb.Commands(), rule, col)
+		cv.FillPath(svg.WrapPath(pb.Commands()), rule, col)
 	}
 }
 
@@ -263,8 +262,8 @@ func rasterizeBrandMask(art brandArt, w, h int) []byte {
 	}
 	var all []shapePolys
 	for _, s := range art.shapes {
-		var pb paint.PathBuilder
-		if walkPathData(s.data, k, paintPathSink{&pb}) != nil {
+		var pb svg.PathBuilder
+		if walkPathData(s.data, k, svgPathSink{&pb}) != nil {
 			continue
 		}
 		edges := flattenBrandEdges(pb.Commands())
@@ -345,7 +344,7 @@ func rasterizeBrandMask(art brandArt, w, h int) []byte {
 	return pix
 }
 
-func flattenBrandEdges(cmds []paint.PathCmd) []brandEdge {
+func flattenBrandEdges(cmds []svg.PathCmd) []brandEdge {
 	var edges []brandEdge
 	var sx, sy, cx, cy float32
 	addEdge := func(x0, y0, x1, y1 float32) {
@@ -361,13 +360,13 @@ func flattenBrandEdges(cmds []paint.PathCmd) []brandEdge {
 	const steps = 16
 	for _, c := range cmds {
 		switch c.Op {
-		case paint.PathMove:
+		case svg.PathMove:
 			sx, sy = c.X0, c.Y0
 			cx, cy = c.X0, c.Y0
-		case paint.PathLine:
+		case svg.PathLine:
 			addEdge(cx, cy, c.X0, c.Y0)
 			cx, cy = c.X0, c.Y0
-		case paint.PathQuad:
+		case svg.PathQuad:
 			px, py := cx, cy
 			for i := 1; i <= steps; i++ {
 				t := float32(i) / steps
@@ -378,7 +377,7 @@ func flattenBrandEdges(cmds []paint.PathCmd) []brandEdge {
 				px, py = nx, ny
 			}
 			cx, cy = c.X1, c.Y1
-		case paint.PathCubic:
+		case svg.PathCubic:
 			px, py := cx, cy
 			for i := 1; i <= steps; i++ {
 				t := float32(i) / steps
@@ -390,7 +389,7 @@ func flattenBrandEdges(cmds []paint.PathCmd) []brandEdge {
 				px, py = nx, ny
 			}
 			cx, cy = c.X2, c.Y2
-		case paint.PathClose:
+		case svg.PathClose:
 			addEdge(cx, cy, sx, sy)
 			cx, cy = sx, sy
 		}
@@ -427,10 +426,10 @@ func parseBrand(data []byte) (brandArt, error) {
 	return art, nil
 }
 
-// ParsePathData reads an SVG path's data into compiled paint PathCmd steps.
-func ParsePathData(d string) ([]paint.PathCmd, error) {
-	var pb paint.PathBuilder
-	err := walkPathData(d, 1, paintPathSink{&pb})
+// ParsePathData reads an SVG path's data into compiled svg PathCmd steps.
+func ParsePathData(d string) ([]svg.PathCmd, error) {
+	var pb svg.PathBuilder
+	err := walkPathData(d, 1, svgPathSink{&pb})
 	return pb.Commands(), err
 }
 
@@ -441,12 +440,12 @@ type pathSink interface {
 	Close()
 }
 
-type paintPathSink struct{ p *paint.PathBuilder }
+type svgPathSink struct{ p *svg.PathBuilder }
 
-func (u paintPathSink) MoveTo(x, y float32)             { u.p.MoveTo(x, y) }
-func (u paintPathSink) LineTo(x, y float32)             { u.p.LineTo(x, y) }
-func (u paintPathSink) CubeTo(a, b, c, d, x, y float32) { u.p.CubicTo(a, b, c, d, x, y) }
-func (u paintPathSink) Close()                          { u.p.Close() }
+func (u svgPathSink) MoveTo(x, y float32)             { u.p.MoveTo(x, y) }
+func (u svgPathSink) LineTo(x, y float32)             { u.p.LineTo(x, y) }
+func (u svgPathSink) CubeTo(a, b, c, d, x, y float32) { u.p.CubicTo(a, b, c, d, x, y) }
+func (u svgPathSink) Close()                          { u.p.Close() }
 
 func walkPathData(d string, k float32, path pathSink) error {
 	nums, cmd := []float32{}, byte(0)

@@ -7,7 +7,7 @@ import (
 
 	"github.com/caelyreth/incipit/internal/ui/motion"
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/paint"
+	"github.com/ekesti/etch/gfx/svg"
 	"github.com/ekesti/etch/ui"
 )
 
@@ -79,11 +79,12 @@ type beneathRow struct {
 	color  ui.Color
 }
 
-func (t *SelectionTrack) paintBeneath(p *paint.Painter, rect geom.RectF, style SelectionStyle) {
+func (t *SelectionTrack) paintBeneath(p VectorPainter, rect geom.RectF, style SelectionStyle) {
+	radii := [4]float32{style.Radius, style.Radius, style.Radius, style.Radius}
 	for _, row := range t.beneath {
 		row.bounds.X += rect.X
 		row.bounds.Y += rect.Y
-		p.FillRoundedRect(row.bounds, style.Radius, row.color.Paint())
+		p.FillRoundedRect(row.bounds, radii, row.color)
 	}
 }
 
@@ -203,7 +204,7 @@ func (t *SelectionTrack) part(runs []pickRun, origins []int, now time.Time) {
 	}
 }
 
-func (t *SelectionTrack) paintPicks(p *paint.Painter, rect geom.RectF, style SelectionStyle) {
+func (t *SelectionTrack) paintPicks(p VectorPainter, rect geom.RectF, style SelectionStyle) {
 	now := t.frameNow()
 	runs := t.runs(func(row pickedRow) bool { return row.picked })
 	if !t.animate {
@@ -255,9 +256,8 @@ func (t *SelectionTrack) paintPicks(p *paint.Painter, rect geom.RectF, style Sel
 	if moving {
 		t.requestFrame()
 	}
-	var whole paint.PathBuilder
+	var whole svg.PathBuilder
 	filled := false
-	radii := paint.Radii(style.Radius)
 	for _, block := range t.blocks {
 		a := block.presence.Value()
 		if a <= 0.001 {
@@ -269,20 +269,20 @@ func (t *SelectionTrack) paintPicks(p *paint.Painter, rect geom.RectF, style Sel
 		sw := block.width - 2*inset
 		sh := block.bottom.Value() - block.top.Value()
 		if a >= 0.999 {
-			whole.RoundedRect(sx, sy, sw, sh, radii)
+			appendRoundedRect(&whole, sx, sy, sw, sh, style.Radius)
 			filled = true
 			continue
 		}
-		var pb paint.PathBuilder
-		pb.RoundedRect(sx, sy, sw, sh, radii)
-		p.FillPath(pb.Commands(), paint.FillNonZero, style.Picked.WithAlpha(a).Paint())
+		var pb svg.PathBuilder
+		appendRoundedRect(&pb, sx, sy, sw, sh, style.Radius)
+		p.FillPath(svg.WrapPath(pb.Commands()), svg.FillNonZero, style.Picked.WithAlpha(a))
 	}
 	if filled {
-		p.FillPath(whole.Commands(), paint.FillNonZero, style.Picked.Paint())
+		p.FillPath(svg.WrapPath(whole.Commands()), svg.FillNonZero, style.Picked)
 	}
 }
 
-func (t *SelectionTrack) paintRing(p *paint.Painter, rect geom.RectF, style SelectionStyle) {
+func (t *SelectionTrack) paintRing(p VectorPainter, rect geom.RectF, style SelectionStyle) {
 	now := t.frameNow()
 	target := float32(0)
 	if len(t.ring) > 0 {
@@ -318,7 +318,10 @@ func (t *SelectionTrack) paintRing(p *paint.Painter, rect geom.RectF, style Sele
 
 // PaintRing rings box, standing outset out from it, its corners rounded
 // about radius: a point-wide line on whole pixels.
-func PaintRing(p *paint.Painter, scale float32, box geom.RectF, radius, outset float32, color ui.Color) {
+func PaintRing(p VectorPainter, scale float32, box geom.RectF, radius, outset float32, color ui.Color) {
+	if p == nil {
+		return
+	}
 	if scale < 1 {
 		scale = 1
 	}
@@ -327,11 +330,8 @@ func PaintRing(p *paint.Painter, scale float32, box geom.RectF, radius, outset f
 	left, top := snap(float32(box.X)-outset), snap(float32(box.Y)-outset)
 	right, bottom := snap(float32(box.X+box.W)+outset), snap(float32(box.Y+box.H)+outset)
 	ring := geom.RectF{X: float64(left), Y: float64(top), W: float64(right - left), H: float64(bottom - top)}
-	p.Border(ring, paint.BorderStyle{
-		Width: width,
-		Radii: paint.Radii(radius + outset),
-		Color: color.Paint(),
-	})
+	r := radius + outset
+	p.Border(ring, [4]float32{r, r, r, r}, width, color)
 }
 
 func abs32(v float32) float32 { return max(v, -v) }

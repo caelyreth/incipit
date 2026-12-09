@@ -6,7 +6,6 @@ import (
 	"sync"
 
 	"github.com/ekesti/etch"
-	"github.com/ekesti/etch/rt/engine"
 	sysmenu "github.com/ekesti/etch/sys/menu"
 	"github.com/ekesti/etch/ui"
 )
@@ -35,7 +34,7 @@ func nativeMenuIcon(ic *MenuIcon) *sysmenu.MenuIcon {
 	if ic.HasInk {
 		tint = ic.Ink
 	}
-	sysIc, err := ui.NewMenuIconSVG(doc, tint.Paint(), !ic.HasInk)
+	sysIc, err := ui.NewMenuIconSVG(doc, tint, !ic.HasInk)
 	if err != nil || sysIc == nil {
 		return nil
 	}
@@ -43,11 +42,11 @@ func nativeMenuIcon(ic *MenuIcon) *sysmenu.MenuIcon {
 	return actual.(*sysmenu.MenuIcon)
 }
 
-func showNativeMenu(surf *engine.Surface, m *Menu, rev *ui.State[uint64], x, y float64) bool {
-	if surf == nil || m == nil {
+func showNativeMenu(c *ui.Ctx, m *Menu, rev *ui.State[uint64], x, y float64) bool {
+	if c == nil || m == nil {
 		return false
 	}
-	return surf.PopupMenu(m.sysMenu(rev), x, y)
+	return c.PopupMenu(m.sysMenu(rev), x, y)
 }
 
 func colorHexCSS(c ui.Color) string {
