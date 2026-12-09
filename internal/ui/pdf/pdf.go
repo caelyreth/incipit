@@ -1,4 +1,4 @@
-// Package pdf writes what a view painted (paint.Recorder) as a PDF: its
+// Package pdf writes what a view painted (Recorder) as a PDF: its
 // fills, paths and pictures as vectors and images, its text as glyphs that
 // keep what they spell, so a reader selects, searches and copies it. It is its
 // own writer, not the window's renderer: the renderer rasterizes glyphs and
@@ -28,8 +28,10 @@ import (
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/gfx/paint"
+	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/gfx/svg"
 	"github.com/ekesti/etch/gfx/text"
+	"github.com/ekesti/etch/ui"
 )
 
 // ImageData holds CPU-side premultiplied RGBA8 pixels for embedding into a PDF.
@@ -44,7 +46,7 @@ type ImageData struct {
 // image resolver.
 type Drawing struct {
 	Width, Height float32
-	Recorder      *paint.Recorder
+	Recorder      *Recorder
 	Cache         *gpu.ImageCache
 	LookupImage   func(gpu.ImageHandle) (*ImageData, bool)
 }
@@ -136,14 +138,14 @@ func pagesOf(d *Drawing, tall float32) []span {
 	end := float32(0)
 	if d != nil && d.Recorder != nil {
 		for _, op := range d.Recorder.Ops() {
-			b, ok := bounds(d.Recorder, op)
+			b, ok := bounds(op)
 			if !ok {
 				continue
 			}
 			end = max(end, b.Y+b.H)
 			switch op.Kind {
-			case paint.OpText, paint.OpImage, paint.OpFillPath, paint.OpStrokePath:
-			case paint.OpFillRect, paint.OpOverlayFill:
+			case OpText, OpImage, OpFillPath, OpStrokePath:
+			case OpFillRect:
 				if b.H > 24 {
 					continue // a panel or a bar, which may run on
 				}
@@ -192,20 +194,16 @@ type rectF struct {
 }
 
 // bounds is where an item draws in the drawing, in DIPs.
-func bounds(rec *paint.Recorder, op paint.RecordOp) (rectF, bool) {
+func bounds(op RecordOp) (rectF, bool) {
 	var r rectF
 	switch op.Kind {
-	case paint.OpFillRect, paint.OpOverlayFill, paint.OpBorder, paint.OpImage:
+	case OpFillRect, OpBorder, OpImage:
 		r = rectF{X: float32(op.Rect.X), Y: float32(op.Rect.Y), W: float32(op.Rect.W), H: float32(op.Rect.H)}
-	case paint.OpFillPath, paint.OpStrokePath:
-		cmds := rec.OpPath(op)
-		if len(cmds) == 0 {
+	case OpFillPath, OpStrokePath:
+		if op.Path.Empty() {
 			return r, false
 		}
-		gb := paint.PathBounds(cmds)
-		if gb.W == 0 && gb.H == 0 && len(cmds) == 0 {
-			return r, false
-		}
+		gb := op.Path.Bounds
 		pad := op.StrokeWidth
 		r = rectF{
 			X: float32(gb.X) - pad,
@@ -213,7 +211,7 @@ func bounds(rec *paint.Recorder, op paint.RecordOp) (rectF, bool) {
 			W: float32(gb.W) + 2*pad,
 			H: float32(gb.H) + 2*pad,
 		}
-	case paint.OpText:
+	case OpText:
 		if op.TextLayout == nil || len(op.TextLayout.Lines) == 0 {
 			return r, false
 		}
@@ -232,8 +230,8 @@ func bounds(rec *paint.Recorder, op paint.RecordOp) (rectF, bool) {
 				if size <= 0 {
 					size = op.TextLayout.Params.Style.FontSize()
 				}
-				gx := op.TextPos.X + g.X
-				gy := op.TextPos.Y + line.GlyphY(g)
+				gx := op.TextPos[0] + g.X
+				gy := op.TextPos[1] + line.GlyphY(g)
 				// The ink of a line: an em's ascenders and descenders.
 				top, bottom = min(top, gy-size*0.8), max(bottom, gy+size*0.22)
 				left, right = min(left, gx), max(right, gx+max(g.Advance, size*0.5))
@@ -241,7 +239,7 @@ func bounds(rec *paint.Recorder, op paint.RecordOp) (rectF, bool) {
 		}
 		if !anyGlyph {
 			r = rectF{
-				X: op.TextPos.X, Y: op.TextPos.Y,
+				X: op.TextPos[0], Y: op.TextPos[1],
 				W: op.TextLayout.Width, H: op.TextLayout.Height,
 			}
 		} else {
@@ -250,13 +248,13 @@ func bounds(rec *paint.Recorder, op paint.RecordOp) (rectF, bool) {
 	default:
 		return r, false
 	}
-	if op.State.Transform != paint.Identity2D() {
-		t := op.State.Transform
+	if t := op.State.Transform; t != scene.IdentityTransform() {
 		xs := [4]float32{r.X, r.X + r.W, r.X, r.X + r.W}
 		ys := [4]float32{r.Y, r.Y, r.Y + r.H, r.Y + r.H}
 		minX, minY, maxX, maxY := float32(math.Inf(1)), float32(math.Inf(1)), float32(math.Inf(-1)), float32(math.Inf(-1))
 		for i := range 4 {
-			x, y := paint.ApplyMat2D(t, xs[i], ys[i])
+			x := t[0]*xs[i] + t[2]*ys[i] + t[4]
+			y := t[1]*xs[i] + t[3]*ys[i] + t[5]
 			minX, minY, maxX, maxY = min(minX, x), min(minY, y), max(maxX, x), max(maxY, y)
 		}
 		r = rectF{X: minX, Y: minY, W: maxX - minX, H: maxY - minY}
@@ -416,7 +414,7 @@ func (c *content) restore() {
 	c.b.WriteString("Q\n")
 }
 
-func colorChannels(col paint.Color) (r, g, b, a uint8) {
+func colorChannels(col ui.Color) (r, g, b, a uint8) {
 	clamp := func(v float32) uint8 {
 		if v <= 0 {
 			return 0
@@ -426,11 +424,18 @@ func colorChannels(col paint.Color) (r, g, b, a uint8) {
 		}
 		return uint8(v*255 + 0.5)
 	}
-	return clamp(col.R), clamp(col.G), clamp(col.B), clamp(col.A)
+	ur, ug, ub := col.R, col.G, col.B
+	if col.A > 1e-6 && col.A < 1 {
+		inv := 1 / col.A
+		ur, ug, ub = col.R*inv, col.G*inv, col.B*inv
+	} else if col.A <= 1e-6 {
+		ur, ug, ub = 0, 0, 0
+	}
+	return clamp(ur), clamp(ug), clamp(ub), clamp(col.A)
 }
 
 // color sets the fill and stroke color and the opacity of what follows.
-func (c *content) color(d *document, col paint.Color) {
+func (c *content) color(d *document, col ui.Color) {
 	rc, gc, bc, ac := colorChannels(col)
 	rgb := [3]uint8{rc, gc, bc}
 	if !c.hasFill || c.fill != rgb {
@@ -463,17 +468,17 @@ func (d *document) page(dr *Drawing, cut span, scale float32, paper Page) {
 	fonts := map[string]bool{}
 	rec := dr.Recorder
 	for _, op := range rec.Ops() {
-		b, ok := bounds(rec, op)
+		b, ok := bounds(op)
 		if !ok || b.Y > cut.bottom || b.Y+b.H < cut.top {
 			continue
 		}
 		hasClip := op.State.Clip.HasClip
-		hasXform := op.State.Transform != paint.Identity2D()
+		hasXform := op.State.Transform != scene.IdentityTransform()
 		if hasClip || hasXform {
 			c.save()
 			if hasClip {
 				cr := op.State.Clip.Rect
-				roundRect(c, rectF{X: float32(cr.X), Y: float32(cr.Y), W: float32(cr.W), H: float32(cr.H)}, [4]float32{})
+				roundRect(c, rectF{X: float32(cr.X), Y: float32(cr.Y), W: float32(cr.W), H: float32(cr.H)}, op.State.Clip.Radii)
 				c.b.WriteString("W n\n")
 			}
 			if hasXform {
@@ -481,15 +486,15 @@ func (d *document) page(dr *Drawing, cut span, scale float32, paper Page) {
 			}
 		}
 		switch op.Kind {
-		case paint.OpFillRect, paint.OpOverlayFill:
+		case OpFillRect:
 			d.drawFill(c, op)
-		case paint.OpBorder:
+		case OpBorder:
 			d.drawBorder(c, op)
-		case paint.OpFillPath, paint.OpStrokePath:
-			d.drawPath(c, rec, op)
-		case paint.OpImage:
+		case OpFillPath, OpStrokePath:
+			d.drawPath(c, op)
+		case OpImage:
 			d.drawImage(c, dr, op, scale)
-		case paint.OpText:
+		case OpText:
 			d.drawText(c, op, fonts)
 		}
 		if hasClip || hasXform {
@@ -545,8 +550,8 @@ func sortedKeys[V any](m map[string]V) []string {
 	return keys
 }
 
-func (c *content) transform(t paint.Mat2D) {
-	if t != paint.Identity2D() {
+func (c *content) transform(t scene.Transform2D) {
+	if t != scene.IdentityTransform() {
 		c.f("%s %s %s %s %s %s cm\n", num(t[0]), num(t[1]), num(t[2]), num(t[3]), num(t[4]), num(t[5]))
 	}
 }
@@ -580,7 +585,7 @@ func abs(v float32) float32 {
 	return v
 }
 
-func (d *document) drawFill(c *content, op paint.RecordOp) {
+func (d *document) drawFill(c *content, op RecordOp) {
 	if op.Color.A <= 0 {
 		return
 	}
@@ -590,19 +595,18 @@ func (d *document) drawFill(c *content, op paint.RecordOp) {
 	c.b.WriteString("f\n")
 }
 
-func (d *document) drawBorder(c *content, op paint.RecordOp) {
-	bs := op.Border
-	if bs.Color.A <= 0 || bs.Width <= 0 {
+func (d *document) drawBorder(c *content, op RecordOp) {
+	if op.Color.A <= 0 || op.BorderWidth <= 0 {
 		return
 	}
-	c.color(d, bs.Color)
+	c.color(d, op.Color)
 	r := rectF{X: float32(op.Rect.X), Y: float32(op.Rect.Y), W: float32(op.Rect.W), H: float32(op.Rect.H)}
-	roundRect(c, r, bs.Radii)
-	w := bs.Width
+	roundRect(c, r, op.Radii)
+	w := op.BorderWidth
 	inner := rectF{X: r.X + w, Y: r.Y + w, W: r.W - 2*w, H: r.H - 2*w}
 	var radii [4]float32
 	for i := range radii {
-		radii[i] = max(abs(bs.Radii[i])-w, 0)
+		radii[i] = max(abs(op.Radii[i])-w, 0)
 	}
 	if inner.W > 0 && inner.H > 0 {
 		roundRect(c, inner, radii)
@@ -610,18 +614,18 @@ func (d *document) drawBorder(c *content, op paint.RecordOp) {
 	c.b.WriteString("f*\n")
 }
 
-func writePathCmds(c *content, cmds []paint.PathCmd) {
+func writePathCmds(c *content, cmds []svg.PathCmd) {
 	var at, from [2]float32
 	for _, cmd := range cmds {
 		switch cmd.Op {
-		case paint.PathMove:
+		case svg.PathMove:
 			c.f("%s %s m\n", num(cmd.X0), num(cmd.Y0))
 			from = [2]float32{cmd.X0, cmd.Y0}
 			at = from
-		case paint.PathLine:
+		case svg.PathLine:
 			c.f("%s %s l\n", num(cmd.X0), num(cmd.Y0))
 			at = [2]float32{cmd.X0, cmd.Y0}
-		case paint.PathQuad:
+		case svg.PathQuad:
 			qx, qy, ex, ey := cmd.X0, cmd.Y0, cmd.X1, cmd.Y1
 			c1x := at[0] + 2*(qx-at[0])/3
 			c1y := at[1] + 2*(qy-at[1])/3
@@ -629,10 +633,10 @@ func writePathCmds(c *content, cmds []paint.PathCmd) {
 			c2y := ey + 2*(qy-ey)/3
 			c.f("%s %s %s %s %s %s c\n", num(c1x), num(c1y), num(c2x), num(c2y), num(ex), num(ey))
 			at = [2]float32{ex, ey}
-		case paint.PathCubic:
+		case svg.PathCubic:
 			c.f("%s %s %s %s %s %s c\n", num(cmd.X0), num(cmd.Y0), num(cmd.X1), num(cmd.Y1), num(cmd.X2), num(cmd.Y2))
 			at = [2]float32{cmd.X2, cmd.Y2}
-		case paint.PathClose:
+		case svg.PathClose:
 			c.b.WriteString("h\n")
 			at = from
 		}
@@ -666,27 +670,23 @@ func writeGlyphSegs(c *content, segs []text.PathSeg) {
 	}
 }
 
-func (d *document) drawPath(c *content, rec *paint.Recorder, op paint.RecordOp) {
-	if op.Color.A <= 0 {
-		return
-	}
-	cmds := rec.OpPath(op)
-	if len(cmds) == 0 {
+func (d *document) drawPath(c *content, op RecordOp) {
+	if op.Color.A <= 0 || op.Path.Empty() {
 		return
 	}
 	c.color(d, op.Color)
-	writePathCmds(c, cmds)
+	writePathCmds(c, op.Path.Cmds)
 	switch {
-	case op.Kind == paint.OpStrokePath && op.StrokeWidth > 0:
+	case op.Kind == OpStrokePath && op.StrokeWidth > 0:
 		c.f("%s w 1 J 1 j S\n", num(op.StrokeWidth))
-	case op.FillRule == paint.FillEvenOdd:
+	case op.FillRule == svg.FillEvenOdd:
 		c.b.WriteString("f*\n")
 	default:
 		c.b.WriteString("f\n")
 	}
 }
 
-func (d *document) drawText(c *content, op paint.RecordOp, fonts map[string]bool) {
+func (d *document) drawText(c *content, op RecordOp, fonts map[string]bool) {
 	lay := op.TextLayout
 	if lay == nil || len(lay.Lines) == 0 {
 		return
@@ -727,8 +727,8 @@ func (d *document) drawText(c *content, op paint.RecordOp, fonts map[string]bool
 				fonts[name] = true
 			}
 			c.color(d, col)
-			gx := op.TextPos.X + g.X
-			gy := op.TextPos.Y + line.GlyphY(g)
+			gx := op.TextPos[0] + g.X
+			gy := op.TextPos[1] + line.GlyphY(g)
 			// The text space upright, y up as text is, its origin on the
 			// glyph's baseline.
 			c.f("1 0 0 -1 %s %s Tm <%02x> Tj\n", num(gx), num(gy), code)
@@ -739,7 +739,7 @@ func (d *document) drawText(c *content, op paint.RecordOp, fonts map[string]bool
 
 // drawImage draws a picture, its pixels kept no finer than print needs:
 // 300 dots an inch at the size it stands.
-func (d *document) drawImage(c *content, dr *Drawing, op paint.RecordOp, scale float32) {
+func (d *document) drawImage(c *content, dr *Drawing, op RecordOp, scale float32) {
 	img, ok := dr.resolveImage(op.Image)
 	if !ok {
 		return

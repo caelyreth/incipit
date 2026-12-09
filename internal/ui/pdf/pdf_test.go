@@ -7,23 +7,24 @@ import (
 	"testing"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/text"
+	"github.com/ekesti/etch/ui"
 )
 
 func recordLines(n int, width float32) *Drawing {
 	sys := text.New()
-	rec := paint.NewRecorder(paint.RecorderOptions{})
-	p := paint.NewPainter(rec)
+	rec := NewRecorder()
 	y := float32(8)
-	p.FillRect(geom.RectF{X: 0, Y: 0, W: float64(width), H: float64(n*24 + 16)}, paint.White)
+	white := ui.RGBA(1, 1, 1, 1)
+	black := ui.RGBA(0, 0, 0, 1)
+	rec.FillRect(geom.RectF{X: 0, Y: 0, W: float64(width), H: float64(n*24 + 16)}, white)
 	for i := range n {
 		lay := sys.Layout(text.Params{
 			Text:  strings.Repeat("Tide and moon ", 1+i%3),
 			Style: text.Style{Size: 16},
 			Width: width - 16,
 		})
-		p.Text(paint.PtF{X: 8, Y: y}, lay, paint.Black)
+		rec.DrawText(8, y, lay, black)
 		y += max(lay.Height, 20)
 	}
 	return &Drawing{Width: width, Height: y + 8, Recorder: rec}
@@ -57,10 +58,10 @@ func TestALongDrawingIsCutBetweenLines(t *testing.T) {
 		t.Fatalf("%d pages", len(cuts))
 	}
 	for _, op := range d.Recorder.Ops() {
-		if op.Kind != paint.OpText {
+		if op.Kind != OpText {
 			continue
 		}
-		b, _ := bounds(d.Recorder, op)
+		b, _ := bounds(op)
 		for _, c := range cuts[:len(cuts)-1] {
 			if b.Y < c.bottom && b.Y+b.H > c.bottom {
 				t.Fatalf("a line at %v is cut at %v", b, c.bottom)
