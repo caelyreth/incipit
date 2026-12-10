@@ -29,13 +29,11 @@ func frameNow(c *ui.Ctx) time.Time {
 	return wallClockEpoch.Add(c.Now())
 }
 
-func (s *State) requestNextFrame(c *ui.Ctx, key string, active bool) {
-	if s == nil || c == nil {
+func (s *State) requestNextFrame(c *ui.Ctx, _ string, active bool) {
+	if s == nil || c == nil || !active {
 		return
 	}
-	ui.Key(c, key, func() {
-		ui.After(c, active, time.Millisecond, s.markDirty)
-	})
+	c.RequestFrame()
 }
 
 func shellFLIPKey(key string) uint64 {
@@ -142,6 +140,13 @@ func followHandle(c *ui.Ctx, h ui.Handle, name string, target float32, d time.Du
 		return target
 	}
 	return components.Follow(c, handleAnimKey{node: h.Key(), name: name}, target, d, animate)
+}
+
+func followHandleFrom(c *ui.Ctx, h ui.Handle, name string, initial, target float32, d time.Duration, animate bool) float32 {
+	if c == nil {
+		return target
+	}
+	return components.FollowFrom(c, handleAnimKey{node: h.Key(), name: name}, initial, target, d, animate)
 }
 
 func jumpHandle(c *ui.Ctx, h ui.Handle, name string, value float32) {

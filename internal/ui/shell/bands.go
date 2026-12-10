@@ -323,14 +323,9 @@ func (s *State) bandNames(c *ui.Ctx, semantic theme.Theme, f found, marks []stag
 			named[key] = true
 			if animate {
 				// A name new to the field fades in where it stands.
-				if !s.field.named[key] {
-					jumpHandle(c, label, "x", x)
-					jumpHandle(c, label, "y", y)
-					jumpHandle(c, label, "shown", 0)
-				}
 				x = components.FollowSpec(c, handleAnimKey{label.Key(), "x"}, x, components.Settle(components.MotionScene), true)
 				y = components.FollowSpec(c, handleAnimKey{label.Key(), "y"}, y, components.Settle(components.MotionScene), true)
-				shown = followHandle(c, label, "shown", 1, components.MotionQuick, true)
+				shown = followHandleFrom(c, label, "shown", 0, 1, components.MotionQuick, true)
 			} else {
 				jumpHandle(c, label, "x", x)
 				jumpHandle(c, label, "y", y)

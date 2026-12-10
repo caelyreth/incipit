@@ -116,12 +116,12 @@ func (s *State) shift(c *ui.Ctx, field ui.Handle, frames []stageFrame, f found, 
 				delete(s.field.shownShape, id)
 			}
 		}
-		jumpHandle(c, field, "shift", 0)
 		// What goes along with the change starts from where it stands.
 		s.field.starts = map[string]alongStart{}
 		if first || !animate {
 			jumpHandle(c, field, "shift", 1)
 		} else {
+			jumpHandle(c, field, "shift", 0)
 			s.field.hold = true
 		}
 	default:

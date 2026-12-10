@@ -279,11 +279,8 @@ func shelfHint(c *ui.Ctx, semantic theme.Theme, txt string, centered bool, tail,
 		if !animate {
 			return
 		}
-		if !slot.mounted {
-			slot.mounted = true
-			jumpHandle(c, room, "appear", 0)
-		}
-		if appear := followHandle(c, room, "appear", 1, components.MotionPanel, animate); appear < 1 {
+		slot.mounted = true
+		if appear := followHandleFrom(c, room, "appear", 0, 1, components.MotionPanel, animate); appear < 1 {
 			room.H(ui.Px(slot.hintH * appear)).Clip(ui.ClipRect)
 		}
 	})

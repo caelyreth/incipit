@@ -651,10 +651,11 @@ func (s *State) landingLine(c *ui.Ctx, semantic theme.Theme, r stageRect, landin
 			jumpHandle(c, place, "x", x)
 			jumpHandle(c, place, "y", y)
 			jumpHandle(c, place, "h", h)
+		} else {
+			x = components.FollowSpec(c, handleKey(place, "x"), x, glide, animate)
+			y = components.FollowSpec(c, handleKey(place, "y"), y, glide, animate)
+			h = components.FollowSpec(c, handleKey(place, "h"), h, glide, animate)
 		}
-		x = components.FollowSpec(c, handleKey(place, "x"), x, glide, animate)
-		y = components.FollowSpec(c, handleKey(place, "y"), y, glide, animate)
-		h = components.FollowSpec(c, handleKey(place, "h"), h, glide, animate)
 		shown = followHandle(c, place, "shown", shown, components.MotionQuick, animate)
 		grow = components.FollowSpec(c, handleKey(place, "grow"), grow, components.Settle(components.MotionNormal), animate)
 	}

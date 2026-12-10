@@ -91,9 +91,10 @@ func (s *State) deskFoot(c *ui.Ctx, semantic theme.Theme, gutter float32, animat
 		if !s.desk.scrub.drawn {
 			// Not drawn until the switcher opens, as with a sheet alone on
 			// the desk: it grows from closed all the same.
-			jumpHandle(c, bar, "grown", 0)
+			grown = followHandleFrom(c, bar, "grown", 0, grown, switchMotion, true)
+		} else {
+			grown = followHandle(c, bar, "grown", grown, switchMotion, true)
 		}
-		grown = followHandle(c, bar, "grown", grown, switchMotion, true)
 	}
 	s.desk.scrub.drawn = true
 	sw.grown = grown
