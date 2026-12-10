@@ -39,12 +39,19 @@ func (s *State) View(c *ui.Ctx) {
 					return
 				}
 				switch ev.Kind {
-				case input.PointerDown, input.PointerUp, input.PointerScroll, input.KeyPressed, input.TextInput:
+				case input.PointerDown, input.PointerUp:
 					s.markDirty()
 				}
 			},
+			OnScroll: func(*ui.InputEvent) {
+				s.markDirty()
+			},
+			OnTextInput: func(*ui.InputEvent) {
+				s.markDirty()
+			},
 		}).
 		OnKeyDown(func(ev *ui.InputEvent) {
+			s.markDirty()
 			if matchesShortcut(ev, 0, input.KeyEscape) {
 				if s.deskEscape(frameNow(c)) {
 					ev.StopPropagation()
