@@ -341,9 +341,26 @@ func (el *Element) Still(width float32) (float32, float32) {
 // PaintStill draws the page Still laid out into r, the caret shown and
 // moving as on a page being written.
 func (el *Element) PaintStill(p components.VectorPainter, r text.Rect) {
+	var now time.Time
+	if tp, ok := p.(interface{ Now() time.Duration }); ok && tp.Now() > 0 {
+		now = time.Unix(0, 0).Add(tp.Now())
+	}
+	el.PaintStillAt(p, r, now)
+}
+
+// PaintStillAt draws the page Still laid out into r at frame clock now.
+func (el *Element) PaintStillAt(p components.VectorPainter, r text.Rect, now time.Time) {
 	el.viewport = r
+	if !now.IsZero() {
+		el.frameNow = now
+	}
 	el.paint(p, r, true)
 	el.paintCaretInView(p, r, true)
+}
+
+// Animating reports whether the element's last paint had active motion (caret glide, rooms, scroll, or transitions).
+func (el *Element) Animating() bool {
+	return el != nil && (el.animating || el.caretMoving)
 }
 
 // followPointer has the objects follow the pointer, c timing what waits

@@ -1,11 +1,14 @@
 package settings
 
 import (
+	"bytes"
 	"testing"
 	"time"
 
 	appsettings "github.com/caelyreth/incipit/internal/app/settings"
+	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/ui"
 )
 
 // The Editor page is the program's catalog: turning a policy off is a
@@ -68,5 +71,53 @@ func TestEditorPageOffersNearbyContentSelection(test *testing.T) {
 	tester.Frame()
 	if product.Policy["words.nearbyContent"] != true || product.Program == before {
 		test.Fatal("the nearby-content switch did not recompile the words policy")
+	}
+}
+
+func TestShowcaseStageCaretAdvancesWithClock(t *testing.T) {
+	t.Parallel()
+	product := appsettings.DefaultState()
+	st := New()
+	st.Data = product.Data()
+	var card appsettings.Policy
+	for _, c := range st.Data.Policies {
+		if c.Showcase != nil {
+			card = c
+			break
+		}
+	}
+	if card.Showcase == nil {
+		t.Fatal("expected at least one policy showcase")
+	}
+
+	tester := newTester(t, func(c *ui.Ctx) {
+		ShowcaseStage{
+			Key:     "test-showcase",
+			Script:  *card.Showcase,
+			Policy:  card.ID,
+			Values:  st.Data.PolicyValues,
+			Animate: true,
+			Prose:   theme.NewProseStyle(15),
+			Theme:   theme.DefaultSettings().Semantic(),
+			Height:  120,
+			Padding: 16,
+			Radius:  8,
+		}.View(c)
+	}, 420, 160)
+
+	tester.Frame()
+	firstImg := tester.tv.Snapshot()
+	changed := false
+	for range 25 {
+		tester.Advance(40 * time.Millisecond)
+		tester.Frame()
+		curImg := tester.tv.Snapshot()
+		if !bytes.Equal(firstImg.Pix, curImg.Pix) {
+			changed = true
+			break
+		}
+	}
+	if !changed {
+		t.Fatal("expected ShowcaseStage still page pixels/caret to advance over time instead of freezing at start")
 	}
 }

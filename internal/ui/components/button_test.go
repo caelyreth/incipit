@@ -1,10 +1,12 @@
 package components
 
 import (
+	"math"
 	"testing"
 	"time"
 
 	"github.com/caelyreth/incipit/internal/ui/theme"
+	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 	"github.com/ekesti/etch/ui/uitest"
 )
@@ -141,5 +143,86 @@ func TestSwitchToggles(t *testing.T) {
 	tv.Click(n)
 	if !selected {
 		t.Fatal("switch did not report its new value")
+	}
+}
+
+func TestSwitchThumbGeometryAndKeyboardSpring(t *testing.T) {
+	t.Parallel()
+	settings := theme.DefaultSettings()
+	semantic := settings.Semantic()
+	selected := ui.NewState(false)
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		sel := selected.Get(c)
+		theme.Provide(c, settings, semantic, func() {
+			Switch{
+				Key: "switch-geom", Label: "Smart quotes", Selected: sel, Animate: true,
+				Action: func(value bool) { selected.Set(value) },
+			}.View(c, semantic)
+		})
+	}, uitest.TestViewOptions{Width: 200, Height: 80, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tv.Close()
+
+	tv.Settle()
+	// Locate the track and float thumb nodes from TreeSnapshot.
+	snapThumb := func() (track, thumb ui.DevNodeInfo, ok bool) {
+		nodes := tv.View.Dev().TreeSnapshot()
+		for i := range nodes {
+			nd := nodes[i]
+			if len(nd.Border) > 0 && nd.Border[0] > 0 && nd.Radius[0] > 0 && nd.ChildCount == 1 {
+				for j := range nodes {
+					if nodes[j].Parent == nd.ID {
+						return nd, nodes[j], true
+					}
+				}
+			}
+		}
+		return ui.DevNodeInfo{}, ui.DevNodeInfo{}, false
+	}
+
+	track0, thumb0, ok := snapThumb()
+	if !ok {
+		t.Fatal("failed to locate switch track and thumb nodes")
+	}
+	leftGap := thumb0.Bounds.X - track0.Bounds.X
+	topGap := thumb0.Bounds.Y - track0.Bounds.Y
+	bottomGap := (track0.Bounds.Y + track0.Bounds.H) - (thumb0.Bounds.Y + thumb0.Bounds.H)
+	if math.Abs(leftGap-topGap) > 0.25 || math.Abs(topGap-bottomGap) > 0.25 {
+		t.Fatalf("unchecked switch thumb off-center: left=%.2f top=%.2f bottom=%.2f (track=%+v thumb=%+v)", leftGap, topGap, bottomGap, track0.Bounds, thumb0.Bounds)
+	}
+
+	// Focus switch and toggle via keyboard Space -> thumb animates to symmetric right margin.
+	tv.Focus(ui.NodeKey(0))
+	n := tv.MustFindByText(t, "Smart quotes")
+	tv.Click(n)
+	if !selected.Peek() {
+		t.Fatal("expected click to select switch")
+	}
+	tv.PressKey(input.KeySpace)
+	if selected.Peek() {
+		t.Fatal("expected Space key to toggle switch back off")
+	}
+	tv.PressKey(input.KeySpace)
+	if !selected.Peek() {
+		t.Fatal("expected Space key to toggle switch back on")
+	}
+	tv.Settle()
+
+	track1, _, ok := snapThumb()
+	if !ok {
+		t.Fatal("failed to locate switch track and thumb after keyboard toggle")
+	}
+	// Verify via pixel snapshot that L1 BindTranslateX slid the thumb to the right end of the track.
+	img := tv.Snapshot()
+	midY := int(math.Round(track1.Bounds.Y + track1.Bounds.H*0.5))
+	leftX := int(math.Round(track1.Bounds.X + topGap + thumb0.Bounds.W*0.5))
+	rightX := int(math.Round(track1.Bounds.X + track1.Bounds.W - topGap - thumb0.Bounds.W*0.5))
+	bgSample := img.NRGBAAt(int(math.Round(track1.Bounds.X+track1.Bounds.W/2)), int(math.Round(track1.Bounds.Y+2)))
+	leftSample := img.NRGBAAt(leftX, midY)
+	rightSample := img.NRGBAAt(rightX, midY)
+	if leftSample == rightSample || rightSample == bgSample {
+		t.Fatalf("expected checked thumb pixel at rightX=%d (%v) to differ from leftX=%d (%v) and track=%v", rightX, rightSample, leftX, leftSample, bgSample)
 	}
 }

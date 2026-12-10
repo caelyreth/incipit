@@ -115,6 +115,7 @@ func (s *State) apply(change appsettings.Change) {
 	if s.Apply != nil {
 		s.Apply(change)
 	}
+	s.bump()
 }
 
 func (s *State) motion(c *ui.Ctx) bool {
@@ -140,6 +141,9 @@ func (s *State) bump() {
 		st.Touch()
 	}
 }
+
+// Bump invalidates the reactive settings view state so external setting changes redraw.
+func (s *State) Bump() { s.bump() }
 
 func mixColor(a, b ui.Color, t float32) ui.Color {
 	t = max(0, min(t, 1))

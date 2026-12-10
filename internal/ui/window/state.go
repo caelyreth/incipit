@@ -553,7 +553,10 @@ func (a *AppState) refreshSettingsData() {
 		}
 		a.settingsChanged()
 		a.refreshSettingsData()
+		a.Settings.Bump()
+		a.bump()
 	}
+	a.Settings.Bump()
 }
 
 // settingsChanged queues the settings record; the saver writes it after

@@ -140,7 +140,7 @@ func (st *stageState) paint(p *ui.Canvas, rect geom.RectF, s ShowcaseStage, anim
 	area := text.Rect{X: float32(rect.X) + x, Y: float32(rect.Y) + y, W: wrap, H: float32(rect.H) - y}
 	radii := [4]float32{s.Radius, s.Radius, s.Radius, s.Radius}
 	p.PushRoundedClip(rect, radii)
-	el.PaintStill(p, area)
+	el.PaintStillAt(p, area, now)
 	// A curtain of the page's own color fades the story in and out at
 	// each loop, and dims it while the feature is off.
 	strength := float32(1)
@@ -158,7 +158,7 @@ func (st *stageState) paint(p *ui.Canvas, rect geom.RectF, s ShowcaseStage, anim
 		st.wait = 0
 		return
 	}
-	if st.at.Moving() || st.player.Opacity(now) < 1 {
+	if st.at.Moving() || st.player.Opacity(now) < 1 || el.Animating() {
 		st.wait = 0
 		st.boxRef.RequestDraw()
 	} else if wait := next.Sub(now); wait > 0 {

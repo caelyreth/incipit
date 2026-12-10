@@ -27,6 +27,7 @@ func (s *State) fieldScroll(c *ui.Ctx, ev *ui.InputEvent) {
 	}
 	s.field.scroll = components.OverscrollPanel.ScrollAt(&s.field.wheel, &s.field.over, s.field.scroll, ev.DY, s.field.lo, s.field.hi,
 		s.field.viewH, s.Settings.UIFontSize, surfaceEventFromInput(ev), now)
+	s.markDirty()
 	ev.StopPropagation()
 }
 

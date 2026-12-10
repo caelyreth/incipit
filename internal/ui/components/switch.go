@@ -35,20 +35,20 @@ func (s Switch) View(c *ui.Ctx, semantic theme.Theme) ui.Handle {
 			checkedSt.Set(s.Selected)
 		}
 
-		target := float32(0)
-		if s.Selected {
-			target = 1
-		}
-		progress := ui.Float{}.Add(c, target)
-		if s.Animate && !s.Disabled {
-			progress = ui.Spring(c, target, Glide(MotionNormal))
-		}
-
 		border := Rim
 		margin := (height - thumb) / 2
 		travel := width - thumb - 2*margin
 
 		h = control.Switch(c, checkedSt, func(c *ui.Ctx, h ui.Handle, on bool) {
+			target := float32(0)
+			if on {
+				target = 1
+			}
+			progress := ui.Float{}.Add(c, target)
+			if s.Animate && !s.Disabled {
+				progress = ui.Spring(c, target, Glide(MotionNormal))
+			}
+
 			trackRef := ui.UseRef(c)
 			trackCol := ui.Mix(c, semantic.Element.Selected, semantic.Accent.Foreground, progress)
 			thumbCol := ui.Mix(c, semantic.Text.Muted, semantic.Accent.OnAccent, progress)
@@ -71,7 +71,7 @@ func (s Switch) View(c *ui.Ctx, semantic theme.Theme) ui.Handle {
 					Bg(trackCol).
 					Body(func() {
 						ui.Box(c).
-							Pos(margin-border, margin-border).
+							Pos(margin, margin).
 							Float().
 							BindTranslateX(ui.Lerp(c, 0, travel, progress)).
 							Size(ui.Px(thumb), ui.Px(thumb)).

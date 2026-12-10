@@ -766,3 +766,39 @@ func TestSettingsCategoryHoverIsIsolatedPerCard(t *testing.T) {
 		}
 	}
 }
+
+func TestSettingsFieldScrollUpdatesImmediatelyWithoutClick(t *testing.T) {
+	t.Parallel()
+	state, settings, tester := settingsState(t)
+	settings.tall = 2400
+	if err := tester.Click("Show settings"); err != nil {
+		t.Fatal(err)
+	}
+	settle(tester)
+	if err := tester.Click("Keymap"); err != nil {
+		t.Fatal(err)
+	}
+	settle(tester)
+
+	beforeScroll := state.field.scroll
+	beforeBox, ok := tester.Find("Keymap")
+	if !ok {
+		t.Fatal("missing Keymap header before scroll")
+	}
+
+	// Single wheel scroll on idle settings field must immediately markDirty and move on next frame without needing a click.
+	tester.Scroll(600, 600, 0, 120)
+	tester.Frame()
+	if state.field.scroll == beforeScroll {
+		t.Fatalf("expected immediate scroll update after wheel without click, stayed at %v", state.field.scroll)
+	}
+	tester.Advance(64 * time.Millisecond)
+	tester.Frame()
+	afterBox, ok := tester.Find("Keymap")
+	if !ok {
+		t.Fatal("missing Keymap header after scroll")
+	}
+	if afterBox.Y >= beforeBox.Y {
+		t.Fatalf("expected Keymap card to visually scroll upward without click: beforeY=%v afterY=%v (scroll=%v)", beforeBox.Y, afterBox.Y, state.field.scroll)
+	}
+}
