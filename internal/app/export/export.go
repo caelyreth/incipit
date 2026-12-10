@@ -46,6 +46,14 @@ type Sheet struct {
 	Read func() (*doc.Snapshot, error)
 }
 
+// Snapshot is the sheet's document now, nil where it holds nothing.
+func (s Sheet) Snapshot() (*doc.Snapshot, error) {
+	if s.Read == nil {
+		return nil, nil
+	}
+	return s.Read()
+}
+
 // Folder is a group to write: its name, its sheets in order, and its
 // groups, each a folder of its own.
 type Folder struct {
@@ -88,6 +96,8 @@ type File struct {
 	// Wanted is the name it would have had, had that not been taken; empty
 	// when it has it.
 	Wanted string
+	// Sheet is the sheet a sheet's file is of.
+	Sheet Sheet
 	// A sheet's front matter and body, written together as front matter
 	// says (Plan.Text); a typeset sheet's body is what it says, shown
 	// before it is written, and Typeset the file.
@@ -258,17 +268,14 @@ func (p *planner) folder(rel string, depth int, f Folder) error {
 	}
 	for _, sheet := range f.Sheets {
 		var body string
-		var snap *doc.Snapshot
-		if sheet.Read != nil {
-			var err error
-			if snap, err = sheet.Read(); err != nil {
-				return fmt.Errorf("%s: %w", sheet.Title, err)
-			}
-			if snap != nil {
-				body = markdown.Document(snap.Root(), link)
-			}
+		snap, err := sheet.Snapshot()
+		if err != nil {
+			return fmt.Errorf("%s: %w", sheet.Title, err)
 		}
-		file := File{Kind: KindSheet, Depth: depth, Body: body}
+		if snap != nil {
+			body = markdown.Document(snap.Root(), link)
+		}
+		file := File{Kind: KindSheet, Depth: depth, Sheet: sheet, Body: body}
 		ext := ".md"
 		if p.typeset != nil {
 			out, pages, err := p.typeset(snap, sheet.Title)

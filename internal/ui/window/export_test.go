@@ -2,14 +2,19 @@ package window
 
 import (
 	"bytes"
+	"image"
+	"image/color"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/caelyreth/incipit/internal/app/export"
+	"github.com/caelyreth/incipit/internal/app/themes"
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/profile"
+	"github.com/caelyreth/incipit/internal/ui/pdf"
 	"github.com/caelyreth/incipit/internal/ui/shell"
 	"github.com/caelyreth/incipit/locales"
 	"github.com/egoist/mygo"
@@ -90,6 +95,111 @@ func TestAnExportTypesetsSheetsAsPDF(t *testing.T) {
 	app.exportPDF = false
 	if app.exportTypeset() != nil {
 		t.Fatal("Markdown is typeset")
+	}
+}
+
+// A PDF is previewed as its pages, as many as it has, each drawn as it
+// shows; paper chosen lays them out anew.
+func TestAnExportPreviewsItsPages(t *testing.T) {
+	app, err := NewAppState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.exportPDF = true
+	snap, err := profile.EmptyPage(1, 1, doc.NewInterner())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sheet := export.Sheet{Title: "Tide", Read: func() (*doc.Snapshot, error) { return snap, nil }}
+	job := &exportJob{name: "Tide", sheet: sheet, sheets: 1, dir: t.TempDir()}
+	app.exporting = job
+	plan, err := export.PlanSheet(job.dir, sheet, nil, app.exportTypeset())
+	if err != nil {
+		t.Fatal(err)
+	}
+	job.plan, job.shown = &plan, plan.Files[0].Path
+
+	tester := ui.NewTester(app.exportView, 880, 1200) // tall enough for a whole page
+	tester.Frame()
+	shown, ok := tester.Access(locales.ExportPage("1", "1"))
+	if !ok {
+		t.Fatalf("no page is shown: %v", tester.Texts())
+	}
+	if got, want := shown.Bounds.H/shown.Bounds.W, pdf.A4.Height/pdf.A4.Width; got < want-0.01 || got > want+0.01 {
+		t.Fatalf("the page is shown %+v, not as A4", shown.Bounds)
+	}
+	pages := job.pages
+	if pages == nil {
+		t.Fatal("no page is asked for")
+	}
+	for wait := time.Now().Add(10 * time.Second); pages.page(0, 300) == nil; time.Sleep(5 * time.Millisecond) {
+		if err := pages.failed(); err != nil || time.Now().After(wait) {
+			t.Fatalf("the page is not drawn: %v", err)
+		}
+	}
+
+	app.setExportPaper(pdf.Letter)
+	if app.exportPaper() != pdf.Letter || job.pages != nil || job.plan != nil {
+		t.Fatal("the paper chosen leaves the pages as they were")
+	}
+	l, err := app.exportLayout()(snap, "Tide")
+	if err != nil || l.Paper() != pdf.Letter {
+		t.Fatalf("laid out on %+v: %v", l.Paper(), err)
+	}
+}
+
+func TestExportPagesWakeRoutesThroughOnUI(t *testing.T) {
+	app, err := NewAppState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.exportPDF = true
+	snap, err := profile.EmptyPage(1, 1, doc.NewInterner())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sheet := export.Sheet{Title: "Tide", Read: func() (*doc.Snapshot, error) { return snap, nil }}
+	job := &exportJob{name: "Tide", sheet: sheet, sheets: 1, dir: t.TempDir()}
+	app.exporting = job
+	f := export.File{Kind: export.KindSheet, Path: "Tide.pdf", Sheet: sheet, Pages: 1}
+	pages := app.exportPages(job, f)
+	// Requesting a page and dropping while closing exercises wake() via onUI under -race.
+	pages.page(0, 200)
+	app.closing.Store(true)
+	job.dropPages()
+}
+
+// A PDF is dark ink on white paper whatever the theme, or in the light or
+// the dark theme chosen, to its pages' edges.
+func TestAnExportIsInTheColorsChosen(t *testing.T) {
+	app, err := NewAppState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.exportPDF = true
+	app.Product.Appearance.LightTheme, app.Product.Appearance.DarkTheme = "gruvbox-light", "nord"
+	snap, err := profile.EmptyPage(1, 1, doc.NewInterner())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for colors, id := range map[exportColors]string{colorsPrint: "", colorsLight: "gruvbox-light", colorsDark: "nord"} {
+		want := color.RGBA{R: 255, G: 255, B: 255, A: 255}
+		if id != "" {
+			entry, _ := themes.Builtin(id)
+			want = color.RGBA(entry.Palette.Page)
+		}
+		app.setExportColors(colors)
+		l, err := app.exportLayout()(snap, "Tide")
+		if err != nil {
+			t.Fatal(err)
+		}
+		img := l.Image(0, 200)
+		// In the margin, and where the text stands.
+		for _, at := range []image.Point{{X: 2, Y: 2}, {X: 100, Y: 26}} {
+			if got := img.RGBAAt(at.X, at.Y); got != want {
+				t.Errorf("%q: %v is %v, not %v", id, at, got, want)
+			}
+		}
 	}
 }
 

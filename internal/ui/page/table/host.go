@@ -19,6 +19,9 @@ import (
 // Metrics are the page's prose and margin measures needed to lay out a table.
 type Metrics struct {
 	Body, Spacing, Width, Margin, Reach float32
+	// Fit keeps the grid in its width, as on paper, its columns narrowed
+	// alike where they ask for more.
+	Fit bool
 }
 
 // Line is a single prose line height.
