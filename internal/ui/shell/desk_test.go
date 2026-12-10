@@ -1,7 +1,9 @@
 package shell
 
 import (
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -530,5 +532,82 @@ func TestTheSheetHeadKeepsClearOfTheWindowsControls(t *testing.T) {
 		if back.X < float32(bar.Left) || bar.Left == 0 && back.X > 2*chromeInset+back.W {
 			t.Fatalf("Under %+v, back %v should stand clear of the lights, and no further in.", bar, back)
 		}
+	}
+}
+
+func TestEmptyDeskAndHorizonStatsVisibleInBounds(t *testing.T) {
+	state, _, tester := onField(t, 1260, 850)
+	if len(state.Open) != 0 {
+		state.Open = nil
+		tester.Frame()
+		settle(tester)
+	}
+
+	nodes := tester.tv.View.Dev().TreeSnapshot()
+	var sawSheetUnit, sawWordUnit, sawDigitInStats bool
+	var statsY float64 = -1
+	var textDump []string
+	for _, n := range nodes {
+		txt := strings.TrimSpace(n.Text)
+		if txt == "" {
+			continue
+		}
+		textDump = append(textDump, fmt.Sprintf("%q@(%.1f,%.1f,%.1fx%.1f,vis=%v)", txt, n.Bounds.X, n.Bounds.Y, n.Bounds.W, n.Bounds.H, n.Visible))
+		if txt == "sheet" || txt == "sheets" || txt == "word" || txt == "words" {
+			if !n.Visible || n.Bounds.W <= 0 || n.Bounds.H <= 0 || n.Bounds.Y <= 100 || n.Bounds.Y+n.Bounds.H >= 850 {
+				t.Fatalf("horizon stats unit %q out of viewport bounds: %+v", txt, n)
+			}
+			statsY = n.Bounds.Y
+			if txt == "sheet" || txt == "sheets" {
+				sawSheetUnit = true
+			}
+			if txt == "word" || txt == "words" {
+				sawWordUnit = true
+			}
+		}
+	}
+	if !sawSheetUnit || !sawWordUnit {
+		t.Fatalf("expected sheet and word units in horizon stats, got texts=%v", textDump)
+	}
+	for _, n := range nodes {
+		txt := strings.TrimSpace(n.Text)
+		if len(txt) > 0 && txt[0] >= '0' && txt[0] <= '9' && n.Bounds.Y >= statsY-24 && n.Bounds.Y <= statsY+24 {
+			if !n.Visible || n.Bounds.W <= 0 || n.Bounds.H <= 0 {
+				t.Fatalf("horizon stats digit %q invisible/zero-sized: %+v", txt, n)
+			}
+			sawDigitInStats = true
+		}
+	}
+	if !sawDigitInStats {
+		t.Fatalf("expected visible rolling digit nodes aligned near horizon stats Y=%.1f; texts=%v", statsY, textDump)
+	}
+
+	// Verify RollingNumber opacity LayerOps were projected into the horizon stats row (not stuck at Y=0).
+	sc := tester.tv.View.Surface().WorkScene()
+	var statsLayerOps int
+	for _, op := range sc.LayerOps {
+		if op.Bounds.Y >= statsY-30 && op.Bounds.Y <= statsY+30 && op.Opacity > 0.5 && op.Bounds.H > 0 {
+			statsLayerOps++
+		}
+	}
+	if statsLayerOps == 0 {
+		t.Fatalf("expected visible projected LayerOps near statsY=%.1f; LayerOps=%+v", statsY, sc.LayerOps)
+	}
+
+	// Verify empty desk preview geometry sits inside deskRest bounds (not pushed below Y>=850).
+	rest := state.deskRest(1260, 850)
+	var deskNodeInRest bool
+	for _, n := range nodes {
+		if n.Visible && n.Bounds.X >= float64(rest.X)-8 && n.Bounds.X+n.Bounds.W <= 1268 &&
+			n.Bounds.Y >= float64(rest.Y)-8 && n.Bounds.Y+n.Bounds.H <= float64(rest.Y+rest.H)+8 &&
+			n.Bounds.W > 10 && n.Bounds.H > 10 {
+			deskNodeInRest = true
+		}
+		if n.Visible && n.Bounds.X >= float64(rest.X)-8 && n.Bounds.Y >= 850 {
+			t.Fatalf("empty desk node overflowed below viewport bottom (broken flow layout): %+v", n)
+		}
+	}
+	if !deskNodeInRest {
+		t.Fatalf("expected visible empty desk preview node inside deskRest %+v", rest)
 	}
 }

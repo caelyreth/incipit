@@ -227,10 +227,10 @@ func (s *State) deskEmpty(c *ui.Ctx, semantic theme.Theme, hovered bool, w, h, k
 		inv := max(w, 1) / max(rest.W, 1)
 		visible := max(0, w-rest.X) * inv
 		radius := deskCorner(k, 1-s.view) * inv
-		hover := hoverAmount(c, ui.Row(c), hovered, animate)
+		box := ui.Row(c).Float().Pos(0, 0).Size(ui.Px(w), ui.Px(h))
+		hover := hoverAmount(c, box, hovered, animate)
 		line := components.Blend(semantic.Border.Default, semantic.Accent.Foreground, hover)
-		box := ui.Row(c).Float().Pos(0, 0).Size(ui.Px(w), ui.Px(h)).
-			Pad(ui.Edge{Right: max(0, w-visible)}).Align(ui.AlignCenter, ui.AlignCenter).
+		box.Pad(ui.Edge{Right: max(0, w-visible)}).Align(ui.AlignCenter, ui.AlignCenter).
 			BindOpacity(st.Progress).
 			Draw(func(p *ui.Canvas, r geom.RectF) { components.DashedOutline(p, r, radius, inv, line) })
 		box.Body(func() {
