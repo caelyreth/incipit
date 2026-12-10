@@ -108,7 +108,7 @@ func (f *Flow) cuts(tall float32) []cut {
 			if b.End > top+room+0.5 {
 				break
 			}
-			if b.Start <= top+0.5 {
+			if b.End <= top+0.5 || b.Start <= top+0.5 {
 				next = i + 1
 				continue
 			}

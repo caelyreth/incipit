@@ -147,7 +147,7 @@ func (a *AppState) exportPages(job *exportJob, f export.File) *pagePreview {
 	job.dropPages()
 	lay, sheet := a.exportLayout(), f.Sheet
 	job.pagesOf = f.Path
-	job.pages = &pagePreview{wake: a.invalidateExport, lay: func() (*pdf.Layout, error) {
+	job.pages = &pagePreview{wake: func() { a.onUI(a.invalidateExport) }, lay: func() (*pdf.Layout, error) {
 		snap, err := sheet.Snapshot()
 		if err != nil {
 			return nil, err
@@ -190,7 +190,9 @@ func (a *AppState) previewPages(c *ui.Context, semantic theme.Theme, m exportMet
 							return
 						}
 						if b := pages.page(i, int(r.W*p.Scale()+0.5)); b != nil {
-							p.ImageRegion(b, ui.Rect{}, r, ui.ImageOptions{})
+							p.Clip(r, 2*m.k, func() {
+								p.ImageRegion(b, ui.Rect{}, r, ui.ImageOptions{})
+							})
 						}
 						if dark {
 							// A shadow does not show an edge dark on dark.

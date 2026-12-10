@@ -148,6 +148,27 @@ func TestAnExportPreviewsItsPages(t *testing.T) {
 	}
 }
 
+func TestExportPagesWakeRoutesThroughOnUI(t *testing.T) {
+	app, err := NewAppState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.exportPDF = true
+	snap, err := profile.EmptyPage(1, 1, doc.NewInterner())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sheet := export.Sheet{Title: "Tide", Read: func() (*doc.Snapshot, error) { return snap, nil }}
+	job := &exportJob{name: "Tide", sheet: sheet, sheets: 1, dir: t.TempDir()}
+	app.exporting = job
+	f := export.File{Kind: export.KindSheet, Path: "Tide.pdf", Sheet: sheet, Pages: 1}
+	pages := app.exportPages(job, f)
+	// Requesting a page and dropping while closing exercises wake() via onUI under -race.
+	pages.page(0, 200)
+	app.closing.Store(true)
+	job.dropPages()
+}
+
 // A PDF is dark ink on white paper whatever the theme, or in the light or
 // the dark theme chosen, to its pages' edges.
 func TestAnExportIsInTheColorsChosen(t *testing.T) {

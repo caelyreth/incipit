@@ -211,3 +211,68 @@ func TestAColorGlyphIsAPicture(t *testing.T) {
 		t.Fatal("the emoji is not drawn")
 	}
 }
+
+func TestFlowHardCutInsideGapDoesNotInvertSpan(t *testing.T) {
+	// On page 1 (room=100), the break at End=95 needs a 10pt tail (used=105 > 100.5),
+	// forcing a hard cut at top=100 that lands inside [End=95, Start=115].
+	// Page 2 must skip that break rather than emitting an inverted body span.
+	f := &Flow{
+		End: 240,
+		Tails: []Again{
+			{Top: 0, Bottom: 10, From: 0, To: 240},
+		},
+		Breaks: []Break{
+			{End: 95, Start: 115, Cost: 0},
+			{End: 180, Start: 185, Cost: 0},
+		},
+	}
+	cuts := f.cuts(100)
+	for i, c := range cuts {
+		if c.body.bottom <= c.body.top {
+			t.Fatalf("page %d has inverted/empty body span: %+v (all cuts: %+v)", i, c, cuts)
+		}
+	}
+	if last := cuts[len(cuts)-1]; last.body.bottom != f.End {
+		t.Fatalf("last page ends at %v, want %v (cuts: %+v)", last.body.bottom, f.End, cuts)
+	}
+}
+
+func TestPartShownExcludesBoundaryTouchingItems(t *testing.T) {
+	d := &ui.Drawing{
+		Width:  200,
+		Height: 40,
+		Items: []ui.DrawItem{
+			{Kind: ui.DrawFill, Rect: ui.Rect{X: 0, Y: 0, W: 100, H: 10}, Color: ui.Color{A: 255}},
+			{Kind: ui.DrawFill, Rect: ui.Rect{X: 0, Y: 12, W: 100, H: 6}, Color: ui.Color{A: 255}},
+			{Kind: ui.DrawFill, Rect: ui.Rect{X: 0, Y: 20, W: 100, H: 10}, Color: ui.Color{A: 255}},
+		},
+	}
+	got := (part{drawing: d, span: span{top: 10, bottom: 20}}).shown()
+	if len(got) != 1 || got[0].Rect.Y != 12 {
+		t.Fatalf("shown = %+v, want only the overlapping item at Y=12", got)
+	}
+}
+
+func TestWhiteGlyphDiffFoundAgainstBlack(t *testing.T) {
+	white := image.NewRGBA(image.Rect(0, 0, 16, 16))
+	black := image.NewRGBA(image.Rect(0, 0, 16, 16))
+	for y := range 16 {
+		for x := range 16 {
+			white.SetRGBA(x, y, color.RGBA{R: 255, G: 255, B: 255, A: 255})
+			black.SetRGBA(x, y, color.RGBA{R: 0, G: 0, B: 0, A: 255})
+		}
+	}
+	// A pure-white glyph at [4, 12) is invisible against white, visible against black.
+	for y := 4; y < 12; y++ {
+		for x := 4; x < 12; x++ {
+			black.SetRGBA(x, y, color.RGBA{R: 255, G: 255, B: 255, A: 255})
+		}
+	}
+	if !differ(white).Empty() {
+		t.Fatalf("expected differ(white) to be empty for pure-white glyph")
+	}
+	seen := differ(white).Union(differ(black))
+	if want := image.Rect(4, 4, 12, 12); seen != want {
+		t.Fatalf("seen = %v, want %v", seen, want)
+	}
+}

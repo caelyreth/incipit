@@ -91,7 +91,7 @@ func readGlyph(g ui.DrawGlyph, n uint64) glyphPicture {
 	// A frame has a ground: drawn on black a pixel is its premultiplied
 	// color, and how much lighter it is on white is how far it lets through.
 	black, white := on(ui.Color{A: 255}), on(ui.Color{R: 255, G: 255, B: 255, A: 255})
-	seen := differ(white)
+	seen := differ(white).Union(differ(black))
 	if seen.Empty() {
 		return glyphPicture{}
 	}

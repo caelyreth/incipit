@@ -183,7 +183,7 @@ func (p part) shown() []ui.DrawItem {
 		if hidden {
 			continue
 		}
-		if b, ok := bounds(it); ok && b.Y <= p.bottom && b.Y+b.H >= p.top {
+		if b, ok := bounds(it); ok && b.Y < p.bottom && b.Y+b.H > p.top {
 			out = append(out, it)
 		}
 	}
