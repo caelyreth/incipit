@@ -1,3 +1,11 @@
+### 1.0.0-alpha.14
+
+Live PDF page previews with light or dark themes, and inline formulas that work cleanly inside tables.
+
+- **PDF export preview & document layout:** Exporting to PDF now shows a live paginated preview of your document, laid out as printed pages with proper pagination and crisp typography. Thanks to chumyin.
+- **Light and dark PDF themes:** Choose between light and dark themes directly in the PDF export dialog, with both the preview and exported file following your choice. Thanks to chumyin.
+- **Inline formulas in tables:** Inserting an inline formula inside a table cell now opens its source card cleanly below the table without flickering, and clicking a confirmed formula reopens it for editing. Thanks to ruagewei for the report.
+
 ### 1.0.0-alpha.13
 
 Standard `~~` strikethrough, typing inside empty delimiter pairs, and steadier caret motion between block objects.
