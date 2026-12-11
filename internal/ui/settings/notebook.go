@@ -107,7 +107,7 @@ func (s *State) notebookSection(c *ui.Ctx, semantic theme.Theme, sec Section) {
 							Family:     theme.MonoFontFamily,
 							Size:       pt,
 							LineHeight: 1.4,
-						}).Fg(semantic.Text.Muted).W(ui.Flex(1)).MinW(ui.Px(0))
+						}).Fg(semantic.Text.Muted).W(ui.Flex(1)).MinW(ui.Px(0)).Selectable()
 					})
 					if pending {
 						components.Label(c, locales.NotebookChangedDescription(), theme.TextXSmall, semantic.Status.Info.Foreground).
@@ -222,8 +222,7 @@ func (s *State) backupsPanel(c *ui.Ctx, semantic theme.Theme, pop overlay.Popove
 		Access(ui.Access{Role: input.RoleDialog, Label: locales.NotebookBackups()})
 
 	panel.Body(func() {
-		ui.Col(c).W(ui.Pct(1)).MaxH(ui.Px(260*k)).
-			Scroll(ui.ScrollOpts{Axes: ui.ScrollVertical}).Body(func() {
+		autoScrollArea(c, nil, semantic, 260*k, func(c *ui.Ctx) {
 			ui.Col(c).W(ui.Pct(1)).MinW(ui.Px(0)).Gap(theme.Space02.DIPs(scale)).Body(func() {
 				for i, option := range s.Backups {
 					option := option
@@ -238,32 +237,32 @@ func (s *State) backupsPanel(c *ui.Ctx, semantic theme.Theme, pop overlay.Popove
 					var row ui.Handle
 					ui.Key(c, i, func() {
 						row = ui.Row(c).
-						Focusable().PreserveFocus().Cursor(input.CursorPointer).
-						Access(ui.Access{
-							Role:    input.RoleListItem,
-							Label:   option.Date,
-							States:  input.AccessFocusable,
-							Actions: input.ActionPress,
-							OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
-								if kind == input.AccessPress {
-									activate()
-									return true
-								}
-								return false
-							},
-						}).
-						W(ui.Pct(1)).MinW(ui.Px(0)).MinH(ui.Px(controls.Height)).
-						PadXY(theme.Space08.DIPs(scale), theme.Space04.DIPs(scale)).
-						Gap(theme.Space08.DIPs(scale)).Align(ui.AlignStart, ui.AlignCenter).
-						Radius(controls.Radius).
-						Interactive(ui.Style{}.Bg(semantic.GhostElement.Hover), components.HoverSpring(animate)).
-						OnClick(func(*ui.InputEvent) { activate() })
-					row.Body(func() {
-						components.Label(c, option.Date, theme.TextSmall, semantic.Text.Default).
-							W(ui.Flex(1)).MinW(ui.Px(0)).MaxLines(1).Truncate(ui.TruncateEnd)
-						components.Label(c, option.Size, theme.TextXSmall, semantic.Text.Muted).
-							Shrink(0).MaxLines(1)
-					})
+							Focusable().PreserveFocus().Cursor(input.CursorPointer).
+							Access(ui.Access{
+								Role:    input.RoleListItem,
+								Label:   option.Date,
+								States:  input.AccessFocusable,
+								Actions: input.ActionPress,
+								OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+									if kind == input.AccessPress {
+										activate()
+										return true
+									}
+									return false
+								},
+							}).
+							W(ui.Pct(1)).MinW(ui.Px(0)).MinH(ui.Px(controls.Height)).
+							PadXY(theme.Space08.DIPs(scale), theme.Space04.DIPs(scale)).
+							Gap(theme.Space08.DIPs(scale)).Align(ui.AlignStart, ui.AlignCenter).
+							Radius(controls.Radius).
+							Interactive(ui.Style{}.Bg(semantic.GhostElement.Hover), components.HoverSpring(animate)).
+							OnClick(func(*ui.InputEvent) { activate() })
+						row.Body(func() {
+							components.Label(c, option.Date, theme.TextSmall, semantic.Text.Default).
+								W(ui.Flex(1)).MinW(ui.Px(0)).MaxLines(1).Truncate(ui.TruncateEnd)
+							components.Label(c, option.Size, theme.TextXSmall, semantic.Text.Muted).
+								Shrink(0).MaxLines(1)
+						})
 					})
 				}
 			})

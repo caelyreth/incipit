@@ -74,6 +74,7 @@ func (f queryField) View(s *State, c *ui.Ctx, semantic theme.Theme) *ui.Ref {
 				revSt:  ui.NewState(0),
 			}
 		})
+		_ = slot.val.Get(c)
 		inputRef = ui.UseRef(c)
 	})
 	curVal := ""
@@ -140,6 +141,7 @@ func (f queryField) View(s *State, c *ui.Ctx, semantic theme.Theme) *ui.Ref {
 								if f.Value != nil {
 									*f.Value = v
 								}
+								s.markDirty()
 							},
 							OnKeyDown: func(ev *ui.InputEvent) {
 								if s.queryKey(in, slot.buf, ev) || (f.Keys != nil && f.Keys(ev, slot.buf.Text())) {
@@ -152,6 +154,8 @@ func (f queryField) View(s *State, c *ui.Ctx, semantic theme.Theme) *ui.Ref {
 										}
 										slot.val.Set(slot.buf.Text())
 									}
+									slot.revSt.Touch()
+									s.markDirty()
 									ev.StopPropagation()
 								}
 							},
@@ -182,6 +186,18 @@ func (f queryField) View(s *State, c *ui.Ctx, semantic theme.Theme) *ui.Ref {
 											}
 										})
 									}
+									if st.HasMarked {
+										ui.Key(c, "marked", func() {
+											for i, mr := range st.MarkedRects {
+												ui.Key(c, i, func() {
+													ui.Box(c).Float().
+														Pos(float32(mr.X), float32(mr.Y+max(mr.H-1.5, 0))).
+														Size(ui.Px(float32(mr.W)), ui.Px(1.5)).
+														Bg(semantic.Accent.Foreground.ScaleAlpha(0.85)).PassThrough()
+												})
+											}
+										})
+									}
 									if st.Focused && st.CaretRect.H > 0 {
 										ui.Box(c).Float().
 											Pos(float32(st.CaretRect.X), float32(st.CaretRect.Y)).
@@ -207,6 +223,7 @@ func (f queryField) View(s *State, c *ui.Ctx, semantic theme.Theme) *ui.Ref {
 									}
 									slot.val.Set("")
 									inputRef.Focus(ui.FocusOpts{PreventScroll: true})
+									s.markDirty()
 								},
 							}.View(c, semantic)
 						}
@@ -328,7 +345,9 @@ func (s *State) suggestions(c *ui.Ctx, semantic theme.Theme, in *queryInput, slo
 									*value = slot.buf.Text()
 								}
 								slot.val.Set(slot.buf.Text())
+								slot.revSt.Touch()
 								inputRef.Focus(ui.FocusOpts{PreventScroll: true})
+								s.markDirty()
 							})
 						btn.Body(func() {
 							if item.Of == "tag" {

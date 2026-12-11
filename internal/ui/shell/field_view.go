@@ -22,6 +22,10 @@ import (
 func (s *State) fieldView(c *ui.Ctx, semantic theme.Theme, look stageLook, x, w, h float32, hidden, animate bool) {
 	m := s.blockMetrics(w, h)
 	k := m.k
+	if room := (fieldRoom{w, h, m.scale}); !hidden && room != s.field.room {
+		animate = false
+		s.field.room = room
+	}
 	s.field.hidden = hidden
 	renderField := func(c *ui.Ctx, outer ui.Handle) {
 		outer.Float().Pos(x, 0).Size(ui.Px(w), ui.Px(h)).Clip(ui.ClipRect).
@@ -370,7 +374,9 @@ func (s *State) fieldView(c *ui.Ctx, semantic theme.Theme, look stageLook, x, w,
 		edge := baseEdge + ribbonSpan*ribbonFade
 		s.field.backdrop = edge
 		view.Body(func() {
-			ui.Box(c).Float().InsetTop(0).InsetLeft(0).InsetRight(0).H(ui.Px(titleLine(c))).DragWindow()
+			ui.Key(c, "title-band", func() {
+				ui.Box(c).Float().InsetTop(0).InsetLeft(0).InsetRight(0).H(ui.Px(titleLine(c))).DragWindow()
+			})
 			at := stagePoint{X: w/2 + s.field.poise.X, Y: origin}
 			swapping := s.field.from != nil && s.field.now.depth == stageSwap
 			if swapping {
@@ -476,7 +482,7 @@ func (s *State) pillBackdrop(c *ui.Ctx, semantic theme.Theme, w, edge, fade, rib
 	reduceTransp := c.Env().Preferences.ReduceTransparency
 	if held > 0 {
 		ui.Key(c, "tint-held", func() {
-			g := ground.WithAlpha(softEdge)
+			g := ground.ScaleAlpha(softEdge)
 			if reduceTransp {
 				g = ground
 			}
@@ -485,18 +491,20 @@ func (s *State) pillBackdrop(c *ui.Ctx, semantic theme.Theme, w, edge, fade, rib
 			place(hb, 0)
 		})
 	}
-	eb := ui.Box(c).Float().InsetLeft(0).Size(ui.Px(w), ui.Px(max(0, reach-held))).
-		Opacity(tintOpacity).PassThrough()
-	if reduceTransp {
-		eb.Bg(ground)
-	} else {
-		angle := float32(180)
-		if foot {
-			angle = 0
+	ui.Key(c, "tint-fade", func() {
+		eb := ui.Box(c).Float().InsetLeft(0).Size(ui.Px(w), ui.Px(max(0, reach-held))).
+			Opacity(tintOpacity).PassThrough()
+		if reduceTransp {
+			eb.Bg(ground)
+		} else {
+			angle := float32(180)
+			if foot {
+				angle = 0
+			}
+			eb.BgBrush(ui.LinearGradient(angle, ui.ColorStop(0, ground.ScaleAlpha(softEdge)), ui.ColorStop(1, ground.WithAlpha(0))))
 		}
-		eb.BgBrush(ui.LinearGradient(angle, ui.ColorStop(0, ground.WithAlpha(softEdge)), ui.ColorStop(1, ground.WithAlpha(0))))
-	}
-	place(eb, held)
+		place(eb, held)
+	})
 	if listed {
 		ui.Key(c, "hit", func() {
 			hb := ui.Box(c).Float().InsetLeft(0).Size(ui.Px(w), ui.Px(edge)).Opaque()

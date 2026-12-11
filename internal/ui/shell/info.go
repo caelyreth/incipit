@@ -106,7 +106,7 @@ func (s *State) infoView(c *ui.Ctx, semantic theme.Theme, animate bool) {
 		scale := s.Settings.UIFontSize
 		k := scale / theme.DefaultUIFontSize
 		pad := theme.Space20.DIPs(scale)
-		d.Backdrop.Bg(semantic.Surface.Background.WithAlpha(0.6)).
+		d.Backdrop.Bg(semantic.Surface.Background.ScaleAlpha(0.6)).
 			BindOpacity(d.State.Progress).PadAll(pad)
 		components.ElevatedSurface(d.Panel, semantic, scale, components.PanelElevation).
 			W(ui.Px(infoWidth*k)).MaxW(ui.Pct(1)).PadAll(pad).

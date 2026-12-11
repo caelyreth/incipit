@@ -6,6 +6,7 @@ import (
 	"github.com/caelyreth/incipit/internal/ui/components"
 	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/caelyreth/incipit/locales"
+	rtmotion "github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -22,8 +23,9 @@ const sheetKey = "$sheet"
 
 // findBar is a sheet's find as the writing dock shows it in its place.
 type findBar struct {
-	open  bool
-	input queryInput
+	open      bool
+	lastQuery string
+	input     queryInput
 }
 
 // FindOpen reports whether a sheet's find is open.
@@ -36,6 +38,7 @@ func (s *State) StartFind(text string) {
 	text = withoutSheet(text)
 	s.FindQuery = text
 	s.finder.open = true
+	s.finder.lastQuery = text
 	s.FindRequested = true
 	s.finder.input.selectAll = true
 	if s.Find != nil {
@@ -80,29 +83,53 @@ func (s *State) stepFind(forward bool) {
 	}
 }
 
+func findPresenceSpec(animate bool) ui.PresenceSpec {
+	if !animate {
+		snap := ui.SpringSpec{Instant: true}
+		return ui.PresenceSpec{Enter: snap, Exit: snap}
+	}
+	return ui.PresenceSpec{
+		Enter: components.Settle(components.MotionPanel),
+		ExitTransition: &rtmotion.TransitionSpec{
+			Duration: components.MotionQuick,
+			Curve:    components.GlideEase,
+		},
+	}
+}
+
 // findBarView is the find in the writing dock's place, on its material:
 // the query under its fixed $sheet, set as the language reads it, what it
 // found, and the steps through it.
 func (s *State) findBarView(c *ui.Ctx, semantic theme.Theme, animate bool) {
 	scale := s.Settings.UIFontSize
 	metrics := theme.DefaultControls.Scaled(scale)
-	ui.Presence(c, true, components.PopoverPresence(scale, animate), func(c *ui.Ctx, st ui.PresenceState) {
+	ui.Presence(c, s.finder.open, findPresenceSpec(animate), func(c *ui.Ctx, st ui.PresenceState) {
 		bar := ui.Row(c).
 			W(ui.Px(480*scale/theme.DefaultUIFontSize)).MaxW(ui.Pct(1)).
 			Align(ui.AlignStart, ui.AlignCenter).Gap(theme.Space06.DIPs(scale)).PadAll(theme.Space04.DIPs(scale)).
 			Radius(metrics.DockRadius).Border(ui.Border{Width: 1, Color: semantic.Border.Variant}).
-			Bg(semantic.Surface.Panel).BindOpacity(st.Progress).
+			Bg(semantic.Surface.Panel).
+			BindOpacity(st.Progress).
+			BindScale(st.Progress.Remap(c, 0, 1, 0.9, 1)).
 			Access(ui.Access{Role: input.RoleToolbar, Label: locales.FindInSheet()})
-		prevQuery := s.FindQuery
+		if !s.finder.open {
+			bar.PassThrough()
+		}
 		bar.Body(func() {
 			ui.Box(c).W(ui.Flex(1)).MinW(ui.Px(0)).Body(func() {
 				queryField{
 					Key: "sheet-find", Label: locales.FindInSheet(), Placeholder: locales.FindPlaceholder(),
 					Value: &s.FindQuery, In: &s.finder.input, Scope: query.InSheet,
 					Fixed: sheetKey, FixedLabel: locales.FindsInThisSheet(),
-					Focus: s.FindRequested, Animate: animate, Keys: s.findKey,
+					Focus: s.finder.open && s.FindRequested, Animate: animate, Keys: s.findKey,
 				}.View(s, c, semantic)
 			})
+			if s.finder.open && s.FindQuery != s.finder.lastQuery {
+				s.finder.lastQuery = s.FindQuery
+				if s.Find != nil {
+					s.Find(s.FindText())
+				}
+			}
 			// What the find found is said as it changes, to the eye and to
 			// assistive technology; finding nothing is marked.
 			note := findNote(s.FindText(), s.FindCount)
@@ -129,9 +156,8 @@ func (s *State) findBarView(c *ui.Ctx, semantic theme.Theme, animate bool) {
 				Animate: animate, IconColor: semantic.Icon.Muted, Action: s.endFind,
 			}.View(c, semantic)
 		})
-		s.FindRequested = false
-		if s.FindQuery != prevQuery && s.Find != nil {
-			s.Find(s.FindText())
+		if s.finder.open {
+			s.FindRequested = false
 		}
 	})
 }

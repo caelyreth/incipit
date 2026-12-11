@@ -101,7 +101,7 @@ func (s *State) deskFoot(c *ui.Ctx, semantic theme.Theme, gutter float32, animat
 	bar = bar.Radius(lerp(6*k, theme.DefaultControls.Scaled(scale).DockRadius, grown))
 	if grown > 0.001 {
 		guard := ui.Box(c).Float().Fill().ZOrder(1).
-			Bg(semantic.Surface.Background.WithAlpha(guardDim * grown))
+			Bg(semantic.Surface.Background.ScaleAlpha(guardDim * grown))
 		if !open {
 			guard.PassThrough().Disabled(true)
 		} else {
@@ -250,7 +250,7 @@ func (s *State) scrubTrack(c *ui.Ctx, semantic theme.Theme, track, total, view, 
 					Radius(2 * k).Bg(fill)
 			})
 		}
-		ui.Box(c).Float().Pos(s.stripX()*f, 0).
+		ui.Box(c).Float().Pos(max(0, min(s.stripX(), s.stripMaxX()))*f, 0).
 			Size(ui.Px(min(view, total)*f), ui.Px(scrubHeight*k)).Radius(2*k).
 			Border(ui.Border{Width: 1, Color: semantic.Accent.Foreground})
 	})

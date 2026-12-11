@@ -317,7 +317,7 @@ func (s *State) shortcutKeys(c *ui.Ctx, semantic theme.Theme, shortcut appsettin
 		Align(ui.AlignStart, ui.AlignCenter).Gap(theme.Space06.DIPs(scale)).
 		PadXY(theme.Space04.DIPs(scale), 0).
 		Radius(metrics.Radius).
-		Border(ui.Border{Width: 1, Color: semantic.Border.Focused.WithAlpha(ring)}).
+		Border(ui.Border{Width: 1, Color: semantic.Border.Focused.ScaleAlpha(ring)}).
 		Interactive(ui.Style{}.Bg(semantic.GhostElement.Hover), components.HoverSpring(animate)).
 		OnFocus(func(bool) { s.bump() }).
 		OnBlur(func() { s.bump() }).

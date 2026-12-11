@@ -45,9 +45,7 @@ func (s *State) horizonView(c *ui.Ctx, semantic theme.Theme, r stageRect, restW 
 	// Carry the pill's vertical offset on an unclipped parent so each
 	// ribbon's Scale transition never scales the horizon translation.
 	ui.Box(c).Float().Pos(0, 0).TranslateY(r.Y).Body(func() {
-		for _, p := range rl.places {
-			s.ribbon(c, semantic, p, k, animate)
-		}
+		s.drawRibbons(c, semantic, rl.places, k, animate)
 	})
 	s.pillView(c, semantic, r, acts, k, animate)
 	ui.Key(c, "actions-view", func() {
@@ -255,6 +253,18 @@ func (s *State) pillView(c *ui.Ctx, semantic theme.Theme, r stageRect, acts []fi
 										st.OnTextLayout(bounds)
 									}
 								})
+						})
+					}
+					if st.HasMarked {
+						ui.Key(c, "marked", func() {
+							for i, mr := range st.MarkedRects {
+								ui.Key(c, i, func() {
+									ui.Box(c).Float().
+										Pos(float32(mr.X), float32(mr.Y+max(mr.H-1.5, 0))).
+										Size(ui.Px(float32(mr.W)), ui.Px(1.5)).
+										Bg(semantic.Accent.Foreground.ScaleAlpha(0.85)).PassThrough()
+								})
+							}
 						})
 					}
 					if st.Focused && st.CaretRect.H > 0 {

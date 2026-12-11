@@ -12,6 +12,7 @@ import (
 	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/caelyreth/incipit/locales"
 	"github.com/ekesti/etch/i18n"
+	"github.com/ekesti/etch/kit/pane"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -76,8 +77,9 @@ type switchState struct {
 	typed   time.Time
 	// query is what is written, input its field's; at is the row the
 	// keys are on, reveal set as the keys move it, to bring it in view.
-	query  string
-	input  queryInput
+	query     string
+	lastQuery string
+	input     queryInput
 	at     int
 	reveal bool
 	// rows are the rows listed for rowsFor, at the library's revision
@@ -114,7 +116,7 @@ func (s *State) OpenSwitcher() bool {
 		return false
 	}
 	sw := &s.desk.switcher
-	sw.open, sw.focus, sw.query, sw.applied, sw.at, sw.reveal = true, true, "", "", 0, true
+	sw.open, sw.focus, sw.query, sw.lastQuery, sw.applied, sw.at, sw.reveal = true, true, "", "", "", 0, true
 	sw.height = 0
 	for i, row := range s.switchRows() {
 		if !row.front {
@@ -339,7 +341,6 @@ func (s *State) switcherView(c *ui.Ctx, semantic theme.Theme, width, list float3
 	body := ui.Col(c).W(ui.Px(width)).Shrink(0).Gap(theme.Space06.DIPs(scale)).
 		Pad(ui.Edge{Top: inset})
 	body.Body(func() {
-		prevQuery := sw.query
 		var inputRef *ui.Ref
 		ui.Box(c).PadXY(inset, 0).Shrink(0).Body(func() {
 			inputRef = queryField{
@@ -350,7 +351,8 @@ func (s *State) switcherView(c *ui.Ctx, semantic theme.Theme, width, list float3
 		})
 		// The keyboard stays in the field while the switcher is open.
 		sw.focus = sw.open && !inputRef.IsFocused()
-		if sw.query != prevQuery {
+		if sw.query != sw.lastQuery {
+			sw.lastQuery = sw.query
 			sw.typed = frameNow(c)
 		}
 		if sw.query != sw.applied {
@@ -364,8 +366,7 @@ func (s *State) switcherView(c *ui.Ctx, semantic theme.Theme, width, list float3
 		}
 		rows := s.switchRows()
 		sw.at = max(0, min(sw.at, len(rows)-1))
-		ui.Box(c).H(ui.Px(list)).Shrink(0).PadXY(inset, 0).
-			Scroll(ui.ScrollOpts{Axes: ui.ScrollVertical}).Body(func() {
+		pane.ScrollArea(c, nil, func(c *ui.Ctx) {
 			ui.Col(c).Access(ui.Access{Role: input.RoleList, Label: locales.Sheets()}).Body(func() {
 				section := ""
 				for i, row := range rows {
@@ -380,7 +381,10 @@ func (s *State) switcherView(c *ui.Ctx, semantic theme.Theme, width, list float3
 						H(ui.Px(metrics.Height * 1.5)).PadXY(theme.Space08.DIPs(scale), 0)
 				}
 			})
-		})
+		}, pane.ScrollAreaOpts{
+			Axes:      ui.ScrollVertical,
+			Scrollbar: themedScrollbar(semantic),
+		}).H(ui.Px(list)).Shrink(0).PadXY(inset, 0)
 		sw.reveal = false
 		ui.Box(c).W(ui.Pct(1)).H(ui.Px(1)).Shrink(0).Bg(semantic.Border.Variant)
 	})
@@ -488,7 +492,7 @@ func (s *State) switchRowView(c *ui.Ctx, semantic theme.Theme, i int, row switch
 			itemRef.ScrollIntoView(ui.ScrollIntoOpts{})
 		}
 		lit := followHandle(c, item, "lit", boolFloat(at), components.HoverIn, animate)
-		item.Bg(semantic.GhostElement.Hover.WithAlpha(lit))
+		item.Bg(semantic.GhostElement.Hover.ScaleAlpha(lit))
 		side := 24 * k
 		item.Body(func() {
 			mark := ui.Box(c).Size(ui.Px(side), ui.Px(side)).Shrink(0).Radius(metrics.InnerRadius).

@@ -308,11 +308,11 @@ func (s *State) keyChip(
 			capRect := geom.RectF{X: float64(x0 + x), Y: float64(top), W: float64(w), H: float64(geometry.cap)}
 			// A cap coming or going is only as solid as it is wide.
 			solid := min(1, 2*w/geometry.cap)
-			p.FillRoundedRect(capRect, [4]float32{geometry.radius, geometry.radius, geometry.radius, geometry.radius}, face.WithAlpha(face.A*solid))
+			p.FillRoundedRect(capRect, [4]float32{geometry.radius, geometry.radius, geometry.radius, geometry.radius}, face.ScaleAlpha(solid))
 			if unbound && leaving == nil {
 				components.DashedOutline(p, capRect, geometry.radius, 1, edge)
 			} else {
-				p.Border(capRect, [4]float32{geometry.radius, geometry.radius, geometry.radius, geometry.radius}, 1, edge.WithAlpha(edge.A*solid))
+				p.Border(capRect, [4]float32{geometry.radius, geometry.radius, geometry.radius, geometry.radius}, 1, edge.ScaleAlpha(solid))
 			}
 			drawCapGlyph := func(capItem keyCap, alpha float32) {
 				if capItem.layout == nil || alpha <= 0 {
@@ -320,7 +320,7 @@ func (s *State) keyChip(
 				}
 				gx := float32(capRect.X) + (float32(capRect.W)-capItem.ink)/2
 				gy := float32(capRect.Y) + (float32(capRect.H)-capItem.layout.Height)/2 - lift
-				p.DrawText(gx, gy, capItem.layout, ink.WithAlpha(ink.A*alpha))
+				p.DrawText(gx, gy, capItem.layout, ink.ScaleAlpha(alpha))
 			}
 			p.PushRoundedClip(capRect, [4]float32{geometry.radius, geometry.radius, geometry.radius, geometry.radius})
 			if leaving == nil {

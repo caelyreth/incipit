@@ -22,6 +22,7 @@ func TestInlineNameSelectsUnicodeAndEndsOnSubmitEscapeOrBlur(t *testing.T) {
 		{"escape", "新", func(tester *shellTester) error { tester.Key(0, input.KeyEscape); return nil }, nameCancel},
 		{"blur", "新", func(tester *shellTester) error { return tester.Click("Elsewhere") }, nameCommit},
 		{"empty", "", func(tester *shellTester) error { tester.Key(0, input.KeyEnter); return nil }, nameCommit},
+		{"outside-preserve-focus", "新", func(tester *shellTester) error { return tester.Click("Preserve") }, nameCommit},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			name := "章节 🚀"
@@ -33,6 +34,8 @@ func TestInlineNameSelectsUnicodeAndEndsOnSubmitEscapeOrBlur(t *testing.T) {
 						_, action = inlineNameInput(c, "name", &name, text.Style{Size: 14}, semantic.Text.Default, "Name", true)
 					}
 					components.Button{Key: "elsewhere", Label: "Elsewhere"}.View(c, semantic)
+					ui.Box(c).Size(ui.Px(80), ui.Px(24)).PreserveFocus().
+						Access(ui.Access{Role: input.RoleButton, Label: "Preserve", Actions: input.ActionPress})
 				})
 			}, 300, 100)
 			tester.Frame()

@@ -13,6 +13,7 @@ import (
 	"github.com/caelyreth/incipit/locales"
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/text"
+	rtmotion "github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -453,7 +454,7 @@ func (s *State) conditionLook(semantic theme.Theme, text string) ribbonLook {
 			l.icon = components.IconTrash
 		}
 	}
-	l.fill = l.ink.WithAlpha(theme.TintFill)
+	l.fill = l.ink.ScaleAlpha(theme.TintFill)
 	return l
 }
 
@@ -513,12 +514,74 @@ func (s *State) ribbonID(p ribbonPlace) string {
 	return "ribbon-" + p.text
 }
 
+type trackedRibbon struct {
+	key  string
+	p    ribbonPlace
+	look ribbonLook
+	seen bool
+}
+
+func ribbonPresenceSpec(animate bool) ui.PresenceSpec {
+	if !animate {
+		snap := ui.SpringSpec{Instant: true}
+		return ui.PresenceSpec{Enter: snap, Exit: snap}
+	}
+	return ui.PresenceSpec{
+		Enter: components.Settle(components.MotionScene),
+		ExitTransition: &rtmotion.TransitionSpec{
+			Duration: components.MotionQuick,
+			Curve:    components.GlideEase,
+		},
+	}
+}
+
+func (s *State) ribbonKey(p ribbonPlace, k float32) string {
+	h := ribbonH * k
+	key := s.ribbonID(p) + fmt.Sprintf("@%.0f", p.y/(h+ribbonGap*k))
+	if s.listed() {
+		key += "@list"
+	}
+	return key
+}
+
+func (s *State) drawRibbons(c *ui.Ctx, semantic theme.Theme, places []ribbonPlace, k float32, animate bool) {
+	tracked := ui.Use(c, func() *[]trackedRibbon { return &[]trackedRibbon{} })
+	for i := range *tracked {
+		(*tracked)[i].seen = false
+	}
+	for _, p := range places {
+		l := s.look(semantic, p)
+		key := s.ribbonKey(p, k)
+		if p.kind == ribbonCondition {
+			idx := slices.IndexFunc(*tracked, func(tr trackedRibbon) bool { return tr.key == key })
+			if idx >= 0 {
+				(*tracked)[idx].p = p
+				(*tracked)[idx].look = l
+				(*tracked)[idx].seen = true
+			} else {
+				*tracked = append(*tracked, trackedRibbon{key: key, p: p, look: l, seen: true})
+			}
+		}
+		s.ribbon(c, semantic, key, p, l, k, true, animate)
+	}
+	kept := (*tracked)[:0]
+	for _, tr := range *tracked {
+		if tr.seen {
+			kept = append(kept, tr)
+			continue
+		}
+		if s.ribbon(c, semantic, tr.key, tr.p, tr.look, k, false, animate) {
+			kept = append(kept, tr)
+		}
+	}
+	*tracked = kept
+}
+
 // ribbon is the ribbon at p around the pill, as it looks (look):
 // a condition, pressed to be written again or with Option turned around,
 // its × taking it away; a key, pressed to be written; a value, pressed to
 // be taken or let go; how many more, pressed to show them all.
-func (s *State) ribbon(c *ui.Ctx, semantic theme.Theme, p ribbonPlace, k float32, animate bool) {
-	l := s.look(semantic, p)
+func (s *State) ribbon(c *ui.Ctx, semantic theme.Theme, key string, p ribbonPlace, l ribbonLook, k float32, visible, animate bool) bool {
 	h := ribbonH * k
 	above := p.y < 0
 	shown := l.shown * s.field.offered
@@ -533,30 +596,22 @@ func (s *State) ribbon(c *ui.Ctx, semantic theme.Theme, p ribbonPlace, k float32
 	if above {
 		originY = 1
 	}
-	key := s.ribbonID(p) + fmt.Sprintf("@%.0f", p.y/(h+ribbonGap*k))
-	if s.listed() {
-		key += "@list"
-	}
 	moves := animate && s.field.offered > 0.001
 
-	drawRibbon := func(c *ui.Ctx, outer ui.Handle, withMenu bool) {
+	drawRibbon := func(c *ui.Ctx, outer ui.Handle, withMenu bool, ps ui.PresenceState) {
 		shift := -8 * k
 		if above {
 			shift = 8 * k
 		}
-		prog := float32(1)
-		if animate {
-			prog = ui.AnimateFloatFrom(c, 0, 1, components.Settle(components.MotionScene))
-		}
 		outer.Float().Pos(p.x, p.y).Size(ui.Px(p.w), ui.Px(h)).
 			TransformOrigin(0.5, originY).
-			TranslateY(shift * (1 - prog)).
-			Scale(0.93 + 0.07*prog).
-			Opacity(shown * prog)
+			BindTranslateY(ps.Progress.Remap(c, 0, 1, shift, 0)).
+			BindScale(ps.Progress.Remap(c, 0, 1, 0.93, 1)).
+			BindOpacity(ps.Progress.Mul(c, shown))
 		if moves {
 			outer.FLIP(shellFLIPKey("ribbon-"+key), components.Settle(components.MotionScene))
 		}
-		if shown < 0.5 {
+		if !visible || shown < 0.5 {
 			outer.PassThrough().Disabled(true)
 		}
 		_ = withMenu
@@ -565,7 +620,7 @@ func (s *State) ribbon(c *ui.Ctx, semantic theme.Theme, p ribbonPlace, k float32
 				Pad(ui.Edge{Left: ribbonStart * k, Right: map[bool]float32{true: ribbonEnd * k, false: ribbonStart * k}[l.closes]}).
 				Gap(6*k).Align(ui.AlignStart, ui.AlignCenter).Radius(h/2).PreserveFocus().Cursor(input.CursorPointer).
 				Access(ui.Access{Role: input.RoleButton, Label: l.label, Actions: input.ActionPress})
-			if shown < 0.5 {
+			if !visible || shown < 0.5 {
 				btn.PassThrough().Disabled(true)
 			}
 			if l.fill.A > 0 {
@@ -632,7 +687,7 @@ func (s *State) ribbon(c *ui.Ctx, semantic theme.Theme, p ribbonPlace, k float32
 					return
 				}
 				s.miniCloseButton(c, semantic, "remove", locales.RemoveNamed(l.label), locales.Remove(), ribbonClose*k, 10*k,
-					semantic.Icon.Muted, l.ink.WithAlpha(theme.TintFill), animate,
+					semantic.Icon.Muted, l.ink.ScaleAlpha(theme.TintFill), animate,
 					func() {
 						if i := slices.Index(s.field.conditions, p.text); i >= 0 {
 							s.broaden(i)
@@ -642,20 +697,25 @@ func (s *State) ribbon(c *ui.Ctx, semantic theme.Theme, p ribbonPlace, k float32
 		})
 	}
 
+	mounted := false
 	ui.Key(c, key, func() {
-		hasCondMenu := p.kind == ribbonCondition && !(s.InSettings() && (conditionKey(p.text) == "settings" || conditionKey(p.text) == "in"))
-		if hasCondMenu {
-			ui.Key(c, "menu", func() {
-				components.AttachContextMenu(c, semantic, l.label, s.ribbonMenu(p.text), func(c *ui.Ctx, h ui.Handle) {
-					drawRibbon(c, h, true)
-				}, passiveContextMenuOpts())
+		ui.Presence(c, visible, ribbonPresenceSpec(animate), func(c *ui.Ctx, ps ui.PresenceState) {
+			mounted = true
+			hasCondMenu := p.kind == ribbonCondition && !(s.InSettings() && (conditionKey(p.text) == "settings" || conditionKey(p.text) == "in"))
+			if hasCondMenu {
+				ui.Key(c, "menu", func() {
+					components.AttachContextMenu(c, semantic, l.label, s.ribbonMenu(p.text), func(c *ui.Ctx, h ui.Handle) {
+						drawRibbon(c, h, true, ps)
+					}, passiveContextMenuOpts())
+				})
+				return
+			}
+			ui.Key(c, "plain", func() {
+				drawRibbon(c, ui.Box(c), false, ps)
 			})
-			return
-		}
-		ui.Key(c, "plain", func() {
-			drawRibbon(c, ui.Box(c), false)
 		})
 	})
+	return mounted
 }
 
 func (s *State) ribbonMenu(text string) func(*components.Menu) {

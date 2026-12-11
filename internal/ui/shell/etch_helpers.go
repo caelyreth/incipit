@@ -6,9 +6,11 @@ import (
 	"time"
 
 	"github.com/caelyreth/incipit/internal/ui/components"
+	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/svg"
 	"github.com/ekesti/etch/gfx/text"
+	"github.com/ekesti/etch/kit/pane"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -169,6 +171,18 @@ func hoverAmount(c *ui.Ctx, h ui.Handle, hovered, animate bool) float32 {
 		d = components.HoverIn
 	}
 	return followHandle(c, h, "hover", target, d, true)
+}
+
+func themedScrollbar(semantic theme.Theme) pane.ScrollbarStyle {
+	return pane.ScrollbarStyle{
+		Enabled:        true,
+		ThumbColor:     semantic.Scrollbar.Thumb,
+		HoverColor:     semantic.Scrollbar.ThumbHover,
+		Thickness:      6,
+		HoverThickness: 8,
+		Inset:          2,
+		AutoHide:       true,
+	}
 }
 
 func passiveContextMenuOpts() components.ContextMenuOpts {

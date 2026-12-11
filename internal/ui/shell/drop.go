@@ -1,10 +1,12 @@
 package shell
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/caelyreth/incipit/internal/ui/components"
 	"github.com/caelyreth/incipit/internal/ui/theme"
+	"github.com/caelyreth/incipit/locales"
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/sys/transfer"
 	"github.com/ekesti/etch/ui"
@@ -26,10 +28,15 @@ func (s *State) dragFrom(c *ui.Ctx, h ui.Handle, v shellDrag) bool {
 				Data:       transfer.New(transfer.NewItem(transfer.Bytes(shellDragFormat, []byte("shell")))),
 				Local:      v,
 				Operations: transfer.Move | transfer.Copy,
+				HotX:       12,
+				HotY:       12,
 			}, true
 		},
 		OnDragEnd: func(transfer.Result) {
 			s.markDirty()
+		},
+		Preview: func(c *ui.Ctx) {
+			s.dragPreview(c, v)
 		},
 	})
 	ds, active := c.ActiveDrag()
@@ -39,6 +46,76 @@ func (s *State) dragFrom(c *ui.Ctx, h ui.Handle, v shellDrag) bool {
 	s.field.dragNext = v
 	h.Opacity(0.4)
 	return true
+}
+
+func (s *State) dragPreview(c *ui.Ctx, v shellDrag) {
+	semantic, _ := s.Colors.At(s.Settings, frameNow(c))
+	scale := s.Settings.UIFontSize
+	k := scale / theme.DefaultUIFontSize
+	var icon components.IconName
+	var iconColor ui.Color
+	var title string
+	count := 0
+	switch d := v.(type) {
+	case sheetDrag:
+		icon, iconColor = components.IconFileText, semantic.Icon.Muted
+		if sh, ok := s.shownSheet(d.id); ok {
+			title = sheetTitle(sh)
+		} else {
+			for _, held := range s.lane.held {
+				if held.ID == d.id {
+					title = sheetTitle(held)
+					break
+				}
+			}
+		}
+		if title == "" {
+			title = locales.Untitled()
+		}
+		count = len(s.carried(d))
+	case trayDrag:
+		icon, iconColor = components.IconTray, semantic.Icon.Muted
+		title = locales.Tray()
+		count = len(s.carried(d))
+	case groupDrag:
+		icon, iconColor = components.IconFolder, semantic.Icon.Muted
+		if s.Library != nil {
+			if g, ok := s.Library.Group(d.id); ok {
+				icon = groupIcon(g)
+				iconColor = groupInk(semantic, g, iconColor)
+				title = g.Title()
+			}
+		}
+	case queryDrag:
+		icon, iconColor = components.IconBookmark, semantic.Accent.Foreground
+		title = queryName(d.text)
+		if title == "" {
+			title = d.text
+		}
+	}
+	if title == "" {
+		return
+	}
+	controls := theme.DefaultControls.Scaled(scale)
+	ui.Row(c).
+		PadXY(theme.Space08.DIPs(scale), theme.Space06.DIPs(scale)).
+		Gap(theme.Space06.DIPs(scale)).
+		Align(ui.AlignStart, ui.AlignCenter).
+		Radius(controls.Radius).
+		Bg(semantic.Surface.Elevated).
+		Border(ui.Border{Width: components.Rim, Color: semantic.Border.Default}).
+		Shadow(ui.Shadow{OffsetY: 4 * k, Blur: 12 * k, Color: ui.RGBA(0, 0, 0, 0.18)}).
+		Body(func() {
+			components.Icon(c, icon.SVG(), 14*k, iconColor).Shrink(0)
+			components.CenteredLabel(c, title, theme.TextSmall, semantic.Text.Heading).MaxLines(1)
+			if count > 1 {
+				line := theme.TextXSmall.LineHeight(scale)
+				ui.Row(c).H(ui.Px(line)).MinW(ui.Px(line)).PadXY(4*k, 0).Radius(line/2).
+					Align(ui.AlignCenter, ui.AlignCenter).Bg(semantic.Accent.Foreground).Body(func() {
+					components.TabularCenteredLabel(c, fmt.Sprint(count), theme.TextXSmall, semantic.Accent.OnAccent).MaxLines(1)
+				})
+			}
+		})
 }
 
 // springLoad goes into g, the row id at from, once what it takes has been

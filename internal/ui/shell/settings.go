@@ -69,6 +69,9 @@ func sectionCategoryTitle(sec SettingsSection) string {
 // settingsCategoryTitle is the title of the category the query names
 // category, its name where no section is of it.
 func (s *State) settingsCategoryTitle(category string) string {
+	if s.AppSettings == nil {
+		return category
+	}
 	for _, sec := range s.AppSettings.Sections(SettingsFind{}) {
 		if strings.EqualFold(sectionCategory(sec), category) {
 			return sectionCategoryTitle(sec)
@@ -355,7 +358,7 @@ func (sc settingsCard) view(s *State, c *ui.Ctx, semantic theme.Theme, box ui.Ha
 	// Pressed in its category's card, it is marked a moment as it arrives
 	// where it always stands.
 	if a := s.arrivalAt(fr.ID, frameNow(c)); a > 0 {
-		box = box.Bg(semantic.Accent.Tint.WithAlpha(a * semantic.Accent.Tint.A))
+		box = box.Bg(semantic.Accent.Tint.ScaleAlpha(a))
 	}
 	box.Body(func() {
 		content := ui.Col(c).W(ui.Pct(1)).Shrink(0)

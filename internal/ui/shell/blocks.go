@@ -244,7 +244,7 @@ func (s *State) rowFill(c *ui.Ctx, semantic theme.Theme, el ui.Handle, id string
 	if hasHover {
 		el.Interactive(ui.Style{}.Bg(components.Blend(hover, semantic.Accent.Tint, arrival)), components.HoverSpring(animate))
 	}
-	s.rowPlace(el, id)
+	s.rowPlace(c, el, id)
 }
 
 // groupRow is a group inside a block: pressed, the query goes into it.

@@ -17,31 +17,64 @@ import (
 // lets the row go (picks.go). Return opens the row; Cmd-Return opens it
 // alongside.
 
+type cardRowPlace struct {
+	id  string
+	box *geom.RectF
+}
+
 // cardPlace is where the card being drawn stands in the field, its scale,
 // and its box as laid out, before it is moved there.
 type cardPlace struct {
 	rect  stageRect
 	scale float32
 	box   geom.RectF
+	rows  []cardRowPlace
+}
+
+func (s *State) syncRowPlace(card *cardPlace, id string, b geom.RectF) {
+	if id == "" || card == nil || b.W <= 0 || card.box.W <= 0 {
+		return
+	}
+	if s.field.rowRects == nil {
+		s.field.rowRects = map[string]stageRect{}
+	}
+	s.field.rowRects[id] = stageRect{
+		X: card.rect.X + (float32(b.X)-float32(card.box.X))*card.scale,
+		Y: card.rect.Y + (float32(b.Y)-float32(card.box.Y))*card.scale,
+		W: float32(b.W) * card.scale,
+		H: float32(b.H) * card.scale,
+	}
+}
+
+func (s *State) syncCardRowPlaces(card *cardPlace) {
+	if card == nil || card.box.W <= 0 {
+		return
+	}
+	for _, r := range card.rows {
+		if r.box != nil {
+			s.syncRowPlace(card, r.id, *r.box)
+		}
+	}
 }
 
 // rowPlace keeps where the row id, drawn as el in the card being drawn,
 // stands in the field, as it was last laid out.
-func (s *State) rowPlace(el ui.Handle, id string) {
+func (s *State) rowPlace(c *ui.Ctx, el ui.Handle, id string) {
+	if id == "" {
+		return
+	}
+	card := s.field.drawingPlace
+	if card == nil {
+		return
+	}
+	rowBox := ui.Use(c, func() *geom.RectF { return new(geom.RectF) })
+	card.rows = append(card.rows, cardRowPlace{id: id, box: rowBox})
+	if rowBox.W > 0 && card.box.W > 0 {
+		s.syncRowPlace(card, id, *rowBox)
+	}
 	el.OnLayout(func(b, _ geom.RectF) {
-		card := s.field.drawing
-		if b.W <= 0 || card.box.W <= 0 {
-			return
-		}
-		if s.field.rowRects == nil {
-			s.field.rowRects = map[string]stageRect{}
-		}
-		s.field.rowRects[id] = stageRect{
-			X: card.rect.X + (float32(b.X)-float32(card.box.X))*card.scale,
-			Y: card.rect.Y + (float32(b.Y)-float32(card.box.Y))*card.scale,
-			W: float32(b.W) * card.scale,
-			H: float32(b.H) * card.scale,
-		}
+		*rowBox = b
+		s.syncRowPlace(card, id, b)
 	})
 }
 

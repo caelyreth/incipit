@@ -151,7 +151,7 @@ func (st *stageState) paint(p *ui.Canvas, rect geom.RectF, s ShowcaseStage, anim
 		strength *= dimmed
 	}
 	if strength < 1 {
-		p.FillRoundedRect(rect, radii, s.Theme.Surface.Page.WithAlpha(1-strength))
+		p.FillRoundedRect(rect, radii, s.Theme.Surface.Page.ScaleAlpha(1-strength))
 	}
 	p.PopClip()
 	if !animate || st.boxRef == nil {

@@ -130,7 +130,7 @@ func (s *State) leanDesk(area ui.Handle, semantic theme.Theme, look stageLook, u
 		away, inv := 1-upright, 1/max(look.Scale, 0.01)
 		frame.corner, frame.width = deskCorner(k, away)*inv, inv
 		if edge := deskEdge(away); edge > 0 && len(s.Open) > 0 {
-			frame.edge = semantic.Border.Default.WithAlpha(edge)
+			frame.edge = semantic.Border.Default.ScaleAlpha(edge)
 		}
 		area.TransformOrigin(0.5, 0.5).Scale(look.Scale).
 			Translate(look.Offset.X, look.Offset.Y).Radius(frame.corner)

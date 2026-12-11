@@ -94,8 +94,15 @@ func (n note) view(_ *State, c *ui.Ctx, semantic theme.Theme, box ui.Handle, _ s
 				moreLabel(c, semantic, sh.more, r.h, m)
 				return
 			}
-			ink := semantic.Text.Muted
-			line := ui.Row(c)
+			drawLine := func(ink ui.Color, line ui.Handle) {
+				line.H(ui.Px(r.h)).W(ui.Pct(1)).PadXY(rowPad(m.scale), 0).Gap(8*m.k).
+					Align(ui.AlignStart, ui.AlignCenter).Body(func() {
+					components.CenteredLabel(c, r.line.text, theme.TextSmall, ink).W(ui.Flex(1)).MinW(ui.Px(0))
+					if len(r.line.keys) > 0 {
+						components.Keycaps(c, components.KeycapStyle(semantic, m.scale, true), r.line.keys, "").Shrink(0)
+					}
+				})
+			}
 			if run := r.line.run; run != nil {
 				ui.Key(c, r.line.text, func() {
 					btn := ui.Row(c).
@@ -104,17 +111,11 @@ func (n note) view(_ *State, c *ui.Ctx, semantic theme.Theme, box ui.Handle, _ s
 						OnClick(func(*ui.InputEvent) { run() }).
 						Radius(6 * m.k).
 						Interactive(ui.Style{}.Bg(semantic.GhostElement.Hover), components.HoverSpring(animate))
-					ink = semantic.Text.Default
-					line = btn
+					drawLine(semantic.Text.Default, btn)
 				})
+				return
 			}
-			line.H(ui.Px(r.h)).W(ui.Pct(1)).PadXY(rowPad(m.scale), 0).Gap(8*m.k).
-				Align(ui.AlignStart, ui.AlignCenter).Body(func() {
-				components.CenteredLabel(c, r.line.text, theme.TextSmall, ink).W(ui.Flex(1)).MinW(ui.Px(0))
-				if len(r.line.keys) > 0 {
-					components.Keycaps(c, components.KeycapStyle(semantic, m.scale, true), r.line.keys, "").Shrink(0)
-				}
-			})
+			drawLine(semantic.Text.Muted, ui.Row(c))
 		})
 	})
 }

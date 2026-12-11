@@ -127,9 +127,9 @@ const (
 	keptNotch, keptPull = 6, 6
 )
 
-// fieldLaneView draws the field lane at the left of the window h tall, as
+// fieldLaneView draws the field lane at the left of the window w by h, as
 // look stands the field, and the kept box over it.
-func (s *State) fieldLaneView(c *ui.Ctx, semantic theme.Theme, look stageLook, h float32, hidden, animate bool) {
+func (s *State) fieldLaneView(c *ui.Ctx, semantic theme.Theme, look stageLook, w, h float32, hidden, animate bool) {
 	k := s.Settings.UIFontSize / theme.DefaultUIFontSize
 	if hidden {
 		return
@@ -143,9 +143,8 @@ func (s *State) fieldLaneView(c *ui.Ctx, semantic theme.Theme, look stageLook, h
 	lane.Body(func() {
 		barH := titleLine(c)
 		ui.Box(c).Float().InsetTop(0).InsetLeft(0).InsetRight(0).H(ui.Px(barH)).DragWindow()
-		size := settingsSize * k
-		inset := theme.DefaultLayout.ContentGutter * k
-		mid := inset + size/2
+		size, mid := settingsSize*k, s.fieldMargin(w, h)/2
+		inset := mid - size/2
 		homeTop := inset
 		if c.Env().TitleBar.Left > 0 {
 			homeTop = max(inset, barH+theme.DefaultLayout.ChromeGutter*k)
@@ -407,7 +406,7 @@ func (s *State) bookmark(c *ui.Ctx, semantic theme.Theme, r keptRow, current boo
 					components.TabularCenteredLabel(c, thousands(g.Count), theme.TextXSmall, semantic.Surface.Page).
 						Opacity(shown * (1 - hover))
 					cb := s.miniCloseButton(c, semantic, "delete", locales.DeleteNamed(g.Name), locales.Delete(), 18*k, 11*k,
-						semantic.Surface.Page, semantic.Surface.Page.WithAlpha(0.25), animate,
+						semantic.Surface.Page, semantic.Surface.Page.ScaleAlpha(0.25), animate,
 						func() { s.deleteBookmark(g.ID) }).
 						Float().Opacity(shown * hover)
 					if hover < 0.5 {
@@ -465,10 +464,10 @@ func (s *State) draftBookmark(c *ui.Ctx, semantic theme.Theme, txt string, f the
 			r.W -= float64(keptPull * k)
 			var ribbon svg.PathBuilder
 			bookmarkOutline(&ribbon, r, 5*k, keptNotch*k)
-			p.FillPath(svg.WrapPath(ribbon.Commands()), svg.FillNonZero, f.Foreground.WithAlpha(0.10+0.12*hover))
+			p.FillPath(svg.WrapPath(ribbon.Commands()), svg.FillNonZero, f.Foreground.ScaleAlpha(0.10+0.12*hover))
 			var edge svg.PathBuilder
 			bookmarkOutline(&edge, geom.RectF{X: r.X + 0.5, Y: r.Y + 0.5, W: r.W - 1, H: r.H - 1}, 5*k, keptNotch*k)
-			components.StrokeDashed(p, edge.Commands(), 1, 4*k, 3*k, f.Foreground.WithAlpha(0.55+0.35*hover))
+			components.StrokeDashed(p, edge.Commands(), 1, 4*k, 3*k, f.Foreground.ScaleAlpha(0.55+0.35*hover))
 		})
 		components.Icon(c, components.IconPlus.SVG(), 11*k, f.Foreground).Opacity(shown)
 		components.Lift(components.Label(c, queryName(txt), theme.TextXSmall, f.Foreground).MaxLines(2).W(ui.Flex(1)).MinW(ui.Px(0)).Opacity(shown),

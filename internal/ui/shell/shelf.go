@@ -6,6 +6,7 @@ import (
 	"github.com/caelyreth/incipit/internal/ui/components"
 	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/kit/pane"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -188,9 +189,21 @@ func (s *State) shelfView(c *ui.Ctx, semantic theme.Theme, sh shelf, st *shelfSt
 					fade := 16 * k
 					sc := &st.scroll
 					ui.Box(c).W(ui.Pct(1)).MaxH(ui.Px(listMaxH)).Shrink(1).Body(func() {
-						ui.Box(c).W(ui.Pct(1)).MaxH(ui.Px(listMaxH)).Clip(ui.ClipRect).Scroll(ui.ScrollOpts{State: sc, Axes: ui.ScrollVertical}).Body(func() {
-							ui.Col(c).W(ui.Pct(1)).Gap(6 * k).Body(func() { list(out) })
-						})
+						listH := ui.Use(c, func() *ui.State[float32] { return ui.NewState[float32](0) })
+						area := pane.ScrollArea(c, sc, func(c *ui.Ctx) {
+							ui.Col(c).W(ui.Pct(1)).Gap(6 * k).OnLayout(func(b, _ geom.RectF) {
+								if h := float32(b.H); abs32(h-listH.Peek()) > 0.5 {
+									listH.Set(h)
+									s.markDirty()
+								}
+							}).Body(func() { list(out) })
+						}, pane.ScrollAreaOpts{
+							Axes:      ui.ScrollVertical,
+							Scrollbar: themedScrollbar(semantic),
+						}).W(ui.Pct(1)).MaxH(ui.Px(listMaxH))
+						if measured := listH.Get(c); measured > 0 {
+							area.H(ui.Px(min(listMaxH, measured)))
+						}
 						ui.Box(c).Float().Fill().PassThrough().Draw(func(p *ui.Canvas, r geom.RectF) {
 							left := float32(r.X)
 							if right {

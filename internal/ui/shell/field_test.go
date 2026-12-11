@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/caelyreth/incipit/locales"
 	"github.com/ekesti/etch/sys/input"
 )
@@ -545,7 +544,9 @@ func TestFieldLaneControlsStayAnchoredDuringResize(t *testing.T) {
 		{label: locales.ShowSettings(), foot: true},
 	}
 
-	maxRight := state.laneRoom() + theme.DefaultLayout.ContentGutter
+	wantX := func(w, h int) float32 {
+		return state.fieldMargin(float32(w), float32(h))/2 - settingsSize/2
+	}
 	type anchor struct {
 		x, y, bottom float32
 	}
@@ -555,11 +556,11 @@ func TestFieldLaneControlsStayAnchoredDuringResize(t *testing.T) {
 		if !ok {
 			t.Fatalf("missing control %q", c.label)
 		}
-		if abs(r.X-theme.DefaultLayout.ContentGutter) > 0.01 {
-			t.Fatalf("control %q X = %.2f, want %.2f", c.label, r.X, theme.DefaultLayout.ContentGutter)
+		if want := wantX(1260, 850); abs(r.X-want) > 0.01 {
+			t.Fatalf("control %q X = %.2f, want %.2f", c.label, r.X, want)
 		}
-		if r.X < 0 || r.X+r.W > maxRight {
-			t.Fatalf("control %q (%v) outside field left margin [0, %v]", c.label, r, maxRight)
+		if r.X < 0 || r.X+r.W > state.fieldMargin(1260, 850) {
+			t.Fatalf("control %q (%v) outside field left margin [0, %v]", c.label, r, state.fieldMargin(1260, 850))
 		}
 		base[i] = anchor{x: r.X, y: r.Y, bottom: 850 - (r.Y + r.H)}
 	}
@@ -570,24 +571,29 @@ func TestFieldLaneControlsStayAnchoredDuringResize(t *testing.T) {
 		for _, h := range heights {
 			tester.SetSize(w, h)
 			tester.Frame()
+			margin := state.fieldMargin(float32(w), float32(h))
 			for i, c := range controls {
 				r, ok := tester.Find(c.label)
 				if !ok {
 					t.Fatalf("%dx%d: missing control %q", w, h, c.label)
 				}
-				if abs(r.X-base[i].x) > 0.01 {
-					t.Fatalf("%dx%d: control %q X drifted from %.2f to %.2f", w, h, c.label, base[i].x, r.X)
+				want := wantX(w, h)
+				if abs(r.X-want) > 0.01 {
+					t.Fatalf("%dx%d: control %q X = %.2f, want %.2f", w, h, c.label, r.X, want)
 				}
-				if r.X < 0 || r.X+r.W > maxRight {
-					t.Fatalf("%dx%d: control %q (%v) outside field left margin [0, %v]", w, h, c.label, r, maxRight)
+				if r.X < 0 || r.X+r.W > margin {
+					t.Fatalf("%dx%d: control %q (%v) outside field left margin [0, %v]", w, h, c.label, r, margin)
 				}
 				if c.foot {
 					gotBottom := float32(h) - (r.Y + r.H)
-					if abs(gotBottom-base[i].bottom) > 0.01 {
-						t.Fatalf("%dx%d: control %q bottom inset drifted from %.2f to %.2f", w, h, c.label, base[i].bottom, gotBottom)
+					if abs(gotBottom-want) > 0.01 {
+						t.Fatalf("%dx%d: control %q bottom inset = %.2f, want %.2f", w, h, c.label, gotBottom, want)
 					}
-				} else if abs(r.Y-base[i].y) > 0.01 {
-					t.Fatalf("%dx%d: control %q Y drifted from %.2f to %.2f", w, h, c.label, base[i].y, r.Y)
+				} else {
+					wantY := base[i].y + (want - base[i].x)
+					if abs(r.Y-wantY) > 0.01 {
+						t.Fatalf("%dx%d: control %q Y = %.2f, want %.2f", w, h, c.label, r.Y, wantY)
+					}
 				}
 			}
 		}

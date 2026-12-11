@@ -68,7 +68,7 @@ func laneCircleButton(c *ui.Ctx, semantic theme.Theme, key string, icon componen
 		}
 		ground := components.Blend(semantic.Surface.Page, semantic.Surface.Inverse, on)
 		ink := components.Blend(semantic.Icon.Muted, semantic.Text.OnInverse, on)
-		rim := semantic.Border.Variant.WithAlpha(1 - on)
+		rim := semantic.Border.Variant.ScaleAlpha(1 - on)
 		btn.Bg(ground).
 			Interactive(ui.Style{}.Bg(components.Blend(ground, semantic.GhostElement.Hover, 1)), components.HoverSpring(animate)).
 			Border(ui.Border{Width: 1, Color: rim})

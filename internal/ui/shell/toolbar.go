@@ -61,11 +61,11 @@ func (s *State) dock(c *ui.Ctx, semantic theme.Theme) {
 	width, _ := viewportSize(c)
 	room := width - 2*pad
 	dockRef := ui.UseRef(c)
-	h := ui.Row(c).Ref(dockRef).Float().
+	h := ui.ZStack(c).Ref(dockRef).Float().
 		InsetLeft(0).InsetRight(0).
 		InsetBottom(theme.DefaultLayout.DockOffset*scale/theme.DefaultUIFontSize).
 		PadXY(pad, 0).
-		Justify(ui.AlignCenter).
+		Align(ui.AlignCenter, ui.AlignCenter).
 		PassThrough().
 		// It comes in over the last half of the way to the desk, and goes in
 		// the first half of the way back.
@@ -73,14 +73,17 @@ func (s *State) dock(c *ui.Ctx, semantic theme.Theme) {
 		// guard, and takes no pointer.
 		Opacity(max(0, min(1, s.view*2-1)) * (1 - guardDim*s.desk.switcher.grown))
 	if s.desk.switcher.open {
-		h = h.Disabled(true)
+		h = h.PassThrough()
 	}
 	s.dockRef = dockRef
 	h.Body(func() {
-		if s.finder.open {
-			s.findBarView(c, semantic, animate)
-			return
+		if !s.finder.open {
+			ui.Key(c, "format-bar", func() {
+				s.formatBar(c, semantic, room)
+			})
 		}
-		s.formatBar(c, semantic, room)
+		ui.Key(c, "find-bar", func() {
+			s.findBarView(c, semantic, animate)
+		})
 	})
 }

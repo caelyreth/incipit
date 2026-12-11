@@ -182,20 +182,19 @@ func (s *State) deskView(c *ui.Ctx, semantic theme.Theme, layout theme.Layout, s
 			})
 			if !on {
 				s.deskDrops(c, semantic, area, scene.Desk.Scale, animate)
+				if len(s.Open) > 0 {
+					ui.Key(c, "desk-ctx", func() {
+						components.AttachContextMenu(c, semantic, locales.GoToDesk(), s.openSheetsMenu, func(c *ui.Ctx, h ui.Handle) {
+							h.Float().Fill()
+						}, passiveContextMenuOpts())
+					})
+				}
 			}
 		})
 	}
-	if !on && len(s.Open) > 0 {
-		ui.Key(c, "desk-ctx", func() {
-			components.AttachContextMenu(c, semantic, locales.GoToDesk(), s.openSheetsMenu, func(c *ui.Ctx, h ui.Handle) {
-				renderArea(c, h)
-			}, passiveContextMenuOpts())
-		})
-	} else {
-		ui.Key(c, "desk", func() {
-			renderArea(c, ui.Col(c))
-		})
-	}
+	ui.Key(c, "desk", func() {
+		renderArea(c, ui.Col(c))
+	})
 }
 
 // deskDrops makes the desk, resting in its lane at scale, take sheets
@@ -212,7 +211,7 @@ func (s *State) deskDrops(c *ui.Ctx, semantic theme.Theme, area ui.Handle, scale
 	lit := followHandle(c, area, "drop", boolFloat(over), components.MotionQuick, animate)
 	if lit > 0.001 {
 		k := s.Settings.UIFontSize / theme.DefaultUIFontSize
-		width, ring := 2/max(scale, 0.01), semantic.Accent.Foreground.WithAlpha(lit)
+		width, ring := 2/max(scale, 0.01), semantic.Accent.Foreground.ScaleAlpha(lit)
 		ui.Box(c).Float().Fill().PassThrough().
 			Radius(laneRadius*k/max(scale, 0.01)).
 			Border(ui.Border{Width: width, Color: ring})
@@ -253,7 +252,16 @@ func (s *State) deskStrip(c *ui.Ctx, semantic theme.Theme, animate bool) {
 	scale := s.Settings.UIFontSize
 	k := scale / theme.DefaultUIFontSize
 	strip := ui.Box(c).H(ui.Flex(1)).MinH(ui.Px(0)).W(ui.Pct(1)).
-		Scroll(ui.ScrollOpts{State: &s.desk.strip, Axes: ui.ScrollHorizontal})
+		Scroll(ui.ScrollOpts{
+			State:  &s.desk.strip,
+			Axes:   ui.ScrollHorizontal,
+			Spring: components.Glide(components.MotionPanel),
+			OnOffset: func(x, _ float32) {
+				if x != s.desk.scrub.x || s.desk.armed {
+					s.markDirty()
+				}
+			},
+		})
 	strip.OnLayout(func(b, _ geom.RectF) {
 		if s.desk.viewport.W > 0 && float32(b.W) != float32(s.desk.viewport.W) {
 			s.bringInView(s.desk.at, true)
@@ -269,16 +277,36 @@ func (s *State) deskStrip(c *ui.Ctx, semantic theme.Theme, animate bool) {
 	// magnet.
 	strip.Input(ui.Input{
 		OnScroll: func(ev *ui.InputEvent) {
+			if ev == nil {
+				return
+			}
+			dx := ev.DX
+			if ev.Mods&input.ModShift != 0 && dx == 0 {
+				dx = ev.DY
+			}
+			ph := motion.Phase(ev.Precise, ev.Momentum)
+			lift := ev.ScrollPhase == input.ScrollPhaseEnded || ev.ScrollPhase == input.ScrollPhaseCancelled ||
+				(ph == motion.Direct && ev.DX == 0 && ev.DY == 0)
+			if dx == 0 && !lift {
+				return
+			}
 			s.desk.inputs++
 			s.desk.inputAt = frameNow(c)
 			s.desk.armed = true
-			s.desk.touching = motion.Phase(ev.Precise, ev.Momentum) == motion.Direct && (ev.DX != 0 || ev.DY != 0)
+			s.desk.touching = ph == motion.Direct && !lift && dx != 0
 			ms := motion.ScrollState{X: s.stripX(), MaxX: s.stripMaxX()}
 			if components.OverscrollPanel.Handle(&s.desk.over, surfaceEventFromInput(ev), &ms, motion.Horizontal,
 				float32(s.desk.viewport.W), scale) {
 				s.desk.strip.ScrollTo(ms.X, 0)
+				ev.PreventDefault()
 				ev.StopPropagation()
+				s.markDirty()
+				return
 			}
+			if ox, _ := s.desk.over.Offset(); lift && ox != 0 {
+				ev.PreventDefault()
+			}
+			s.markDirty()
 		},
 	})
 	s.magnet(c, k, animate)
@@ -295,7 +323,7 @@ func (s *State) deskStrip(c *ui.Ctx, semantic theme.Theme, animate bool) {
 			natural = s.desk.spans[n-1].End()
 		}
 		flow := ui.Row(c).H(ui.Pct(1)).Align(ui.AlignStart, ui.AlignStretch)
-		extent := followHandle(c, flow, "extent", natural, components.MotionPanel, animate)
+		extent := components.Settled(c, handleKey(flow, "extent"), natural, components.MotionPanel, animate)
 		flow = flow.MinW(ui.Px(max(float32(viewport.W), extent)))
 		flow = s.desk.over.Apply(c, flow, animate)
 		// The columns' places are counted from where the first stands.

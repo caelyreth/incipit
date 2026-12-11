@@ -3,6 +3,8 @@ package shell
 import (
 	"github.com/caelyreth/incipit/internal/ui/components"
 	"github.com/caelyreth/incipit/internal/ui/theme"
+	"github.com/ekesti/etch/kit/focus"
+	"github.com/ekesti/etch/kit/overlay"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -63,37 +65,38 @@ func (s *State) View(c *ui.Ctx) {
 	s.field.drag, s.field.dragNext = s.field.dragNext, nil
 	at := s.viewAt(c, root, w, animate)
 	root.Body(func() {
-		ui.Provide(c, ui.EnvFg, semantic.Text.Default, func() {
-			components.Menus(c, semantic, s.Settings.DrawnMenus, func() {
-				hidden := at >= 0.999
-				room := fieldRoom{w - 2*s.laneRoom(), h, s.Settings.UIFontSize}
-				resized := room != s.field.room
-				s.field.room = room
-				fieldAnimate := animate && !s.field.hidden && !resized
-				look := buildStage(w, h, at, stageRect{W: w, H: h}, aside).Field
-				s.fieldView(c, semantic, look, s.laneRoom(), w-2*s.laneRoom(), h, hidden, fieldAnimate)
-				s.fieldLaneView(c, semantic, look, h, hidden, fieldAnimate)
-				s.laneView(c, semantic, w, h, hidden, fieldAnimate)
-				scene := buildStage(w, h, at, s.deskRest(w, h), aside)
-				if at > 0.001 {
-					// The field darkens behind the desk coming up: a veil over it,
-					// so the field is not painted anew each frame of the way.
-					ui.Key(c, "veil", func() {
-						ui.Box(c).Float().Pos(0, 0).Size(ui.Px(w), ui.Px(h)).PassThrough().
-							Bg(semantic.Surface.Background.WithAlpha(1 - scene.Field.Shown))
-					})
-				}
-				ui.Key(c, "desk-view", func() {
-					s.deskView(c, semantic, layout, scene, w, h, animate)
-				})
-				components.Floating(c, func() {
-					if len(s.desk.columns) > 0 && s.view > 0.5 {
-						ui.Key(c, "dock", func() {
-							s.dock(c, semantic)
+		overlay.ProvideTooltipGroup(c, focus.HoverDelayOpts{OpenDelay: theme.TooltipDelay}, func() {
+			ui.Provide(c, ui.EnvFg, semantic.Text.Default, func() {
+				components.Menus(c, semantic, s.Settings.DrawnMenus, func() {
+					hidden := at >= 0.999
+					room := fieldRoom{w - 2*s.laneRoom(), h, s.Settings.UIFontSize}
+					resized := !hidden && room != s.field.room
+					fieldAnimate := animate && !s.field.hidden && !resized
+					look := buildStage(w, h, at, stageRect{W: w, H: h}, aside).Field
+					s.fieldView(c, semantic, look, s.laneRoom(), w-2*s.laneRoom(), h, hidden, fieldAnimate)
+					s.fieldLaneView(c, semantic, look, w, h, hidden, fieldAnimate)
+					s.laneView(c, semantic, w, h, hidden, fieldAnimate)
+					scene := buildStage(w, h, at, s.deskRest(w, h), aside)
+					if at > 0.001 {
+						// The field darkens behind the desk coming up: a veil over it,
+						// so the field is not painted anew each frame of the way.
+						ui.Key(c, "veil", func() {
+							ui.Box(c).Float().Pos(0, 0).Size(ui.Px(w), ui.Px(h)).PassThrough().
+								Bg(semantic.Surface.Background.ScaleAlpha(1 - scene.Field.Shown))
 						})
 					}
+					ui.Key(c, "desk-view", func() {
+						s.deskView(c, semantic, layout, scene, w, h, animate)
+					})
+					components.Floating(c, func() {
+						if len(s.desk.columns) > 0 && s.view > 0.5 {
+							ui.Key(c, "dock", func() {
+								s.dock(c, semantic)
+							})
+						}
+					})
+					s.infoView(c, semantic, animate)
 				})
-				s.infoView(c, semantic, animate)
 			})
 		})
 		if followWait > 0 {

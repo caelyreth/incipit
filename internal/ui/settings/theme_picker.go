@@ -374,8 +374,7 @@ func (s *State) themePickerPanel(
 				return
 			}
 
-			ui.Col(c).W(ui.Pct(1)).MaxH(ui.Px(280*k)).
-				Scroll(ui.ScrollOpts{State: s.themePicker.scroll, Axes: ui.ScrollVertical}).Body(func() {
+			autoScrollArea(c, s.themePicker.scroll, semantic, 280*k, func(c *ui.Ctx) {
 				ui.Col(c).W(ui.Pct(1)).PadEnd(theme.Space12.DIPs(scale)).Gap(theme.Space02.DIPs(scale)).Body(func() {
 					for i, item := range items {
 						s.themePickerOption(c, semantic, pop, dark, item, i == s.themePicker.active, controls, k, animate)

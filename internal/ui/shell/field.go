@@ -189,9 +189,9 @@ type fieldState struct {
 	ranked      []string
 	order       []string
 	chosen      string
-	rowRects    map[string]stageRect
-	drawing     cardPlace
-	shownChosen string
+	rowRects     map[string]stageRect
+	drawingPlace *cardPlace
+	shownChosen  string
 	// shownRows is order as a set, kept to be filled again each frame.
 	shownRows map[string]bool
 	// wordsBefore is the pill's words as the last frame left them, for

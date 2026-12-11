@@ -55,7 +55,7 @@ func (s *State) statsClear(c *ui.Ctx, semantic theme.Theme, size, lineH float32,
 				Family:     theme.UIFontFamily,
 				Size:       size,
 				LineHeight: lineH / max(size, 1),
-			}).Fg(red.WithAlpha(0.8)).NoWrap()
+			}).Fg(red.ScaleAlpha(0.8)).NoWrap()
 			if target >= 1 && away <= 0.5 {
 				lbl.Interactive(ui.Style{}.Fg(red), components.HoverSpring(animate))
 			}

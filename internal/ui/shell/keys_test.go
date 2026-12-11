@@ -183,3 +183,30 @@ func TestAShiftClickTakesTheRunAsTheFieldStands(t *testing.T) {
 		t.Fatalf("Shift-click across the row should take it all, in order: %v, not %v.", row, state.field.picked)
 	}
 }
+
+func TestRowRectsUpdatePerCardAndOnTranslationWithoutResize(t *testing.T) {
+	t.Parallel()
+	state, library, tester := onField(t, 1260, 850)
+	settle(tester)
+	before, ok := state.field.rowRects["sheet:7"]
+	if !ok || before.W <= 0 || before.H <= 0 {
+		t.Fatalf("expected initial rowRect for sheet:7, got %+v ok=%v", before, ok)
+	}
+	// Verify distinct cards do not clobber each other's rowRects with the last card's rect.
+	other, ok := state.field.rowRects["group:2"]
+	if !ok || other.W <= 0 {
+		t.Fatalf("expected initial rowRect for group:2, got %+v ok=%v", other, ok)
+	}
+	if before == other {
+		t.Fatalf("expected distinct rowRects for sheet:7 and group:2, both = %+v", before)
+	}
+	// Add a new sheet in another group / card that shifts positions without resizing existing cards.
+	library.extraSheets = 4
+	library.rev++
+	state.SetFieldQuery("$sort:title")
+	settle(tester)
+	after, ok := state.field.rowRects["sheet:7"]
+	if !ok || after.W <= 0 || after == before {
+		t.Fatalf("expected rowRect for sheet:7 to update after card translation without resize, before=%+v after=%+v ok=%v", before, after, ok)
+	}
+}
