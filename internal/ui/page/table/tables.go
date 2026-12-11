@@ -220,6 +220,9 @@ func (t *Layout) Rows() []float32                     { return t.rows }
 func (t *Layout) Columns() []float32                  { return t.columns }
 func (t *Layout) Natural() []float32                  { return t.natural }
 func (t *Layout) Overflow() float32                   { return t.overflow }
+
+// Header reports whether the first row heads the others.
+func (t *Layout) Header() bool { return t.header }
 func (t *Layout) Scroll() float32                     { return t.scroll }
 func (t *Layout) ColumnGap() text.Rect                { return t.columnGap }
 func (t *Layout) Parts(box text.Rect) []text.Rect     { return t.parts(box) }

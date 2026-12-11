@@ -79,6 +79,9 @@ func (Kind) Lay(lc Layouter, u *Unit, p *present.Presentation, comp *policy.Comp
 		shares[c] = tin.share(c)
 	}
 	t.widths = columnWidths(shape.Columns, width-columnRoom-apart, 2*m.Reach, natural, least, line*readColumn, shares)
+	if m.Fit {
+		fitColumns(t.widths, width)
+	}
 	grid := float32(0)
 	for c := range columns + 1 {
 		for _, g := range tin.lines.goneAfter(1, c-1) {
@@ -340,6 +343,23 @@ func columnWidths(shape []profile.Column, width, reach float32, natural, least [
 		widths[i] = float32(math.Round(float64(edge))) - from
 	}
 	return widths
+}
+
+// fitColumns narrows widths together where their sum still passes width.
+func fitColumns(widths []float32, width float32) {
+	sum := float32(0)
+	for _, w := range widths {
+		sum += w
+	}
+	if sum <= width {
+		return
+	}
+	edge, from := float32(0), float32(0)
+	for i, w := range widths {
+		edge += w * width / sum
+		to := float32(math.Floor(float64(edge) + 0.001))
+		widths[i], from = to-from, to
+	}
 }
 
 // levelled sets the open columns between their bounds low and high at one

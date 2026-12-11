@@ -55,13 +55,20 @@ func TestAPagePrintsWhatItShows(t *testing.T) {
 	}
 	settings := theme.DefaultSettings()
 	settings.Appearance = theme.Daybreak
-	d := Print(e, settings.Semantic(), settings.Prose(), nil, 700)
+	d, flow := Print(e, settings.Semantic(), settings.Prose(), nil, 700, 900)
 	glyphs := d.Recorder.GlyphOutlineCount()
 	if glyphs < 2000 || d.Height < 1000 {
 		t.Fatalf("%d glyphs over %v", glyphs, d.Height)
 	}
+	if len(flow.Marks) == 0 || flow.Marks[0].Title != "The tide" {
+		t.Fatalf("unexpected flow marks: %+v", flow.Marks)
+	}
 	var out bytes.Buffer
-	if _, err := pdf.Write(&out, d, pdf.Options{Title: "The tide"}); err != nil {
+	if _, err := pdf.Write(&out, d, pdf.Options{
+		Title: "The tide",
+		Flow:  flow,
+		Foot:  func(pages int) *pdf.Drawing { return Folios(pages, settings.Semantic(), settings.Prose(), 700) },
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if dir := os.Getenv("INCIPIT_PDF_OUT"); dir != "" {

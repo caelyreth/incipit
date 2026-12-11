@@ -109,7 +109,7 @@ func (a *AppState) pictureAsked(ed *page.Editor, ask profile.PictureAsk) {
 		a.pickPictures(locales.ReplacePicture(), false, func(pictures []page.Incoming) {
 			a.keep(pictures, func(kept []profile.Picture) {
 				if kept[0].Media != "" {
-					ed.Do(profile.ReplacePicture{ID: ask.Figure, Picture: kept[0]}, time.Now())
+					ed.Do(profile.ReplacePicture{ID: ask.Figure, Picture: kept[0]}, time.Time{})
 				}
 			})
 		})

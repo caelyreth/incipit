@@ -60,25 +60,24 @@ func (el *Element) selectionToolsView(c *ui.Ctx, pl *pageLayout, focused bool) {
 	if !cache.valid {
 		return
 	}
-	snapSt := ui.Use(c, func() *ui.State[toolsRenderState] {
-		return ui.NewState(toolsRenderState{})
+	snap := ui.Use(c, func() *toolsRenderState {
+		return &toolsRenderState{}
 	})
-	curSnap := toolsRenderState{
-		r:       cache.r,
-		offset:  el.offset(),
-		viewW:   el.viewport.W,
-		viewH:   el.viewport.H,
-		top:     el.Top,
-		armed:   t.armed,
-		open:    t.open,
-		version: el.Editor.Engine.Version(),
-	}
-	if ok && snapSt.Peek() != curSnap {
-		snapSt.Set(curSnap)
+	if ok {
+		*snap = toolsRenderState{
+			r:       cache.r,
+			offset:  el.offset(),
+			viewW:   el.viewport.W,
+			viewH:   el.viewport.H,
+			top:     el.Top,
+			armed:   t.armed,
+			open:    t.open,
+			version: el.Editor.Engine.Version(),
+		}
 	}
 	animate := el.animate
 	ui.Presence(c, ok, toolsTransition(animate, t.rise), func(c *ui.Ctx, st ui.PresenceState) {
-		cur := snapSt.Get(c)
+		cur := *snap
 		r := cur.r
 		semantic := el.Theme
 		scale := components.UIFontSize(c)

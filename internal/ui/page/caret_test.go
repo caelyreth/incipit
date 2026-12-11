@@ -220,8 +220,8 @@ func TestCaretTracksTypewriterAndScrollGlideWithoutSticking(t *testing.T) {
 	el.Typewriter = true
 	el.wake()
 	tt.StepFrame(16 * time.Millisecond)
-	if !el.caretGliding {
-		t.Fatal("expected caretGliding=true immediately when typewriter scroll glide starts")
+	if !el.caretMoving {
+		t.Fatal("expected caretMoving=true immediately when typewriter scroll glide starts")
 	}
 
 	startScroll := el.scroll
@@ -229,8 +229,8 @@ func TestCaretTracksTypewriterAndScrollGlideWithoutSticking(t *testing.T) {
 	for range 40 {
 		tt.StepFrame(16 * time.Millisecond)
 		if el.scroll != startScroll && el.glide.Moving() {
-			if !el.caretGliding {
-				t.Fatal("caretGliding dropped to false while typewriter glide was still moving")
+			if !el.caretMoving {
+				t.Fatal("caretMoving dropped to false while typewriter glide was still moving")
 			}
 			sawIntermediate = true
 		}
@@ -241,7 +241,7 @@ func TestCaretTracksTypewriterAndScrollGlideWithoutSticking(t *testing.T) {
 
 	// After settling, caret returns cleanly to solid/breathing mode without sticking.
 	tt.Advance(2 * time.Second)
-	if el.caretGliding {
-		t.Fatal("expected caretGliding=false after typewriter glide settled")
+	if el.caretMoving {
+		t.Fatal("expected caretMoving=false after typewriter glide settled")
 	}
 }

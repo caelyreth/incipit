@@ -19,6 +19,7 @@ import (
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 	"github.com/caelyreth/incipit/internal/ui/components"
 	"github.com/caelyreth/incipit/internal/ui/page"
+	"github.com/caelyreth/incipit/internal/ui/pdf"
 	"github.com/caelyreth/incipit/internal/ui/settings"
 	"github.com/caelyreth/incipit/internal/ui/shell"
 	"github.com/caelyreth/incipit/internal/ui/theme"
@@ -57,6 +58,8 @@ type AppState struct {
 	exportDir         string
 	exportFrontMatter bool
 	exportPDF         bool
+	exportPage        pdf.Page
+	exportColors      exportColors
 	// menu is the application menu; recording stands its keys down while
 	// the settings record a shortcut (recordingKey) or the pill takes the
 	// keys pressed (pressingKey).
@@ -344,7 +347,9 @@ func (a *AppState) sheetView(c *ui.Ctx, open shell.Page, frame shell.SheetFrame)
 			}
 			ui.Key(c, el.Editor.View, func() {
 				ui.Box(c).W(ui.Pct(1)).H(ui.Flex(1)).Clip(ui.ClipRect).Body(func() {
-					el.View(c)
+					ui.Boundary(c, func(c *ui.Ctx) {
+						el.View(c)
+					})
 				})
 			})
 		})

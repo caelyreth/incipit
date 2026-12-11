@@ -23,8 +23,8 @@ import (
 	"io"
 	"math"
 	"slices"
-	"sort"
 	"strings"
+	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
@@ -48,6 +48,7 @@ type Drawing struct {
 	Width, Height float32
 	Recorder      *Recorder
 	Cache         *gpu.ImageCache
+	TextSystem    *text.System
 	LookupImage   func(gpu.ImageHandle) (*ImageData, bool)
 }
 
@@ -80,11 +81,17 @@ type Page struct {
 	Width, Height, Margin float32
 }
 
-// A4 is the paper of most of the world, with margins of 2 cm.
-var A4 = Page{Width: 595.28, Height: 841.89, Margin: 56.69}
+// A4 is the paper of most of the world, with margins of 2.5 cm: a line of
+// body text is then some forty Han characters or seventy Latin letters.
+var A4 = Page{Width: 595.28, Height: 841.89, Margin: 70.87}
 
-// Letter is the paper of North America, with margins of 0.75 in.
-var Letter = Page{Width: 612, Height: 792, Margin: 54}
+// Letter is the paper of North America, with margins of an inch.
+var Letter = Page{Width: 612, Height: 792, Margin: 72}
+
+// Text is the room between the margins.
+func (p Page) Text() (width, height float32) {
+	return p.Width - 2*p.Margin, p.Height - 2*p.Margin
+}
 
 // PaperFor is the paper of the region of locale, a BCP 47 tag: Letter in
 // the Americas that use it and the Philippines, A4 everywhere else.
@@ -103,91 +110,151 @@ func PaperFor(locale string) Page {
 	return A4
 }
 
-// Options are what a document is written with.
+// Options are what a document is laid out with.
 type Options struct {
 	Page  Page
 	Title string
+	// Ground is the color the pages are, to their edges; zero or white
+	// leaves them the paper's.
+	Ground ui.Color
+	// Made is when the document is made; zero says nothing of it.
+	Made time.Time
+	// Flow is what the pages are cut by, nil to cut between what is drawn.
+	Flow *Flow
+	// Foot, when set, draws the feet of pages pages, one under another at
+	// the same height, as wide as the drawing: each stands in its page's
+	// bottom margin. It may give nil, for none.
+	Foot func(pages int) *Drawing
 }
 
-// Write writes d as a PDF of pages o.Page, its width fitted between the
-// margins, and says how many pages it took.
-func Write(w io.Writer, d *Drawing, o Options) (pages int, err error) {
+// Layout is a drawing laid out on pages.
+type Layout struct {
+	drawing, foot *Drawing
+	options       Options
+	// pictures are the glyphs drawn as pictures, having no outline.
+	pictures map[glyphKey]glyphPicture
+	// outlines caches glyph paths for reuse between Write and Image.
+	outlines map[glyphKey][]text.PathSeg
+	// scale is a DIP of the drawing in points.
+	scale float32
+	cuts  []cut
+}
+
+// Lay lays d out on pages o.Page, its width fitted between the margins.
+func Lay(d *Drawing, o Options) (*Layout, error) {
 	if o.Page.Width <= 0 {
 		o.Page = A4
 	}
 	if d == nil || d.Recorder == nil || d.Width <= 0 {
-		return 0, fmt.Errorf("pdf: nothing drawn")
+		return nil, fmt.Errorf("pdf: nothing drawn")
 	}
-	scale := (o.Page.Width - 2*o.Page.Margin) / d.Width
-	tall := (o.Page.Height - 2*o.Page.Margin) / scale
-	doc := newDocument(o.Title)
-	for _, cut := range pagesOf(d, tall) {
-		doc.page(d, cut, scale, o.Page)
+	width, height := o.Page.Text()
+	l := &Layout{
+		drawing:  d,
+		options:  o,
+		scale:    width / d.Width,
+		outlines: map[glyphKey][]text.PathSeg{},
 	}
-	return len(doc.pages), doc.write(w)
+	if tall := height / l.scale; o.Flow != nil {
+		l.cuts = o.Flow.cuts(tall)
+	} else {
+		l.cuts = cutsOf(d, tall)
+	}
+	if o.Foot != nil {
+		l.foot = o.Foot(len(l.cuts))
+	}
+	l.picture(d)
+	l.picture(l.foot)
+	return l, nil
+}
+
+// Pages is how many pages the layout takes.
+func (l *Layout) Pages() int { return len(l.cuts) }
+
+// Paper is what the pages are on.
+func (l *Layout) Paper() Page { return l.options.Page }
+
+// part is a stretch of a drawing as a page shows it: the stretch, and
+// where on the paper its top left stands, in points from the paper's.
+type part struct {
+	drawing *Drawing
+	span
+	x, y, scale float32
+}
+
+// parts are what page i shows.
+func (l *Layout) parts(i int) []part {
+	paper := l.options.Page
+	var out []part
+	for _, s := range l.cuts[i].slices() {
+		out = append(out, part{l.drawing, s.span, paper.Margin, paper.Margin + s.at*l.scale, l.scale})
+	}
+	if f := l.foot; f != nil && f.Width > 0 && f.Recorder != nil {
+		h := f.Height / float32(len(l.cuts))
+		scale := (paper.Width - 2*paper.Margin) / f.Width
+		out = append(out, part{f, span{h * float32(i), h * float32(i+1)}, paper.Margin,
+			paper.Height - paper.Margin/2 - h*scale/2, scale})
+	}
+	return out
+}
+
+// shown are the ops of p's drawing that draw in its stretch.
+func (p part) shown() []RecordOp {
+	if p.drawing == nil || p.drawing.Recorder == nil {
+		return nil
+	}
+	var out []RecordOp
+	for _, op := range p.drawing.Recorder.Ops() {
+		if op.State.Clip.HasClip {
+			cr := op.State.Clip.Rect
+			if float32(cr.Y) >= p.bottom || float32(cr.Y+cr.H) <= p.top {
+				continue
+			}
+		}
+		if b, ok := bounds(op); ok && b.Y < p.bottom && b.Y+b.H > p.top {
+			out = append(out, op)
+		}
+	}
+	return out
+}
+
+// outline returns a glyph's vector path, caching lookups.
+func (l *Layout) outline(f *text.Font, id uint32) []text.PathSeg {
+	if f == nil {
+		return nil
+	}
+	k := glyphKey{f, id}
+	if segs, ok := l.outlines[k]; ok {
+		return segs
+	}
+	segs := text.GlyphPath(f, id)
+	l.outlines[k] = segs
+	return segs
+}
+
+// Write writes d as a PDF laid out with o, and says how many pages it took.
+func Write(w io.Writer, d *Drawing, o Options) (pages int, err error) {
+	l, err := Lay(d, o)
+	if err != nil {
+		return 0, err
+	}
+	return l.Pages(), l.Write(w)
+}
+
+// Write writes the pages as a PDF.
+func (l *Layout) Write(w io.Writer) error {
+	doc := newDocument(l)
+	for i := range l.cuts {
+		doc.page(l.parts(i))
+	}
+	doc.outline()
+	return doc.write(w)
 }
 
 // span is a stretch of the drawing's height, in DIPs.
 type span struct{ top, bottom float32 }
 
-// pagesOf cuts the drawing into stretches at most tall DIPs high, each
-// ending between lines: the lowest place in its last half that no line
-// of text, picture or small mark stands across, else where it is full.
-func pagesOf(d *Drawing, tall float32) []span {
-	var keep []span
-	end := float32(0)
-	if d != nil && d.Recorder != nil {
-		for _, op := range d.Recorder.Ops() {
-			b, ok := bounds(op)
-			if !ok {
-				continue
-			}
-			end = max(end, b.Y+b.H)
-			switch op.Kind {
-			case OpText, OpImage, OpFillPath, OpStrokePath:
-			case OpFillRect:
-				if b.H > 24 {
-					continue // a panel or a bar, which may run on
-				}
-			default:
-				continue
-			}
-			if b.H < tall {
-				keep = append(keep, span{b.Y, b.Y + b.H})
-			}
-		}
-	}
-	sort.Slice(keep, func(i, j int) bool { return keep[i].top < keep[j].top })
-	crosses := func(y float32) bool {
-		for _, k := range keep {
-			if k.top >= y {
-				return false
-			}
-			if k.bottom > y {
-				return true
-			}
-		}
-		return false
-	}
-	var out []span
-	for top := float32(0); top < end-0.5; {
-		bottom := top + tall
-		if bottom < end {
-			for y := bottom; y > top+tall/2; y-- {
-				if !crosses(y) {
-					bottom = y
-					break
-				}
-			}
-		}
-		out = append(out, span{top, min(bottom, end)})
-		top = bottom
-	}
-	if len(out) == 0 {
-		out = append(out, span{0, tall})
-	}
-	return out
-}
+func (s span) tall() float32 { return s.bottom - s.top }
 
 type rectF struct {
 	X, Y, W, H float32
@@ -265,18 +332,19 @@ func bounds(op RecordOp) (rectF, bool) {
 // document is a PDF being made: its objects, numbered from 1, and what
 // its pages share.
 type document struct {
-	objects [][]byte
-	pages   []int
-	title   string
-	fonts   map[*text.Font]*fontSet
-	order   []*fontSet
-	images  map[uint64]int
-	alphas  map[uint8]string
+	objects   [][]byte
+	pages     []int
+	layout    *Layout
+	bookmarks int
+	fonts     map[*text.Font]*fontSet
+	order     []*fontSet
+	images    map[uint64]int
+	alphas    map[uint8]string
 }
 
-func newDocument(title string) *document {
+func newDocument(l *Layout) *document {
 	d := &document{
-		title:  title,
+		layout: l,
 		fonts:  map[*text.Font]*fontSet{},
 		images: map[uint64]int{},
 		alphas: map[uint8]string{},
@@ -449,8 +517,14 @@ func (c *content) color(d *document, col ui.Color) {
 	}
 }
 
-func num(v float32) string {
-	s := fmt.Sprintf("%.3f", v)
+func num(v float32) string { return decimal(v, 3) }
+
+// fine is a scale, which a long drawing's heights are multiplied by: what
+// num rounds off one would show far down it.
+func fine(v float32) string { return decimal(v, 8) }
+
+func decimal(v float32, places int) string {
+	s := fmt.Sprintf("%.*f", places, v)
 	s = strings.TrimRight(strings.TrimRight(s, "0"), ".")
 	if s == "-0" || s == "" {
 		return "0"
@@ -458,51 +532,67 @@ func num(v float32) string {
 	return s
 }
 
-// page adds the page showing the stretch cut of the drawing.
-func (d *document) page(dr *Drawing, cut span, scale float32, paper Page) {
+func isWhite(col ui.Color) bool {
+	r, g, b, a := colorChannels(col)
+	return r == 255 && g == 255 && b == 255 && a == 255
+}
+
+// page adds the page showing parts.
+func (d *document) page(parts []part) {
+	paper := d.layout.options.Page
 	c := &content{alpha: 255, images: map[string]int{}}
-	// Points from the paper's bottom left, y up, to DIPs from the cut's
-	// top, y down.
-	c.f("%s 0 0 %s %s %s cm\n", num(scale), num(-scale), num(paper.Margin), num(paper.Height-paper.Margin+scale*cut.top))
-	c.f("0 %s %s %s re W n\n", num(cut.top), num(dr.Width), num(cut.bottom-cut.top))
 	fonts := map[string]bool{}
-	rec := dr.Recorder
-	for _, op := range rec.Ops() {
-		b, ok := bounds(op)
-		if !ok || b.Y > cut.bottom || b.Y+b.H < cut.top {
-			continue
-		}
-		hasClip := op.State.Clip.HasClip
-		hasXform := op.State.Transform != scene.IdentityTransform()
-		if hasClip || hasXform {
-			c.save()
-			if hasClip {
-				cr := op.State.Clip.Rect
-				roundRect(c, rectF{X: float32(cr.X), Y: float32(cr.Y), W: float32(cr.W), H: float32(cr.H)}, op.State.Clip.Radii)
-				c.b.WriteString("W n\n")
+	if ground := d.layout.options.Ground; ground.A > 0 && !isWhite(ground) {
+		c.save()
+		c.color(d, ground)
+		c.f("0 0 %s %s re f\n", num(paper.Width), num(paper.Height))
+		c.restore()
+	}
+	for _, p := range parts {
+		c.save()
+		// Points from the paper's bottom left, y up, to DIPs from the
+		// drawing's top left, y down.
+		c.f("%s 0 0 %s %s %s cm\n", fine(p.scale), fine(-p.scale), num(p.x), num(paper.Height-p.y+p.scale*p.top))
+		c.f("0 %s %s %s re W n\n", num(p.top), num(p.drawing.Width), num(p.bottom-p.top))
+		depth := len(c.stack)
+		for _, op := range p.shown() {
+			hasClip := op.State.Clip.HasClip
+			hasXform := op.State.Transform != scene.IdentityTransform()
+			if hasClip || hasXform {
+				c.save()
+				if hasClip {
+					cr := op.State.Clip.Rect
+					roundRect(c, rectF{X: float32(cr.X), Y: float32(cr.Y), W: float32(cr.W), H: float32(cr.H)}, op.State.Clip.Radii)
+					c.b.WriteString("W n\n")
+				}
+				if hasXform {
+					c.transform(op.State.Transform)
+				}
 			}
-			if hasXform {
-				c.transform(op.State.Transform)
+			switch op.Kind {
+			case OpFillRect:
+				d.drawFill(c, op)
+			case OpBorder:
+				d.drawBorder(c, op)
+			case OpFillPath, OpStrokePath:
+				d.drawPath(c, op)
+			case OpImage:
+				imgScale := p.scale
+				if hasXform {
+					t := op.State.Transform
+					imgScale *= float32(math.Hypot(float64(t[0]), float64(t[1])))
+				}
+				d.drawImage(c, p.drawing, op, imgScale)
+			case OpText:
+				d.drawText(c, op, p.scale, fonts)
+			}
+			if hasClip || hasXform {
+				c.restore()
 			}
 		}
-		switch op.Kind {
-		case OpFillRect:
-			d.drawFill(c, op)
-		case OpBorder:
-			d.drawBorder(c, op)
-		case OpFillPath, OpStrokePath:
-			d.drawPath(c, op)
-		case OpImage:
-			d.drawImage(c, dr, op, scale)
-		case OpText:
-			d.drawText(c, op, fonts)
-		}
-		if hasClip || hasXform {
+		for len(c.stack) >= depth {
 			c.restore()
 		}
-	}
-	for len(c.stack) > 0 {
-		c.restore()
 	}
 	contents := d.stream("", []byte(c.b.String()))
 	var res strings.Builder
@@ -552,7 +642,7 @@ func sortedKeys[V any](m map[string]V) []string {
 
 func (c *content) transform(t scene.Transform2D) {
 	if t != scene.IdentityTransform() {
-		c.f("%s %s %s %s %s %s cm\n", num(t[0]), num(t[1]), num(t[2]), num(t[3]), num(t[4]), num(t[5]))
+		c.f("%s %s %s %s %s %s cm\n", fine(t[0]), fine(t[1]), fine(t[2]), fine(t[3]), num(t[4]), num(t[5]))
 	}
 }
 
@@ -686,14 +776,20 @@ func (d *document) drawPath(c *content, op RecordOp) {
 	}
 }
 
-func (d *document) drawText(c *content, op RecordOp, fonts map[string]bool) {
+func (d *document) drawText(c *content, op RecordOp, scale float32, fonts map[string]bool) {
 	lay := op.TextLayout
 	if lay == nil || len(lay.Lines) == 0 {
 		return
 	}
+	type placedPic struct {
+		pic   glyphPicture
+		gx    float32
+		gy    float32
+		alpha uint8
+	}
+	var pics []placedPic
 	c.b.WriteString("BT\n")
 	current := ""
-	spans := op.TextColorSpans
 	for li := range lay.Lines {
 		line := &lay.Lines[li]
 		for gi := range line.Glyphs {
@@ -702,27 +798,16 @@ func (d *document) drawText(c *content, op RecordOp, fonts map[string]bool) {
 				continue
 			}
 			cl := line.GlyphCluster(g)
-			txt := ""
-			if cl >= 0 && cl < len(lay.Runes) && g.Runes > 0 {
-				end := min(cl+g.Runes, len(lay.Runes))
-				txt = string(lay.Runes[cl:end])
-			}
-			col := op.Color
-			for _, sp := range spans {
-				if cl >= sp.Start && cl < sp.End {
-					col = sp.Color
-					break
-				}
-				if sp.Start > cl {
-					break
-				}
-			}
+			txt := glyphText(lay, line, g)
+			col := glyphColor(op, cl)
 			if col.A <= 0 {
 				continue
 			}
 			name, code := d.glyph(g.Font, g.ID, g.Advance, txt)
 			if name != current {
-				c.f("/%s 1 Tf\n", name)
+				// At its size, its glyphs drawn at it (setFont): a reader tells a
+				// space from a kern by it.
+				c.f("/%s %s Tf\n", name, num(emOf(g.Font)))
 				current = name
 				fonts[name] = true
 			}
@@ -732,9 +817,18 @@ func (d *document) drawText(c *content, op RecordOp, fonts map[string]bool) {
 			// The text space upright, y up as text is, its origin on the
 			// glyph's baseline.
 			c.f("1 0 0 -1 %s %s Tm <%02x> Tj\n", num(gx), num(gy), code)
+			if pic, ok := d.layout.pictures[glyphKey{g.Font, g.ID}]; ok {
+				_, _, _, a := colorChannels(col)
+				pics = append(pics, placedPic{pic: pic, gx: gx, gy: gy, alpha: a})
+			}
 		}
 	}
 	c.b.WriteString("ET\n")
+	// A glyph that is a picture is drawn over its place in the text, where
+	// the blank one it is there spells it.
+	for _, pp := range pics {
+		d.drawImageData(c, pp.pic.data, geom.RectF{}, pp.pic.rectAt(pp.gx, pp.gy), pp.alpha, scale)
+	}
 }
 
 // drawImage draws a picture, its pixels kept no finer than print needs:
@@ -745,10 +839,26 @@ func (d *document) drawImage(c *content, dr *Drawing, op RecordOp, scale float32
 		return
 	}
 	src := geom.RectF{X: op.UV.X * float64(img.W), Y: op.UV.Y * float64(img.H), W: op.UV.W * float64(img.W), H: op.UV.H * float64(img.H)}
+	r := rectF{X: float32(op.Rect.X), Y: float32(op.Rect.Y), W: float32(op.Rect.W), H: float32(op.Rect.H)}
+	_, _, _, ac := colorChannels(op.Color)
+	if op.Radii != [4]float32{} {
+		c.save()
+		roundRect(c, r, op.Radii)
+		c.b.WriteString("W n\n")
+		d.drawImageData(c, img, src, r, ac, scale)
+		c.restore()
+		return
+	}
+	d.drawImageData(c, img, src, r, ac, scale)
+}
+
+func (d *document) drawImageData(c *content, img *ImageData, src geom.RectF, r rectF, ac uint8, scale float32) {
+	if img == nil || img.W <= 0 || img.H <= 0 || ac == 0 {
+		return
+	}
 	if src.W <= 0 || src.H <= 0 {
 		src = geom.RectF{W: float64(img.W), H: float64(img.H)}
 	}
-	r := rectF{X: float32(op.Rect.X), Y: float32(op.Rect.Y), W: float32(op.Rect.W), H: float32(op.Rect.H)}
 	n, ok := d.images[img.ID]
 	if !ok {
 		n = d.addImage(img, max(r.W, r.H)*scale*300/72)
@@ -757,7 +867,6 @@ func (d *document) drawImage(c *content, dr *Drawing, op RecordOp, scale float32
 	name := fmt.Sprintf("I%d", n)
 	c.images[name] = n
 	c.save()
-	_, _, _, ac := colorChannels(op.Color)
 	if ac < 255 {
 		c.f("/%s gs\n", d.alpha(ac))
 	}
@@ -862,9 +971,17 @@ func (d *document) write(w io.Writer) error {
 	for i, p := range d.pages {
 		kids[i] = ref(p)
 	}
-	d.set(1, "<< /Type /Catalog /Pages 2 0 R >>")
+	catalog := "<< /Type /Catalog /Pages 2 0 R"
+	if d.bookmarks != 0 {
+		catalog += " /Outlines " + ref(d.bookmarks)
+	}
+	if d.layout.options.Title != "" {
+		// A reader's window is named by the title, not the file.
+		catalog += " /ViewerPreferences << /DisplayDocTitle true >>"
+	}
+	d.set(1, catalog+" >>")
 	d.set(2, fmt.Sprintf("<< /Type /Pages /Kids [%s] /Count %d >>", strings.Join(kids, " "), len(d.pages)))
-	info := d.add(fmt.Sprintf("<< /Title %s /Producer (Incipit) >>", textString(d.title)))
+	info := d.add(fmt.Sprintf("<< /Title %s /Creator (Incipit) /Producer (Incipit)%s >>", textString(d.layout.options.Title), dates(d.layout.options.Made)))
 
 	var out bytes.Buffer
 	out.WriteString("%PDF-1.7\n%\xe2\xe3\xcf\xd3\n")
@@ -902,7 +1019,7 @@ func (d *document) setFont(font *text.Font, sub *subFont) {
 	minX, minY, maxX, maxY := float32(0), float32(0), float32(0), float32(0)
 	for i, id := range sub.glyphs {
 		c := &content{}
-		segs := text.GlyphPath(font, id)
+		segs := d.layout.outline(font, id)
 		gx0, gy0, gx1, gy1 := float32(0), float32(0), float32(0), float32(0)
 		if len(segs) > 0 {
 			first := true
@@ -941,8 +1058,16 @@ func (d *document) setFont(font *text.Font, sub *subFont) {
 	}
 	widths := strings.Join(ws, " ")
 	cmap := d.stream("", []byte(toUnicode(sub)))
-	d.set(sub.obj, fmt.Sprintf("<< /Type /Font /Subtype /Type3 /FontBBox [%s %s %s %s] /FontMatrix [1 0 0 1 0 0] /CharProcs <<%s >> /Encoding << /Type /Encoding /Differences [1%s] >> /FirstChar 1 /LastChar %d /Widths [%s] /ToUnicode %s /Resources << >> >>",
-		num(minX), num(minY), num(maxX), num(maxY), procs.String(), diffs.String(), len(sub.glyphs), widths, ref(cmap)))
+	d.set(sub.obj, fmt.Sprintf("<< /Type /Font /Subtype /Type3 /FontBBox [%s %s %s %s] /FontMatrix [%s 0 0 %s 0 0] /CharProcs <<%s >> /Encoding << /Type /Encoding /Differences [1%s] >> /FirstChar 1 /LastChar %d /Widths [%s] /ToUnicode %s /Resources << >> >>",
+		num(minX), num(minY), num(maxX), num(maxY), fine(1/emOf(font)), fine(1/emOf(font)), procs.String(), diffs.String(), len(sub.glyphs), widths, ref(cmap)))
+}
+
+// emOf is a font's size as the PDF sets it, in DIPs.
+func emOf(f *text.Font) float32 {
+	if f == nil || f.Size <= 1 {
+		return 1
+	}
+	return f.Size
 }
 
 // toUnicode is the CMap mapping each of sub's codes to the text its glyph
@@ -993,4 +1118,91 @@ func textString(s string) string {
 	}
 	b.WriteString(">")
 	return b.String()
+}
+
+// dates are the entries of when the document was made.
+func dates(at time.Time) string {
+	if at.IsZero() {
+		return ""
+	}
+	at = at.UTC()
+	date := at.Format("(D:20060102150405Z)")
+	return " /CreationDate " + date + " /ModDate " + date
+}
+
+// bookmark is a heading in a reader's outline, and those under it.
+type bookmark struct {
+	Mark
+	obj  int
+	kids []*bookmark
+}
+
+// outline adds the outline a reader navigates by: the flow's headings,
+// each under the last one of a lesser level, going to where it stands.
+func (d *document) outline() {
+	l := d.layout
+	if l.options.Flow == nil || len(l.options.Flow.Marks) == 0 {
+		return
+	}
+	root := &bookmark{}
+	path := []*bookmark{root}
+	for _, m := range l.options.Flow.Marks {
+		if strings.TrimSpace(m.Title) == "" {
+			continue
+		}
+		for len(path) > 1 && path[len(path)-1].Level >= m.Level {
+			path = path[:len(path)-1]
+		}
+		b := &bookmark{Mark: m, obj: d.reserve()}
+		under := path[len(path)-1]
+		under.kids = append(under.kids, b)
+		path = append(path, b)
+	}
+	if len(root.kids) == 0 {
+		return
+	}
+	root.obj = d.reserve()
+	d.bookmarks = root.obj
+	d.set(root.obj, fmt.Sprintf("<< /Type /Outlines%s >>", d.under(root)))
+}
+
+// under writes b's kids, and is the entries that name them.
+func (d *document) under(b *bookmark) string {
+	if len(b.kids) == 0 {
+		return ""
+	}
+	for i, k := range b.kids {
+		links := ""
+		if i > 0 {
+			links += " /Prev " + ref(b.kids[i-1].obj)
+		}
+		if i+1 < len(b.kids) {
+			links += " /Next " + ref(b.kids[i+1].obj)
+		}
+		page, y := d.layout.placeOf(k.Y)
+		d.set(k.obj, fmt.Sprintf("<< /Title %s /Parent %s%s%s /Dest [%s /XYZ null %s null] >>",
+			textString(strings.TrimSpace(k.Title)), ref(b.obj), links, d.under(k), ref(d.pages[page]), num(y)))
+	}
+	return fmt.Sprintf(" /First %s /Last %s /Count %d", ref(b.kids[0].obj), ref(b.kids[len(b.kids)-1].obj), b.count())
+}
+
+// count is how many bookmarks are under b, at any depth.
+func (b *bookmark) count() int {
+	n := len(b.kids)
+	for _, k := range b.kids {
+		n += k.count()
+	}
+	return n
+}
+
+// placeOf is where a height of the drawing stands: its page, and how far
+// up it, in points.
+func (l *Layout) placeOf(y float32) (page int, up float32) {
+	for i, c := range l.cuts {
+		if y < c.body.bottom || i == len(l.cuts)-1 {
+			at := max(y-c.body.top, 0) + c.head.tall()
+			return i, l.options.Page.Height - l.options.Page.Margin - at*l.scale
+		}
+	}
+	return 0, l.options.Page.Height
 }

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/ekesti/etch"
 	"github.com/ekesti/etch/sys/dialog"
@@ -61,6 +62,9 @@ type exportJob struct {
 	writeErr error
 	// pictures are the previews of pictures, read as they are shown.
 	pictures *page.Pictures
+	// pages previews the pages of the PDF at the path pagesOf.
+	pages   *pagePreview
+	pagesOf string
 }
 
 // exportPreviewSide is the longest side a picture's preview is read at.
@@ -82,6 +86,10 @@ func (a *AppState) Export(id string) {
 	job.dir = a.exportDir
 	if job.dir == "" || !isDir(job.dir) {
 		job.dir = defaultExportDir()
+	}
+	if a.exportPage.Width <= 0 && a.running {
+		// The region is the system's, known once the app runs.
+		a.exportPage = pdf.PaperFor(locale.Region().Locale)
 	}
 	a.exporting = job
 	a.openExportWindow()
@@ -194,6 +202,7 @@ func (a *AppState) planExport() {
 	job.planned++
 	planned, dir := job.planned, job.dir
 	job.plan, job.planErr = nil, nil
+	job.dropPages()
 	pictures, typeset := a.exportPictures(), a.exportTypeset()
 	go func() {
 		var plan export.Plan
@@ -241,38 +250,113 @@ func firstSheet(p export.Plan) string {
 // printBody is the size, in points, body text prints at.
 const printBody = 11
 
-// exportTypeset is how an export makes a sheet a PDF, nil for Markdown:
-// laid out as its page shows it by day, the marks' signs not drawn, on
-// the paper of the reader's region, its body text at printBody.
+// exportTypeset is how an export makes a sheet a PDF, nil for Markdown.
 func (a *AppState) exportTypeset() export.Typeset {
 	if !a.exportPDF {
 		return nil
 	}
+	lay := a.exportLayout()
+	return func(snap *doc.Snapshot, title string) ([]byte, int, error) {
+		l, err := lay(snap, title)
+		if err != nil {
+			return nil, 0, err
+		}
+		var out bytes.Buffer
+		err = l.Write(&out)
+		return out.Bytes(), l.Pages(), err
+	}
+}
+
+// sheetLayout lays a sheet out on pages: what a PDF is written from, and
+// its preview drawn from.
+type sheetLayout func(snap *doc.Snapshot, title string) (*pdf.Layout, error)
+
+// exportColors are the colors a PDF is in.
+type exportColors uint8
+
+const (
+	// colorsPrint is dark ink on white paper, whatever the theme.
+	colorsPrint exportColors = iota
+	// colorsLight and colorsDark are the light and the dark theme chosen in
+	// the settings, on their own page, to be read on a screen.
+	colorsLight
+	colorsDark
+)
+
+// exportLook is the theme a PDF's pages are drawn in, its page their ground.
+func (a *AppState) exportLook() theme.Theme {
+	if a.exportColors == colorsPrint {
+		return page.Inked(a.Shell.Settings.WithPalette(themes.DefaultLight()).Semantic())
+	}
+	values, dark := a.Product.Appearance, a.exportColors == colorsDark
+	id := values.ResolvedLightTheme()
+	if dark {
+		id = values.ResolvedDarkTheme()
+	}
+	return a.Shell.Settings.WithPalette(themes.Resolve(a.themes.entries, id, dark).Palette).Semantic()
+}
+
+// exportLayout is how a sheet is laid out on pages: as it reads
+// (page.Print), in the colors and on the paper chosen, its body text at
+// printBody. It may be run off the UI thread.
+func (a *AppState) exportLayout() sheetLayout {
 	prog, err := a.Product.PrintProgram()
 	if err != nil {
-		return func(*doc.Snapshot, string) ([]byte, int, error) { return nil, 0, err }
+		return func(*doc.Snapshot, string) (*pdf.Layout, error) { return nil, err }
 	}
-	look := a.Shell.Settings.WithPalette(themes.DefaultLight())
-	colors, prose := look.Semantic(), look.Prose()
-	// The region is the system's, known once the app runs.
-	paper := pdf.A4
-	if a.running {
-		paper = pdf.PaperFor(locale.Region().Locale)
-	}
-	width := (paper.Width - 2*paper.Margin) * prose.FontSize / printBody
+	colors, prose := a.exportLook(), a.Shell.Settings.Prose()
+	paper := a.exportPaper()
+	width, tall := paper.Text()
+	width, tall = width*prose.FontSize/printBody, tall*prose.FontSize/printBody
 	read := a.readPicture
-	return func(snap *doc.Snapshot, title string) ([]byte, int, error) {
+	return func(snap *doc.Snapshot, title string) (*pdf.Layout, error) {
 		if snap == nil {
 			var err error
 			if snap, err = profile.EmptyPage(1, 1, doc.NewInterner()); err != nil {
-				return nil, 0, err
+				return nil, err
 			}
 		}
-		d := page.Print(engine.New(snap, prog, engine.Options{}), colors, prose, &page.Pictures{Read: read}, width)
-		var out bytes.Buffer
-		pages, err := pdf.Write(&out, d, pdf.Options{Page: paper, Title: title})
-		return out.Bytes(), pages, err
+		d, flow := page.Print(engine.New(snap, prog, engine.Options{}), colors, prose, &page.Pictures{Read: read}, width, tall)
+		return pdf.Lay(d, pdf.Options{
+			Page:   paper,
+			Title:  title,
+			Ground: colors.Surface.Page,
+			Made:   time.Now(),
+			Flow:   flow,
+			Foot:   func(pages int) *pdf.Drawing { return page.Folios(pages, colors, prose, width) },
+		})
 	}
+}
+
+// exportPaper is the paper a PDF is laid out on: the one last chosen this
+// session, which an export starts as the reader's region's.
+func (a *AppState) exportPaper() pdf.Page {
+	if a.exportPage.Width > 0 {
+		return a.exportPage
+	}
+	return pdf.A4
+}
+
+// setExportPaper lays PDFs out on paper, for this export and those after
+// it this session.
+func (a *AppState) setExportPaper(paper pdf.Page) {
+	if a.exportPaper() == paper || a.exporting != nil && a.exporting.writing {
+		return
+	}
+	a.exportPage = paper
+	a.planExport()
+	a.invalidateExport()
+}
+
+// setExportColors has PDFs in colors, for this export and those after it
+// this session.
+func (a *AppState) setExportColors(colors exportColors) {
+	if a.exportColors == colors || a.exporting != nil && a.exporting.writing {
+		return
+	}
+	a.exportColors = colors
+	a.planExport()
+	a.invalidateExport()
 }
 
 // setExportPDF writes the export as PDF or as Markdown, planned anew.
@@ -346,9 +430,9 @@ func (a *AppState) openExportWindow() {
 	window := etch.NewWindow(etch.WindowOptions{
 		Title:           locales.ExportTitle(a.exporting.name),
 		Width:           int(880 * scale),
-		Height:          int(640 * scale),
+		Height:          int(720 * scale),
 		MinWidth:        int(720 * scale),
-		MinHeight:       int(520 * scale),
+		MinHeight:       int(600 * scale),
 		Parent:          a.mainWindow,
 		Modal:           true,
 		Content:         view.Content(),
@@ -361,6 +445,9 @@ func (a *AppState) openExportWindow() {
 		}
 	})
 	window.OnClosed(func() {
+		if a.exporting != nil {
+			a.exporting.dropPages()
+		}
 		a.exporting, a.exportWindow, a.exportUI = nil, nil, nil
 		a.syncMenu()
 	})

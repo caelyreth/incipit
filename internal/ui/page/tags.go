@@ -339,7 +339,7 @@ func (el *Element) tagPickerView(c *ui.Ctx, focused bool) {
 				var btn ui.Handle
 				ui.Key(c, key, func() {
 					btn = kitctrl.Button(c, func() {
-						el.pickTag(i, time.Now())
+						el.pickTag(i, el.eventTime())
 						el.Focus()
 						el.wake()
 					}, kitctrl.ButtonOpts{

@@ -181,6 +181,8 @@ func shapeRichText(sys *text.System, spans []textSpan, base text.Style, shape ta
 		Align:        shape.Align,
 		NoBreakWords: shape.NoBreakWords,
 		KeepSpaces:   true,
+		Justify:      shape.Justify,
+		Balance:      shape.Balance,
 	}
 	if len(tspans) > 0 && runePos > 0 {
 		params.Spans = text.EncodeSpans(tspans)

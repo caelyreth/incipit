@@ -12,7 +12,7 @@ import (
 var catalogLanguages = []string{"en", "ja", "zh-Hans", "zh-Hant"}
 
 func init() {
-	i18n.RegisterCatalog("locales", "en", catalogLanguages, 998)
+	i18n.RegisterCatalog("locales", "en", catalogLanguages, 1005)
 }
 
 // Languages returns the catalog's supported languages in priority order.
@@ -720,6 +720,12 @@ var msgTblExportFrontMatter = [4]string{"Front Matter", "フロントマター",
 var msgTblExportFrontMatterNote = [4]string{"Each sheet’s title, dates and tags as YAML at the head of its file, as Obsidian and static site generators read them.", "各シートのタイトル、日付、タグを YAML としてファイルの先頭に書き出します。Obsidian や静的サイトジェネレータで読み込めます。", "在每个文件开头以 YAML 写入文稿的标题、日期和标签，可供 Obsidian 和静态网站生成器读取。", "在每個檔案開頭以 YAML 寫入文稿的標題、日期與標籤，可供 Obsidian 和靜態網站產生器讀取。"}
 var msgTblExportFormat = [4]string{"Format", "フォーマット", "格式", "格式"}
 var msgTblExportFormatNote = [4]string{"Markdown keeps the words to edit elsewhere; PDF keeps each sheet as it reads, to share or print.", "Markdown は他でも編集できるテキストとして、PDF は共有や印刷向けに組まれた姿のまま書き出します。", "Markdown 保留纯文本结构，便于在其他工具中编辑；PDF 保留每页的原有版式，适合分享或打印。", "Markdown 保留文字結構，方便於其他工具編輯；PDF 保留每頁的原有版式，適合分享或列印。"}
+var msgTblExportColors = [4]string{"Colors", "配色", "配色", "配色"}
+var msgTblExportColorsNote = [4]string{"Print is dark ink on white paper. Light and Dark are the themes you chose, to read on a screen.", "印刷は白い紙に濃いインク。ライトとダークは選択中のテーマの配色で、画面で読むのに向いています。", "“打印”为白纸深墨；“浅色”和“深色”沿用你选择的主题，适合在屏幕上阅读。", "「列印」為白紙深墨；「淺色」和「深色」沿用你選擇的主題，適合在螢幕上閱讀。"}
+var msgTblExportColorsPrint = [4]string{"Print", "印刷", "打印", "列印"}
+var msgTblExportPaper = [4]string{"Paper", "用紙", "纸张", "紙張"}
+var msgTblPaperA4 = [4]string{"A4", "A4", "A4", "A4"}
+var msgTblPaperLetter = [4]string{"US Letter", "US レター", "US Letter", "US Letter"}
 var msgTblMarkdown = [4]string{"Markdown", "Markdown", "Markdown", "Markdown"}
 var msgTblPdf = [4]string{"PDF", "PDF", "PDF", "PDF"}
 var msgTblExportEmptyFile = [4]string{"This file is empty.", "このファイルは空です。", "此文件为空。", "此檔案是空的。"}
@@ -12412,6 +12418,98 @@ func ExportFormatNoteText() i18n.Text {
 	return i18n.Dynamic(func(_loc string) string { return In(_loc).ExportFormatNote() })
 }
 
+// ExportColors returns "Colors".
+// Export option: the colors a PDF's pages are in
+func ExportColors() string                 { return In(i18n.Locale()).ExportColors() }
+func (msgs Messages) ExportColors() string { return catalogStatic(msgs.locale, &msgTblExportColors) }
+func ExportColorsText() i18n.Text {
+	return i18n.Dynamic(func(_loc string) string { return In(_loc).ExportColors() })
+}
+
+// ExportColorsNote returns "Print is dark ink on white paper. Light and Dark are the themes you chose, to read on a screen.".
+// Description under the colors choice; Light and Dark are themeLight and themeDark, Print is exportColorsPrint
+func ExportColorsNote() string { return In(i18n.Locale()).ExportColorsNote() }
+func (msgs Messages) ExportColorsNote() string {
+	return catalogStatic(msgs.locale, &msgTblExportColorsNote)
+}
+func ExportColorsNoteText() i18n.Text {
+	return i18n.Dynamic(func(_loc string) string { return In(_loc).ExportColorsNote() })
+}
+
+// ExportColorsPrint returns "Print".
+// Colors choice: dark ink on white paper, for printing
+func ExportColorsPrint() string { return In(i18n.Locale()).ExportColorsPrint() }
+func (msgs Messages) ExportColorsPrint() string {
+	return catalogStatic(msgs.locale, &msgTblExportColorsPrint)
+}
+func ExportColorsPrintText() i18n.Text {
+	return i18n.Dynamic(func(_loc string) string { return In(_loc).ExportColorsPrint() })
+}
+
+// ExportPaper returns "Paper".
+// Export option: the paper size a PDF is laid out on
+func ExportPaper() string                 { return In(i18n.Locale()).ExportPaper() }
+func (msgs Messages) ExportPaper() string { return catalogStatic(msgs.locale, &msgTblExportPaper) }
+func ExportPaperText() i18n.Text {
+	return i18n.Dynamic(func(_loc string) string { return In(_loc).ExportPaper() })
+}
+
+// PaperA4 returns "A4".
+// The A4 paper size
+func PaperA4() string                 { return In(i18n.Locale()).PaperA4() }
+func (msgs Messages) PaperA4() string { return catalogStatic(msgs.locale, &msgTblPaperA4) }
+func PaperA4Text() i18n.Text {
+	return i18n.Dynamic(func(_loc string) string { return In(_loc).PaperA4() })
+}
+
+// PaperLetter returns "US Letter".
+// The US Letter paper size
+func PaperLetter() string                 { return In(i18n.Locale()).PaperLetter() }
+func (msgs Messages) PaperLetter() string { return catalogStatic(msgs.locale, &msgTblPaperLetter) }
+func PaperLetterText() i18n.Text {
+	return i18n.Dynamic(func(_loc string) string { return In(_loc).PaperLetter() })
+}
+
+// ExportPage returns "Page {page} of {pages}".
+// Assistive technology: a page in the preview of a PDF; both numbers are written with their thousands
+func ExportPage(page string, pages string) string { return In(i18n.Locale()).ExportPage(page, pages) }
+func ExportPageText(page string, pages string) i18n.Text {
+	return i18n.Dynamic(func(_loc string) string { return In(_loc).ExportPage(page, pages) })
+}
+func (msgs Messages) ExportPage(page string, pages string) string {
+	_pseudo := i18n.IsPseudo(msgs.locale)
+	_idx := i18n.ResolveIndex(msgs.locale, catalogLanguages)
+	var _b strings.Builder
+	switch _idx {
+	default:
+		_b.WriteString("Page ")
+		_b.WriteString(page)
+		_b.WriteString(" of ")
+		_b.WriteString(pages)
+	case 1:
+		_b.WriteString(page)
+		_b.WriteString(" / ")
+		_b.WriteString(pages)
+		_b.WriteString(" ページ")
+	case 2:
+		_b.WriteString("第 ")
+		_b.WriteString(page)
+		_b.WriteString(" 页，共 ")
+		_b.WriteString(pages)
+		_b.WriteString(" 页")
+	case 3:
+		_b.WriteString("第 ")
+		_b.WriteString(page)
+		_b.WriteString(" 頁，共 ")
+		_b.WriteString(pages)
+		_b.WriteString(" 頁")
+	}
+	if _pseudo {
+		return i18n.Pseudo(msgs.locale, _b.String())
+	}
+	return _b.String()
+}
+
 // Markdown returns "Markdown".
 // The Markdown file format, as an export choice.
 func Markdown() string                 { return In(i18n.Locale()).Markdown() }
@@ -15229,6 +15327,12 @@ var staticKeyTables = map[string]*[4]string{
 	"exportFrontMatterNote":                       &msgTblExportFrontMatterNote,
 	"exportFormat":                                &msgTblExportFormat,
 	"exportFormatNote":                            &msgTblExportFormatNote,
+	"exportColors":                                &msgTblExportColors,
+	"exportColorsNote":                            &msgTblExportColorsNote,
+	"exportColorsPrint":                           &msgTblExportColorsPrint,
+	"exportPaper":                                 &msgTblExportPaper,
+	"paperA4":                                     &msgTblPaperA4,
+	"paperLetter":                                 &msgTblPaperLetter,
 	"markdown":                                    &msgTblMarkdown,
 	"pdf":                                         &msgTblPdf,
 	"exportEmptyFile":                             &msgTblExportEmptyFile,
@@ -15522,6 +15626,7 @@ var messageArgsTable = map[string][]string{
 	"picturesCount":                 {"count"},
 	"exportReading":                 {"count"},
 	"exportRenamedHint":             {"name"},
+	"exportPage":                    {"page", "pages"},
 	"exportMoreLines":               {"count"},
 	"exportPictureNote":             {"width", "height", "size"},
 	"exportWriting":                 {"done", "total"},
@@ -18103,6 +18208,31 @@ func FormatWith(locale, key string, resolve func(arg string) string) (string, bo
 			_b.WriteString("「")
 			_b.WriteString(resolve("name"))
 			_b.WriteString("」已存在，因此改用新名稱匯出")
+		}
+	case "exportPage":
+		switch _idx {
+		default:
+			_b.WriteString("Page ")
+			_b.WriteString(resolve("page"))
+			_b.WriteString(" of ")
+			_b.WriteString(resolve("pages"))
+		case 1:
+			_b.WriteString(resolve("page"))
+			_b.WriteString(" / ")
+			_b.WriteString(resolve("pages"))
+			_b.WriteString(" ページ")
+		case 2:
+			_b.WriteString("第 ")
+			_b.WriteString(resolve("page"))
+			_b.WriteString(" 页，共 ")
+			_b.WriteString(resolve("pages"))
+			_b.WriteString(" 页")
+		case 3:
+			_b.WriteString("第 ")
+			_b.WriteString(resolve("page"))
+			_b.WriteString(" 頁，共 ")
+			_b.WriteString(resolve("pages"))
+			_b.WriteString(" 頁")
 		}
 	case "exportMoreLines":
 		switch _idx {

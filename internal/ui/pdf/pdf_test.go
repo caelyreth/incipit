@@ -27,7 +27,7 @@ func recordLines(n int, width float32) *Drawing {
 		rec.DrawText(8, y, lay, black)
 		y += max(lay.Height, 20)
 	}
-	return &Drawing{Width: width, Height: y + 8, Recorder: rec}
+	return &Drawing{Width: width, Height: y + 8, Recorder: rec, TextSystem: sys}
 }
 
 // A drawing writes as a PDF whose text is glyphs that spell it.
@@ -53,7 +53,7 @@ func TestADrawingWritesAsAPDFOfItsText(t *testing.T) {
 func TestALongDrawingIsCutBetweenLines(t *testing.T) {
 	t.Parallel()
 	d := recordLines(120, 400)
-	cuts := pagesOf(d, 300)
+	cuts := cutsOf(d, 300)
 	if len(cuts) < 5 {
 		t.Fatalf("%d pages", len(cuts))
 	}
@@ -63,17 +63,48 @@ func TestALongDrawingIsCutBetweenLines(t *testing.T) {
 		}
 		b, _ := bounds(op)
 		for _, c := range cuts[:len(cuts)-1] {
-			if b.Y < c.bottom && b.Y+b.H > c.bottom {
-				t.Fatalf("a line at %v is cut at %v", b, c.bottom)
+			if b.Y < c.body.bottom && b.Y+b.H > c.body.bottom {
+				t.Fatalf("a line at %v is cut at %v", b, c.body.bottom)
 			}
 		}
 	}
 	var out bytes.Buffer
 	scale := (A4.Width - 2*A4.Margin) / d.Width
-	if pages, err := Write(&out, d, Options{}); err != nil || pages != len(pagesOf(d, (A4.Height-2*A4.Margin)/scale)) {
+	if pages, err := Write(&out, d, Options{}); err != nil || pages != len(cutsOf(d, (A4.Height-2*A4.Margin)/scale)) {
 		t.Fatalf("%d pages: %v", pages, err)
 	}
 	if dir := os.Getenv("INCIPIT_PDF_OUT"); dir != "" {
 		os.WriteFile(dir+"/long.pdf", out.Bytes(), 0o644)
+	}
+}
+
+func TestLayoutImageAndOutline(t *testing.T) {
+	t.Parallel()
+	d := recordLines(6, 400)
+	l, err := Lay(d, Options{
+		Page:   A4,
+		Title:  "Preview",
+		Ground: ui.RGBA(0.95, 0.94, 0.92, 1),
+		Flow: &Flow{
+			Marks: []Mark{{Title: "Chapter 1", Level: 1, Y: 8}},
+			End:   d.Height,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l.Pages() < 1 {
+		t.Fatalf("pages = %d, want >= 1", l.Pages())
+	}
+	img := l.Image(0, 320)
+	if img == nil || img.Bounds().Dx() != 320 || img.Bounds().Dy() <= 0 {
+		t.Fatalf("unexpected image bounds: %+v", img)
+	}
+	var out bytes.Buffer
+	if err := l.Write(&out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "/Outlines") {
+		t.Fatal("expected /Outlines in PDF with flow marks")
 	}
 }

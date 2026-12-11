@@ -130,6 +130,9 @@ func (lc *layoutCache) layFigure(u *unitLayout, p *present.Presentation, comp *p
 	}
 	u.figure = &shape
 	fit := figureSize(shape, width, m)
+	if lc.print != nil {
+		fit = lc.print.figure(shape, width, m, len(p.Surfaces) > 0 && p.Node.Text() != "")
+	}
 	w, h := fit.w, fit.h
 	u.crop = fit.shown
 	x := float32(0)
@@ -147,8 +150,8 @@ func (lc *layoutCache) layFigure(u *unitLayout, p *present.Presentation, comp *p
 		sl.y = u.h + captionGap(m)
 		u.surfaces = append(u.surfaces, sl)
 		// A caption with text shows; an empty one only while the figure
-		// is held, to write in, and takes no room otherwise.
-		sl.shown = sl.open || sl.text != ""
+		// is held, to write in, and takes no room otherwise, as in print.
+		sl.shown = sl.open && lc.print == nil || sl.text != ""
 		if sl.shown {
 			u.h = sl.y + sl.h
 		}
@@ -340,7 +343,7 @@ func (el *Element) paintFigure(p components.VectorPainter, u *unitLayout, ux, uy
 	hinted := el.springs.value(figureSpring(id, "hint"))
 
 	if alpha < 1 {
-		fillRect(p, box, t.Surface.Inset.WithAlpha(1-alpha), radius)
+		fillRect(p, box, t.Surface.Inset.ScaleAlpha(1-alpha), radius)
 	}
 	if state == PictureMissing {
 		size := min(box.W, box.H, m.Body*1.4)
@@ -382,8 +385,8 @@ func (el *Element) paintFigure(p components.VectorPainter, u *unitLayout, ux, uy
 			// It lights under the pointer as every control does.
 			hover := el.lit(controlKey{unit: id, part: partFigureGrip, at: int(side)})
 			p.Shadow(rectF(r), [4]float32{gripWidth / 2, gripWidth / 2, gripWidth / 2, gripWidth / 2}, ui.Shadow{Blur: 4, OffsetY: 1, Color: ui.RGBA(0, 0, 0, 0.3*a)})
-			fillRect(p, r, components.Blend(t.Surface.Elevated, t.Accent.Foreground, hover).WithAlpha(a), gripWidth/2)
-			strokeRect(p, r, components.Blend(t.Border.Default, t.Accent.Foreground, hover).WithAlpha(a), gripWidth/2, 1)
+			fillRect(p, r, components.Blend(t.Surface.Elevated, t.Accent.Foreground, hover).ScaleAlpha(a), gripWidth/2)
+			strokeRect(p, r, components.Blend(t.Border.Default, t.Accent.Foreground, hover).ScaleAlpha(a), gripWidth/2, 1)
 		}
 	}
 	if r, ok := el.drag.(*figureResize); ok && r.node == u.pres.Unit {
@@ -392,7 +395,7 @@ func (el *Element) paintFigure(p components.VectorPainter, u *unitLayout, ux, uy
 	if a := hinted * el.captionRoom(u); a > 0.001 {
 		s := u.surfaces[0]
 		lay, x := el.hintOf(u, el.Editor.theme, m)
-		paintText(p, lay, ux+s.x+x, uy+s.y+hintTop(s, lay), t.Text.Muted.WithAlpha(0.65*a))
+		paintText(p, lay, ux+s.x+x, uy+s.y+hintTop(s, lay), t.Text.Muted.ScaleAlpha(0.65*a))
 	}
 }
 
@@ -489,7 +492,7 @@ func (el *Element) paintChip(p components.VectorPainter, label string, place fun
 	if !ok {
 		return
 	}
-	fillRect(p, chip, el.Theme.Surface.Elevated.WithAlpha(0.94), chip.H/2)
+	fillRect(p, chip, el.Theme.Surface.Elevated.ScaleAlpha(0.94), chip.H/2)
 	p.DrawText(chip.X+padX, chip.Y+padY, laid, el.Theme.Text.Default)
 }
 
@@ -522,16 +525,20 @@ func (el *Element) takeDrops(box ui.Handle) {
 			px, py := el.toPage(de.LocalX, de.LocalY)
 			if at, line, ok := el.dropPlace(px, py); ok {
 				el.dropAt, el.drop.target, el.drop.showing = &at, line, true
+				el.wake()
 				return transfer.Copy
 			}
 			el.drop.showing = false
+			el.wake()
 			return transfer.None
 		},
 		OnDragLeave: func() {
 			el.drop.showing = false
+			el.wake()
 		},
 		OnDrop: func(de *ui.DragEvent) bool {
 			el.drop.showing = false
+			el.wake()
 			if pictures := picturesOf(de.Data, de.Formats, de.Files...); len(pictures) > 0 {
 				el.Editor.PlacePictures(pictures, el.dropAt)
 				return true
@@ -588,7 +595,7 @@ func (el *Element) paintDrop(p components.VectorPainter, ox, oy float32, m Metri
 	a := d.shown.Step(d.showing, now, animate)
 	if a > 0.001 {
 		y := oy + d.y.Value() - dropWeight/2
-		fillRect(p, text.Rect{X: ox, Y: y, W: m.Width, H: dropWeight}, el.Theme.Accent.Foreground.WithAlpha(a), dropWeight/2)
+		fillRect(p, text.Rect{X: ox, Y: y, W: m.Width, H: dropWeight}, el.Theme.Accent.Foreground.ScaleAlpha(a), dropWeight/2)
 	}
 	return animate && (d.y.Moving() || d.shown.Moving())
 }

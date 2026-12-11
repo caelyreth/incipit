@@ -12,6 +12,7 @@ import (
 	"github.com/caelyreth/incipit/internal/ui/page"
 	"github.com/caelyreth/incipit/locales"
 	sysshell "github.com/ekesti/etch/sys/shell"
+	sysspelling "github.com/ekesti/etch/sys/spelling"
 )
 
 // pageRoot is the id of every page's root node; ids are per page.
@@ -113,6 +114,9 @@ func (a *AppState) openEditor(session *sheetSession, col workspace.ColumnID) *pa
 				a.pictureAsked(ed, ask)
 			}
 		case policy.EffectLearnWord:
+			if ask, ok := fx.Data.(profile.LearnWord); ok {
+				sysspelling.LearnWord(ask.Word)
+			}
 		}
 	}
 	ed.Keep = a.keep
@@ -125,7 +129,11 @@ func (a *AppState) openEditor(session *sheetSession, col workspace.ColumnID) *pa
 		if a.frontEditor() != el || len(a.Shell.Outline) < 2 {
 			return false
 		}
-		return a.activeOutline(el) != a.Shell.OutlineCurrent
+		if a.activeOutline(el) != a.Shell.OutlineCurrent {
+			a.bump()
+			return true
+		}
+		return false
 	}
 	if place, ok := a.Workspace.Place(col); ok {
 		el.RestoreScroll(place.Scroll.Y)

@@ -10,13 +10,13 @@ import (
 	"github.com/ekesti/etch/sys/input"
 )
 
-func (el *Element) wheelAcross(x, y float32, ev input.SurfaceEvent, dx float32) bool {
+func (el *Element) wheelAcross(x, y float32, ev input.SurfaceEvent, dx float32, at time.Time) bool {
 	pl := el.Editor.layout
 	if pl == nil {
 		return false
 	}
 	for i := len(pl.units) - 1; i >= 0; i-- {
-		if u := pl.units[i]; u.kind != nil && u.kind.wheel(el, u, x, y, ev, dx) || u.kind == nil && el.wheelCode(u, x, y, ev, dx) {
+		if u := pl.units[i]; u.kind != nil && u.kind.wheel(el, u, x, y, ev, dx, at) || u.kind == nil && el.wheelCode(u, x, y, ev, dx, at) {
 			return true
 		}
 	}

@@ -60,7 +60,7 @@ type objectKind interface {
 	chrome(el *Element, p components.VectorPainter, u *unitLayout, ox, oy float32) bool
 	// wheel scrolls it by dx across at the page point x, y, by hand, and
 	// reports whether it took the wheel.
-	wheel(el *Element, u *unitLayout, x, y float32, ev input.SurfaceEvent, dx float32) bool
+	wheel(el *Element, u *unitLayout, x, y float32, ev input.SurfaceEvent, dx float32, at time.Time) bool
 	// canPan reports whether u can scroll further across in dir.
 	canPan(el *Element, u *unitLayout, dir float32) bool
 	// pan shifts u's horizontal scroll directly by dx and reports whether
@@ -99,7 +99,7 @@ func (baseKind) settle(*Element, *unitLayout, bool) bool             { return fa
 func (baseKind) chrome(*Element, components.VectorPainter, *unitLayout, float32, float32) bool {
 	return false
 }
-func (baseKind) wheel(*Element, *unitLayout, float32, float32, input.SurfaceEvent, float32) bool {
+func (baseKind) wheel(*Element, *unitLayout, float32, float32, input.SurfaceEvent, float32, time.Time) bool {
 	return false
 }
 func (baseKind) canPan(*Element, *unitLayout, float32) bool                  { return false }

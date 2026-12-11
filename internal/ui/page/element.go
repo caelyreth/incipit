@@ -127,8 +127,10 @@ type Element struct {
 	typewriter bool
 	viewH      float32
 
-	// still is a page drawn by PaintStill.
+	// still is a page drawn by PaintStill, and print one drawn to print
+	// (print.go).
 	still bool
+	print *printing
 	// builds counts the views built of the element (View): a paint of an
 	// earlier one, as of a container fading out after the page was built
 	// elsewhere, is not the page's to draw.
@@ -204,17 +206,11 @@ type Element struct {
 	rev          *ui.State[uint64]
 	nowFn        func() time.Time
 	contentRef   *ui.Ref
-	glideRef     *ui.Ref
 	worldBounds  text.Rect
 	canLookUp    bool
 	reduceMotion bool
 	animating    bool
 	caretMoving  bool
-	caretGliding bool
-	pulseArmed   bool
-	pulseActive  time.Time
-	pulseHold    time.Duration
-	pulseSeq     uint64
 }
 
 // NewElement is an element over ed.
@@ -284,9 +280,15 @@ func (el *Element) relayout() *pageLayout {
 	if el.still {
 		m.Width, m.Reach, m.Window = w, 0, 0
 	}
+	if el.print != nil {
+		m = el.print.metrics(m)
+	}
 	if !el.hasTheme || el.cachedTheme != el.Theme {
 		el.cachedTheme = el.Theme
 		el.cachedPresent = Theme(el.Theme)
+		if el.print != nil {
+			el.cachedPresent = printTheme(el.Theme)
+		}
 		el.hasTheme = true
 	}
 	ed.SetStyle(el.cachedTheme, el.cachedPresent, m)
@@ -295,7 +297,7 @@ func (el *Element) relayout() *pageLayout {
 		el.column = el.Inset
 	}
 	el.setWindow()
-	ed.cache.pictures = el.Pictures
+	ed.cache.pictures, ed.cache.print = el.Pictures, el.print
 	was := ed.layout
 	pl := ed.Relayout()
 	if d := ed.TakeShift(); d != 0 {
@@ -393,7 +395,7 @@ func (cl *ctxClock) After(d time.Duration) {
 	}
 }
 
-func (el *Element) viewFrameNow() time.Time {
+func (el *Element) now() time.Time {
 	if el.nowFn != nil && !el.still {
 		return el.nowFn()
 	}
@@ -404,6 +406,10 @@ func (el *Element) viewFrameNow() time.Time {
 		return el.Editor.now()
 	}
 	return time.Now()
+}
+
+func (el *Element) viewFrameNow() time.Time {
+	return el.now()
 }
 
 // View builds the element.
@@ -449,8 +455,7 @@ func (el *Element) View(c *ui.Ctx) {
 	clk := &ctxClock{c: c}
 	focused := false
 	contentRef := ui.UseRef(c)
-	glideRef := ui.UseRef(c)
-	el.contentRef, el.glideRef = contentRef, glideRef
+	el.contentRef = contentRef
 	ui.ZStack(c).Fill().Body(func() {
 		if el.Pictures != nil && el.Pictures.Wake == nil {
 			el.Pictures.Wake = el.wake
@@ -463,13 +468,11 @@ func (el *Element) View(c *ui.Ctx) {
 				editorRef := ui.UseRef(innerC)
 				box := ui.Box(innerC).Ref(editorRef).Fill().Bg(el.Theme.Surface.Page).
 					Access(ui.Access{Role: input.RoleTextField, Label: locales.Page(), Value: el.fieldValue()})
-				if !el.Inactive {
-					box = box.Focusable()
-				}
 				if el.Inactive {
 					el.focusPending = false
 					focused = false
 				} else {
+					box = box.Focusable()
 					focused = editorRef.IsFocused()
 					if !focused && el.focusPending {
 						editorRef.Focus(ui.FocusOpts{PreventScroll: true})
@@ -487,13 +490,26 @@ func (el *Element) View(c *ui.Ctx) {
 					}
 				}
 				el.wasFocused = focused
-				// While the tools read the keys, the page takes their text itself,
-				// with no input method composing it (toolKey, toolText).
-				box = box.TextInput(ui.TextInputOpts{
-					Client:        el.client,
-					Purpose:       input.TextPurposeMultiline,
-					NoInputMethod: el.tools.keyed(),
-				})
+				if !el.Inactive {
+					// While the tools read the keys, the page takes their text itself,
+					// with no input method composing it (toolKey, toolText).
+					if el.tools.keyed() {
+						box = box.TextInput(ui.TextInputOpts{
+							Purpose:       input.TextPurposeMultiline,
+							NoInputMethod: true,
+						})
+					} else {
+						box = box.TextInput(ui.TextInputOpts{
+							Client:  el.client,
+							Purpose: input.TextPurposeMultiline,
+						})
+					}
+					box = box.OnFocus(func(bool) {
+						reqFrame()
+					}).OnBlur(func() {
+						reqFrame()
+					})
+				}
 				el.takeDrops(box)
 				// The objects' controls follow the pointer; what they open moves
 				// at the paint's time (step).
@@ -503,11 +519,7 @@ func (el *Element) View(c *ui.Ctx) {
 					box = box.Cursor(cursor)
 				}
 				el.showLookUp(innerC, el.worldBounds)
-				box.OnFocus(func(bool) {
-					reqFrame()
-				}).OnBlur(func() {
-					reqFrame()
-				}).OnLayout(func(bounds, _ geom.RectF) {
+				box.OnLayout(func(bounds, _ geom.RectF) {
 					el.worldBounds = text.Rect{
 						X: float32(bounds.X),
 						Y: float32(bounds.Y),
@@ -520,7 +532,7 @@ func (el *Element) View(c *ui.Ctx) {
 						reqFrame()
 					},
 					OnPointerDown: func(ev *ui.InputEvent) {
-						at := el.eventTime()
+						at := el.eventTimeFor(ev)
 						el.menuOffers, el.menuChosen = false, false
 						el.pointer = components.PtF{X: ev.LocalX, Y: ev.LocalY}
 						x, y := el.toPage(ev.LocalX, ev.LocalY)
@@ -539,12 +551,14 @@ func (el *Element) View(c *ui.Ctx) {
 							return
 						}
 						ev.SetCapture()
-						editorRef.Focus(ui.FocusOpts{PreventScroll: true})
+						if !el.Inactive {
+							editorRef.Focus(ui.FocusOpts{PreventScroll: true})
+						}
 						reqFrame()
 						ev.StopPropagation()
 					},
 					OnPointerMove: func(ev *ui.InputEvent) {
-						at := el.eventTime()
+						at := el.eventTimeFor(ev)
 						el.pointer = components.PtF{X: ev.LocalX, Y: ev.LocalY}
 						x, y := el.toPage(ev.LocalX, ev.LocalY)
 						if el.drag != nil {
@@ -561,19 +575,19 @@ func (el *Element) View(c *ui.Ctx) {
 					},
 					OnPointerUp: func(ev *ui.InputEvent) {
 						ev.ReleaseCapture()
-						if el.letGo(false, el.eventTime()) {
+						if el.letGo(false, el.eventTimeFor(ev)) {
 							reqFrame()
 							ev.StopPropagation()
 						}
 					},
 					OnPointerCancel: func(ev *ui.InputEvent) {
 						ev.ReleaseCapture()
-						if el.letGo(true, el.eventTime()) {
+						if el.letGo(true, el.eventTimeFor(ev)) {
 							reqFrame()
 						}
 					},
 					OnScroll: func(ev *ui.InputEvent) {
-						at := el.eventTime()
+						at := el.eventTimeFor(ev)
 						sev := input.SurfaceEvent{
 							Kind:        input.PointerScroll,
 							DX:          float64(ev.DX),
@@ -582,6 +596,7 @@ func (el *Element) View(c *ui.Ctx) {
 							Precise:     ev.Precise,
 							Momentum:    ev.Momentum,
 							ScrollPhase: ev.ScrollPhase,
+							Timestamp:   ev.Timestamp,
 						}
 						dx := ev.DX
 						if ev.Mods&input.ModShift != 0 && dx == 0 {
@@ -589,14 +604,14 @@ func (el *Element) View(c *ui.Ctx) {
 						}
 						if ev.Precise && !ev.Momentum && ev.DX == 0 && ev.DY == 0 {
 							x, y := el.toPage(el.pointer.X, el.pointer.Y)
-							el.wheelAcross(x, y, sev, 0)
+							el.wheelAcross(x, y, sev, 0, at)
 							el.scrollBy(sev, at)
 							reqFrame()
 							ev.StopPropagation()
 							return
 						}
 						if x, y := el.toPage(el.pointer.X, el.pointer.Y); dx != ev.DX || math.Abs(float64(dx)) > math.Abs(float64(ev.DY)) {
-							if el.wheelAcross(x, y, sev, dx) {
+							if el.wheelAcross(x, y, sev, dx, at) {
 								reqFrame()
 								ev.StopPropagation()
 							}
@@ -613,14 +628,14 @@ func (el *Element) View(c *ui.Ctx) {
 						}
 					},
 					OnTextInput: func(ev *ui.InputEvent) {
-						if el.tools.took {
-							el.tools.took = false
+						if el.toolText(ev.Text) {
 							ev.PreventDefault()
+							ev.StopPropagation()
 							reqFrame()
 						}
 					},
 					OnKeyDown: func(ev *ui.InputEvent) {
-						at := el.eventTime()
+						at := el.eventTimeFor(ev)
 						el.menuOffers, el.menuChosen = false, false
 						el.tools.took = false
 						if ev.Key == input.KeyEscape && el.letGo(true, at) {
@@ -655,7 +670,7 @@ func (el *Element) View(c *ui.Ctx) {
 						}
 					},
 					OnCommand: func(ev *ui.InputEvent) {
-						if el.command(ev.Text, el.eventTime()) {
+						if el.command(ev.Text, el.eventTimeFor(ev)) {
 							reqFrame()
 							ev.StopPropagation()
 						}
@@ -666,120 +681,69 @@ func (el *Element) View(c *ui.Ctx) {
 						}
 					},
 				}).Body(func() {
-					contentBox := ui.Box(innerC).Ref(contentRef).Fill().
-						Draw(func(p *ui.Canvas, bounds geom.RectF) {
-							if build != el.builds || ed.closed {
-								return
-							}
-							r := text.Rect{
-								X: float32(bounds.X),
-								Y: float32(bounds.Y),
-								W: float32(bounds.W),
-								H: float32(bounds.H),
-							}
-							if r.W != el.viewport.W || r.H != el.viewport.H {
-								el.viewport = r
-								el.relayout()
-								el.wake()
-							}
-							el.viewport = r
-							prevScroll := el.scroll
-							el.paintAt(p, r, focused, time.Unix(0, 0).Add(p.Now()), !el.reduceMotion)
-							if el.tools.shown && (el.viewMoving || el.acrossMoving) {
-								el.wake()
-							} else if el.OnScroll != nil && el.scroll != prevScroll && el.OnScroll() {
-								el.wake()
-							} else if el.animating {
-								if !el.caretGliding && (el.viewMoving || el.acrossMoving || el.roomsMoving) {
+					caretRef := ui.UseRef(innerC)
+					ui.Boundary(innerC, func(cc *ui.Ctx) {
+						ui.Box(cc).Ref(contentRef).Fill().
+							Draw(func(p *ui.Canvas, bounds geom.RectF) {
+								if build != el.builds || ed.closed {
+									return
+								}
+								r := text.Rect{
+									X: float32(bounds.X),
+									Y: float32(bounds.Y),
+									W: float32(bounds.W),
+									H: float32(bounds.H),
+								}
+								if r.W != el.viewport.W || r.H != el.viewport.H {
+									el.viewport = r
+									el.relayout()
 									el.wake()
-								} else {
+								}
+								el.viewport = r
+								prevScroll := el.scroll
+								el.paintAt(p, r, focused, time.Unix(0, 0).Add(p.Now()), !el.reduceMotion)
+								if el.tools.shown && (el.viewMoving || el.acrossMoving) {
+									el.wake()
+								} else if el.OnScroll != nil && el.scroll != prevScroll && el.OnScroll() {
+									el.wake()
+								} else if el.animating {
 									contentRef.RequestDraw()
-									if el.caretGliding {
-										glideRef.RequestDraw()
+									if el.viewMoving || el.acrossMoving || el.roomsMoving {
+										caretRef.RequestDraw()
 									}
 								}
-							}
-						})
-					_ = contentBox
-					ui.Box(innerC).Float().Fill().ZOrder(2).PassThrough().
-						Draw(func(p *ui.Canvas, bounds geom.RectF) {
-							if build != el.builds || ed.closed {
-								return
-							}
-							r := text.Rect{
-								X: float32(bounds.X),
-								Y: float32(bounds.Y),
-								W: float32(bounds.W),
-								H: float32(bounds.H),
-							}
-							el.paintEdges(p, r)
-						})
-					if ed.layout != nil && el.viewport.W > 0 && el.viewport.H > 0 {
-						el.caretMoving = el.stepCaret(ed.layout, now, !el.reduceMotion)
-					}
-					selNow := el.shownSelection()
-					moving := el.caretMoving || el.scrollMotionPending()
-					cr := el.fromPage(textRect(el.caret.Value()))
-					caretVisible := focused && el.viewport.W > 0 && el.viewport.H > 0 && selNow.Kind == doc.SelectText && el.caret.Shown() &&
-						cr.Y+cr.H > 0 && cr.Y < el.viewport.H && cr.X+cr.W > 0 && cr.X < el.viewport.W
-					breathes := !moving && caretVisible && !el.reduceMotion && selNow.IsCollapsed() &&
-						el.textGesture() == nil && ed.deco.Composition == nil
-					if breathes {
-						if !el.pulseArmed || !el.pulseActive.Equal(ed.active) {
-							wakeAt, holding := motion.CaretWake(ed.active, now)
-							el.pulseActive = ed.active
-							if holding {
-								el.pulseHold = max(wakeAt.Sub(now), time.Millisecond)
-							} else {
-								el.pulseHold = 0
-							}
-							el.pulseArmed = true
-							el.pulseSeq++
-						}
-					} else {
-						el.pulseArmed = false
-						el.pulseHold = 0
-					}
-					pulse := ui.Pulse(innerC, ui.PulseOpts{
-						From:     1,
-						To:       0,
-						Period:   motion.CaretBreath,
-						Delay:    el.pulseHold,
-						Active:   breathes,
-						ResetKey: el.pulseSeq,
-					})
-					el.caretGliding = moving
-					ui.Key(innerC, "caret", func() {
-						if moving {
-							glideBox := ui.Box(innerC).Ref(glideRef).Float().Fill().ZOrder(1).PassThrough().
-								Draw(func(p *ui.Canvas, bounds geom.RectF) {
-									if build != el.builds || ed.closed {
-										return
-									}
-									r := text.Rect{
-										X: float32(bounds.X),
-										Y: float32(bounds.Y),
-										W: float32(bounds.W),
-										H: float32(bounds.H),
-									}
-									el.frameNow = time.Unix(0, 0).Add(p.Now())
-									el.paintCaretInView(p, r, focused)
-									if el.caretMoving {
-										glideRef.RequestDraw()
-									} else if !el.scrollMotionPending() && el.caretGliding {
-										el.wake()
-									}
-								})
-							_ = glideBox
-						} else if caretVisible {
-							ui.Key(innerC, "caret-solid", func() {
-								ui.Box(innerC).Float().Fill().Clip(ui.ClipRect).ZOrder(1).PassThrough().Body(func() {
-									ui.Box(innerC).Float().Pos(cr.X, cr.Y).Size(ui.Px(cr.W), ui.Px(cr.H)).
-										Radius(1).Bg(el.Theme.Accent.Foreground).PassThrough().
-										BindOpacity(pulse)
-								})
 							})
-						}
+					})
+					ui.Box(innerC).Float().Fill().ZOrder(1).PassThrough().Body(func() {
+						ui.Box(innerC).Ref(caretRef).Fill().
+							DrawOver(func(p *ui.Canvas, bounds geom.RectF) {
+								if build != el.builds || ed.closed {
+									return
+								}
+								r := text.Rect{
+									X: float32(bounds.X),
+									Y: float32(bounds.Y),
+									W: float32(bounds.W),
+									H: float32(bounds.H),
+								}
+								paintNow := time.Unix(0, 0).Add(p.Now())
+								el.frameNow = paintNow
+								el.paintCaretInViewAt(p, r, focused, paintNow)
+								el.paintEdges(p, r)
+								if el.caretMoving || el.viewMoving || el.acrossMoving {
+									caretRef.RequestDraw()
+								}
+							})
+					})
+					caretBreathActive := focused && !el.reduceMotion && ed.deco.Composition == nil && el.textGesture() == nil
+					if caretBreathActive {
+						sel := el.shownSelection()
+						caretBreathActive = sel.Kind == doc.SelectText && sel.IsCollapsed()
+					}
+					ui.Key(innerC, "caret-breath", func() {
+						ui.Every(innerC, caretBreathActive, motion.CaretInterval, func() {
+							caretRef.RequestDraw()
+						})
 					})
 				})
 			})
@@ -820,11 +784,15 @@ func (el *Element) caretInElement() text.Rect {
 	return el.fromPage(r)
 }
 
-func (el *Element) eventTime() time.Time {
-	if el.Editor != nil {
-		return el.Editor.now()
+func (el *Element) eventTimeFor(ev *ui.InputEvent) time.Time {
+	if ev != nil && ev.Timestamp > 0 {
+		return time.Unix(0, 0).Add(ev.Timestamp)
 	}
-	return time.Now()
+	return el.eventTime()
+}
+
+func (el *Element) eventTime() time.Time {
+	return el.now()
 }
 
 // frameTime is the time of the frame at work on the page (frameNow), or
@@ -900,7 +868,7 @@ func (el *Element) caretShape(cm caretMetric) text.Rect {
 
 func (el *Element) handle(ev *ui.InputEvent) bool {
 	ed := el.Editor
-	at := el.eventTime()
+	at := el.eventTimeFor(ev)
 	if ev.Kind == input.PointerDown || ev.Kind == input.KeyPressed {
 		el.menuOffers, el.menuChosen = false, false
 	}
@@ -945,6 +913,7 @@ func (el *Element) handle(ev *ui.InputEvent) bool {
 			Precise:     ev.Precise,
 			Momentum:    ev.Momentum,
 			ScrollPhase: ev.ScrollPhase,
+			Timestamp:   ev.Timestamp,
 		}
 		dx := ev.DX
 		if ev.Mods&input.ModShift != 0 && dx == 0 {
@@ -952,12 +921,12 @@ func (el *Element) handle(ev *ui.InputEvent) bool {
 		}
 		if ev.Precise && !ev.Momentum && ev.DX == 0 && ev.DY == 0 {
 			x, y := el.toPage(el.pointer.X, el.pointer.Y)
-			el.wheelAcross(x, y, sev, 0)
+			el.wheelAcross(x, y, sev, 0, at)
 			el.scrollBy(sev, at)
 			return true
 		}
 		if x, y := el.toPage(el.pointer.X, el.pointer.Y); dx != ev.DX || math.Abs(float64(dx)) > math.Abs(float64(ev.DY)) {
-			return el.wheelAcross(x, y, sev, dx)
+			return el.wheelAcross(x, y, sev, dx, at)
 		}
 		el.scrollBy(sev, at)
 		return true

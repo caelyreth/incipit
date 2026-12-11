@@ -395,6 +395,7 @@ type layoutCache struct {
 	sugg       *policy.Suggestion
 	themeID    uintptr
 	pictures   *Pictures
+	print      *printing
 	textSystem *text.System
 }
 

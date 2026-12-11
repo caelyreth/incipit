@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"time"
 
 	"github.com/caelyreth/incipit/internal/app/fonts"
@@ -45,10 +44,12 @@ func Run() error {
 		if current == nil {
 			return
 		}
+		current.closing.Store(true)
 		if err := current.Close(); err != nil {
 			log.Printf("closing app cleanly: %v", err)
 		}
 	}
+	defer closeApp()
 	// If any closing hook fails (as quitting without saving) the user is
 	// asked and may cancel the quit before it runs, unless the OS session
 	// is ending (logout/restart/shutdown).
@@ -59,10 +60,16 @@ func Run() error {
 		beforeQuit(e, current.flushForQuit)
 	})
 	etch.App.OnWillQuit(func(*etch.QuitEvent) { closeApp() })
-	root, chosen, err := notebookRoot(userData)
+	root, chosen, locErr := notebookRoot(userData)
 	var preopened *AppState
 	var lost *onboarding.Lost
-	if err == nil && chosen {
+	switch {
+	case locErr != nil:
+		if root == "" {
+			root = userData
+		}
+		lost = lostFromLocationError(root, locErr)
+	case chosen:
 		preopened, lost = openChosen(root, userData)
 		if preopened != nil {
 			systheme.SetSource(themeSource(preopened.Product.Appearance.Appearance))
@@ -74,10 +81,11 @@ func Run() error {
 			current.start()
 			return
 		}
-		if err != nil && lost == nil {
-			lost = lostFromLocationError(root, err)
+		offered := root
+		if lost != nil {
+			offered, _ = defaultRoot()
 		}
-		welcome(root, userData, lost, func(app *AppState) { current = app })
+		welcome(offered, userData, lost, func(app *AppState) { current = app })
 	})
 	return etch.App.Run()
 }
@@ -119,24 +127,28 @@ func lostFromLocationError(root string, err error) *onboarding.Lost {
 	return &onboarding.Lost{Root: root, Reason: reason}
 }
 
-func notebookRoot(userData string) (root string, chosen bool, err error) {
-	if home := strings.TrimSpace(os.Getenv(storage.HomeVariable)); home != "" {
-		return home, true, nil
+func notebookRoot(userData string) (string, bool, error) {
+	if os.Getenv(storage.HomeVariable) != "" {
+		root, err := storage.Root("", runtime.GOOS)
+		return root, true, err
 	}
-	if saved, found, err := storage.ChosenRoot(userData); err != nil {
-		return userData, false, err
-	} else if found {
-		return saved, true, nil
-	}
-	base, err := notebookBase(runtime.GOOS)
+	root, ok, err := storage.ChosenRoot(userData)
 	if err != nil {
-		return "", false, err
+		log.Printf("reading where the notebook is: %v", err)
+		fallback, _ := defaultRoot()
+		return fallback, false, err
 	}
-	defaultRoot, err := storage.Root(base, runtime.GOOS)
-	if err != nil {
-		return "", false, err
+	if ok {
+		return root, true, nil
 	}
-	return defaultRoot, false, nil
+	root, err = defaultRoot()
+	return root, false, err
+}
+
+// defaultRoot is the folder the walkthrough offers for a notebook.
+func defaultRoot() (string, error) {
+	base, _ := notebookBase(runtime.GOOS)
+	return storage.Root(base, runtime.GOOS)
 }
 
 // openChosen opens the notebook kept at root, when it was chosen and is

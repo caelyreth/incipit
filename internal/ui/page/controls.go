@@ -318,7 +318,7 @@ func (el *Element) contextMenu(m *components.Menu, canLookUp bool) {
 				continue
 			}
 			it := m.Item(labels[id], func() {
-				el.run(vocab.Command{ID: id}, time.Now())
+				el.run(vocab.Command{ID: id}, el.eventTime())
 			})
 			components.AssignMenuIcon(it, toolIcon(id))
 			if s := el.binding(id); s != "" {
@@ -328,7 +328,7 @@ func (el *Element) contextMenu(m *components.Menu, canLookUp bool) {
 		m.Separator()
 	}
 	m.EditItems(el.commandEnabled, func(cmd string) {
-		el.command(cmd, time.Now())
+		el.command(cmd, el.eventTime())
 	})
 }
 

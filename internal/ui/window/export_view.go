@@ -11,11 +11,13 @@ import (
 	"github.com/caelyreth/incipit/internal/app/export"
 	"github.com/caelyreth/incipit/internal/ui/components"
 	"github.com/caelyreth/incipit/internal/ui/page"
+	"github.com/caelyreth/incipit/internal/ui/pdf"
 	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/caelyreth/incipit/locales"
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/svg"
 	"github.com/ekesti/etch/kit/control"
+	"github.com/ekesti/etch/kit/pane"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -87,15 +89,16 @@ func (a *AppState) exportView(c *ui.Ctx) {
 					}
 				}).
 				Body(func() {
+					animate := components.MotionEnabled(c, a.Shell.Appearance.Motion)
 					a.exportHeader(c, semantic, m, job)
 					ui.Row(c).W(ui.Pct(1)).H(ui.Flex(1)).MinH(ui.Px(0)).Gap(m.gap).Align(ui.AlignStart, ui.AlignStretch).Body(func() {
-						a.exportFiles(c, semantic, m, job)
-						ui.Col(c).W(ui.Flex(1)).MinW(ui.Px(0)).H(ui.Pct(1)).Gap(m.gap).Body(func() {
-							a.exportPreview(c, semantic, m, job)
-							a.exportOptions(c, semantic, job)
+						ui.Col(c).W(ui.Px(320*m.k)).H(ui.Pct(1)).Shrink(0).MinH(ui.Px(0)).Gap(m.gap).Body(func() {
+							a.exportFiles(c, semantic, m, job, animate)
+							a.exportOptions(c, semantic, m, job, animate)
 						})
+						a.exportPreview(c, semantic, m, job)
 					})
-					a.exportFoot(c, semantic, m, job)
+					a.exportFoot(c, semantic, m, job, animate)
 				})
 		})
 	})
@@ -198,27 +201,40 @@ func panelHead(c *ui.Ctx, semantic theme.Theme, m exportMetrics, children func()
 	components.HorizontalDivider(c, semantic, components.VariantDivider)
 }
 
+func exportScrollbar(semantic theme.Theme) pane.ScrollbarStyle {
+	return pane.ScrollbarStyle{
+		Enabled:    true,
+		AutoHide:   true,
+		ThumbColor: semantic.Border.Default.ScaleAlpha(0.65),
+		HoverColor: semantic.Text.Muted.ScaleAlpha(0.8),
+	}
+}
+
 // exportFiles lists what will be written, under the folder it goes into,
 // which is chosen at its head.
-func (a *AppState) exportFiles(c *ui.Ctx, semantic theme.Theme, m exportMetrics, job *exportJob) {
-	panel(c, semantic, m, "export-files").W(ui.Px(320 * m.k)).H(ui.Pct(1)).Shrink(0).Body(func() {
+func (a *AppState) exportFiles(c *ui.Ctx, semantic theme.Theme, m exportMetrics, job *exportJob, animate bool) {
+	panel(c, semantic, m, "export-files").H(ui.Flex(1)).W(ui.Pct(1)).Body(func() {
 		panelHead(c, semantic, m, func() {
 			components.Label(c, locales.ExportFiles(), theme.TextSmall, semantic.Text.Muted).
 				W(ui.Flex(1)).MinW(ui.Px(0)).MaxLines(1)
-			a.exportPlace(c, semantic, m, job)
+			a.exportPlace(c, semantic, m, job, animate)
 		})
-		ui.Box(c).W(ui.Pct(1)).H(ui.Flex(1)).MinH(ui.Px(0)).
-			Scroll(ui.ScrollOpts{Axes: ui.ScrollVertical}).Body(func() {
-			ui.Col(c).W(ui.Pct(1)).PadAll(theme.Space06.DIPs(m.scale)).Body(func() {
-				a.exportTree(c, semantic, m, job)
-			})
+		ui.Key(c, "export-tree", func() {
+			pane.ScrollArea(c, nil, func(c *ui.Ctx) {
+				ui.Col(c).W(ui.Pct(1)).PadAll(theme.Space06.DIPs(m.scale)).Body(func() {
+					a.exportTree(c, semantic, m, job, animate)
+				})
+			}, pane.ScrollAreaOpts{
+				Axes:      ui.ScrollVertical,
+				Scrollbar: exportScrollbar(semantic),
+			}).W(ui.Pct(1)).H(ui.Flex(1)).MinH(ui.Px(0))
 		})
 	})
 }
 
 // exportPlace is the folder the export goes into, as a button that offers
 // the usual places and any other.
-func (a *AppState) exportPlace(c *ui.Ctx, semantic theme.Theme, m exportMetrics, job *exportJob) {
+func (a *AppState) exportPlace(c *ui.Ctx, semantic theme.Theme, m exportMetrics, job *exportJob, animate bool) {
 	controls := theme.DefaultControls.Scaled(m.scale)
 	components.AttachMenu(c, semantic, locales.ExportPlace(), func(m *components.Menu) {
 		for _, dir := range a.exportPlaces() {
@@ -239,8 +255,7 @@ func (a *AppState) exportPlace(c *ui.Ctx, semantic theme.Theme, m exportMetrics,
 			Radius(m.inner).
 			Align(ui.AlignStart, ui.AlignCenter).
 			Shrink(1).
-			MinW(ui.Px(0)).
-			Access(ui.Access{Role: input.RoleButton, Label: locales.ExportPlace(), HasPopup: input.PopupMenu})
+			MinW(ui.Px(0))
 		if job.writing {
 			button = button.Opacity(components.DisabledOpacity)
 		} else {
@@ -252,7 +267,7 @@ func (a *AppState) exportPlace(c *ui.Ctx, semantic theme.Theme, m exportMetrics,
 				bdr = ui.Border{Width: 1.5, Color: semantic.Border.Focused}
 			}
 			button = button.Border(bdr).
-				Interactive(ui.Style{}.Bg(semantic.Element.Hover), components.HoverSpring(true)).
+				Interactive(ui.Style{}.Bg(semantic.Element.Hover), components.HoverSpring(animate)).
 				OnFocus(func(visible bool) { focused.Set(visible) }).
 				OnBlur(func() { focused.Set(false) }).
 				OnClick(func(*ui.InputEvent) { toggle() })
@@ -269,7 +284,7 @@ func (a *AppState) exportPlace(c *ui.Ctx, semantic theme.Theme, m exportMetrics,
 // exportTree lists the plan's files under the folder they go into, each
 // by its kind's icon, the name it will have, whether it was renamed, and
 // its size or what it holds; pressed, the preview shows it.
-func (a *AppState) exportTree(c *ui.Ctx, semantic theme.Theme, m exportMetrics, job *exportJob) {
+func (a *AppState) exportTree(c *ui.Ctx, semantic theme.Theme, m exportMetrics, job *exportJob, animate bool) {
 	indent := theme.Space16.DIPs(m.scale)
 	// The folder the files go into heads them, as the root they stand in.
 	ui.Row(c).W(ui.Pct(1)).H(ui.Px(m.row)).PadXY(theme.Space08.DIPs(m.scale), 0).Gap(theme.Space08.DIPs(m.scale)).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
@@ -289,12 +304,12 @@ func (a *AppState) exportTree(c *ui.Ctx, semantic theme.Theme, m exportMetrics, 
 		return
 	}
 	for _, f := range job.plan.Files {
-		a.exportRow(c, semantic, m, job, f, theme.Space08.DIPs(m.scale)+indent*float32(f.Depth+1))
+		a.exportRow(c, semantic, m, job, f, theme.Space08.DIPs(m.scale)+indent*float32(f.Depth+1), animate)
 	}
 }
 
 // exportRow is one file of the plan in the list.
-func (a *AppState) exportRow(c *ui.Ctx, semantic theme.Theme, m exportMetrics, job *exportJob, f export.File, lead float32) {
+func (a *AppState) exportRow(c *ui.Ctx, semantic theme.Theme, m exportMetrics, job *exportJob, f export.File, lead float32, animate bool) {
 	chosen := f.Path == job.shown
 	ui.Key(c, f.Path, func() {
 		row := control.Button(c, func() {
@@ -311,7 +326,7 @@ func (a *AppState) exportRow(c *ui.Ctx, semantic theme.Theme, m exportMetrics, j
 		if chosen {
 			row = row.Bg(semantic.Surface.Chosen)
 		} else {
-			row = row.Bg(ui.Transparent).Interactive(ui.Style{}.Bg(semantic.Element.Hover), components.HoverSpring(true))
+			row = row.Bg(ui.Transparent).Interactive(ui.Style{}.Bg(semantic.Element.Hover), components.HoverSpring(animate))
 		}
 		row.Body(func() {
 			components.Icon(c, fileIcon(f).SVG(), m.icon, fileInk(semantic, f)).Shrink(0)
@@ -357,7 +372,7 @@ func fileMeasure(p export.Plan, f export.File) string {
 
 // exportPreview shows the file chosen in the list as it will be written.
 func (a *AppState) exportPreview(c *ui.Ctx, semantic theme.Theme, m exportMetrics, job *exportJob) {
-	panel(c, semantic, m, "export-preview").H(ui.Flex(1)).W(ui.Pct(1)).Body(func() {
+	panel(c, semantic, m, "export-preview").W(ui.Flex(1)).H(ui.Pct(1)).Body(func() {
 		f, ok := shownFile(job)
 		if !ok {
 			ui.Box(c).H(ui.Flex(1))
@@ -368,13 +383,17 @@ func (a *AppState) exportPreview(c *ui.Ctx, semantic theme.Theme, m exportMetric
 			components.Icon(c, fileIcon(f).SVG(), m.icon, fileInk(semantic, f)).Shrink(0)
 			components.CenteredLabel(c, f.Path, theme.RowTitle, semantic.Text.Default).
 				Truncate(ui.TruncateStart).MinW(ui.Px(0)).W(ui.Flex(1))
-			components.TabularCenteredLabel(c, fileMeasure(plan, f), theme.RowMeta, semantic.Text.Muted).
+			measure := fileMeasure(plan, f)
+			if f.Typeset != nil {
+				measure = locales.PagesCount(f.Pages) + " · " + measure
+			}
+			components.TabularCenteredLabel(c, measure, theme.RowMeta, semantic.Text.Muted).
 				Shrink(0)
 		})
 		switch f.Kind {
 		case export.KindSheet:
 			if f.Typeset != nil {
-				previewTypeset(c, semantic, m, plan, f)
+				a.previewPages(c, semantic, m, job, f)
 				break
 			}
 			previewText(c, semantic, m, plan, f)
@@ -419,9 +438,8 @@ func previewText(c *ui.Ctx, semantic theme.Theme, m exportMetrics, plan export.P
 	size := theme.RowNote.Size(m.scale)
 	lineH := size * 1.55
 	gutter := float32(len(strconv.Itoa(len(lines))))*size*0.62 + 4*m.k
-	ui.Key(c, f.Path, func() {
-		ui.Box(c).H(ui.Flex(1)).MinH(ui.Px(0)).W(ui.Pct(1)).
-			Scroll(ui.ScrollOpts{Axes: ui.ScrollVertical}).Body(func() {
+	ui.Key(c, "preview:"+f.Path, func() {
+		pane.ScrollArea(c, nil, func(c *ui.Ctx) {
 			ui.Col(c).W(ui.Pct(1)).PadAll(m.inset).Body(func() {
 				for i, line := range lines {
 					ink := semantic.Text.Default
@@ -449,7 +467,10 @@ func previewText(c *ui.Ctx, semantic theme.Theme, m exportMetrics, plan export.P
 					})
 				}
 			})
-		})
+		}, pane.ScrollAreaOpts{
+			Axes:      ui.ScrollVertical,
+			Scrollbar: exportScrollbar(semantic),
+		}).H(ui.Flex(1)).MinH(ui.Px(0)).W(ui.Pct(1))
 	})
 }
 
@@ -480,16 +501,6 @@ func previewPicture(c *ui.Ctx, semantic theme.Theme, m exportMetrics, job *expor
 	})
 }
 
-// previewTypeset says what a sheet's PDF holds: its pages and its size.
-func previewTypeset(c *ui.Ctx, semantic theme.Theme, m exportMetrics, plan export.Plan, f export.File) {
-	ui.Col(c).H(ui.Flex(1)).W(ui.Pct(1)).MinW(ui.Px(0)).PadXY(m.inset, 0).Align(ui.AlignCenter, ui.AlignCenter).Gap(m.gap).Body(func() {
-		components.Icon(c, components.IconFileText.SVG(), 36*m.k, semantic.Icon.Muted).Shrink(0)
-		components.Label(c, f.Name(), theme.RowTitle, semantic.Text.Default).MaxW(ui.Pct(1)).MinW(ui.Px(0))
-		components.TabularLabel(c, locales.PagesCount(f.Pages)+" · "+components.Bytes(plan.Size(f)), theme.RowNote, semantic.Text.Muted).
-			MaxW(ui.Pct(1)).MinW(ui.Px(0))
-	})
-}
-
 func previewFolder(c *ui.Ctx, semantic theme.Theme, m exportMetrics, f export.File) {
 	var parts []string
 	if f.Sheets > 0 {
@@ -511,29 +522,59 @@ func previewFolder(c *ui.Ctx, semantic theme.Theme, m exportMetrics, f export.Fi
 
 // exportOptions are the choices of how the files are written, each
 // shown in the preview as it is changed.
-func (a *AppState) exportOptions(c *ui.Ctx, semantic theme.Theme, job *exportJob) {
-	components.SettingGroup{Key: "export-options", Label: locales.ExportOptions(), Children: func() {
-		components.SettingRow{Label: locales.ExportFormat(), Description: locales.ExportFormatNote(), Last: a.exportPDF,
-			Control: func() {
-				components.Segmented{Key: "export-format", Label: locales.ExportFormat(), Animate: true, Options: []components.SegmentOption{
-					{Key: "markdown", Label: locales.Markdown(), Selected: !a.exportPDF, Action: func() { a.setExportPDF(false) }},
-					{Key: "pdf", Label: locales.Pdf(), Selected: a.exportPDF, Action: func() { a.setExportPDF(true) }},
-				}}.View(c, semantic)
-			}}.View(c, semantic)
-		// A PDF is the sheet as it reads: no front matter to put in it.
-		if !a.exportPDF {
-			components.SettingRow{Label: locales.ExportFrontMatter(), Description: locales.ExportFrontMatterNote(), Last: true,
-				Control: func() {
-					components.Switch{Key: "front-matter", Label: locales.ExportFrontMatter(), Selected: a.exportFrontMatter,
-						Disabled: job.writing, Animate: true, Action: a.setExportFrontMatter}.View(c, semantic)
-				}}.View(c, semantic)
+func (a *AppState) exportOptions(c *ui.Ctx, semantic theme.Theme, m exportMetrics, job *exportJob, animate bool) {
+	choice := func(key, label string, options ...components.SegmentOption) func() {
+		return func() {
+			components.Segmented{Key: key, Label: label, Animate: animate, Options: options}.View(c, semantic)
 		}
+	}
+	components.SettingGroup{Key: "export-options", Label: locales.ExportOptions(), Children: func() {
+		exportOption(c, semantic, m, locales.ExportFormat(), locales.ExportFormatNote(), choice("export-format", locales.ExportFormat(),
+			components.SegmentOption{Key: "markdown", Label: locales.Markdown(), Selected: !a.exportPDF, Action: func() { a.setExportPDF(false) }},
+			components.SegmentOption{Key: "pdf", Label: locales.Pdf(), Selected: a.exportPDF, Action: func() { a.setExportPDF(true) }}))
+		components.HorizontalDivider(c, semantic, components.VariantDivider)
+		// A PDF is the sheet as it reads, on paper: no front matter to put in
+		// it.
+		if !a.exportPDF {
+			exportOption(c, semantic, m, locales.ExportFrontMatter(), locales.ExportFrontMatterNote(), func() {
+				components.Switch{Key: "front-matter", Label: locales.ExportFrontMatter(), Selected: a.exportFrontMatter,
+					Disabled: job.writing, Animate: animate, Action: a.setExportFrontMatter}.View(c, semantic)
+			})
+			return
+		}
+		colors := func(key, label string, colors exportColors) components.SegmentOption {
+			return components.SegmentOption{Key: key, Label: label, Selected: a.exportColors == colors,
+				Action: func() { a.setExportColors(colors) }}
+		}
+		exportOption(c, semantic, m, locales.ExportColors(), locales.ExportColorsNote(), choice("export-colors", locales.ExportColors(),
+			colors("print", locales.ExportColorsPrint(), colorsPrint),
+			colors("light", locales.ThemeLight(), colorsLight),
+			colors("dark", locales.ThemeDark(), colorsDark)))
+		components.HorizontalDivider(c, semantic, components.VariantDivider)
+		letter := a.exportPaper() == pdf.Letter
+		exportOption(c, semantic, m, locales.ExportPaper(), "", choice("export-paper", locales.ExportPaper(),
+			components.SegmentOption{Key: "a4", Label: locales.PaperA4(), Selected: !letter, Action: func() { a.setExportPaper(pdf.A4) }},
+			components.SegmentOption{Key: "letter", Label: locales.PaperLetter(), Selected: letter, Action: func() { a.setExportPaper(pdf.Letter) }}))
 	}}.View(c, semantic).Shrink(0)
+}
+
+// exportOption is one option, set for a narrow column: its name beside its
+// control, and what it does, where it needs telling, under both.
+func exportOption(c *ui.Ctx, semantic theme.Theme, m exportMetrics, label, note string, ctrl func()) {
+	ui.Col(c).W(ui.Pct(1)).MinW(ui.Px(0)).Shrink(0).PadAll(m.inset).Gap(theme.Space06.DIPs(m.scale)).Body(func() {
+		ui.Row(c).W(ui.Pct(1)).MinW(ui.Px(0)).Gap(m.gap).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
+			components.Label(c, label, theme.TextDefault, semantic.Text.Default).W(ui.Flex(1)).MinW(ui.Px(0))
+			ui.Box(c).Shrink(0).Body(ctrl)
+		})
+		if note != "" {
+			components.Label(c, note, theme.TextSmall, semantic.Text.Muted).W(ui.Pct(1)).MinW(ui.Px(0))
+		}
+	})
 }
 
 // exportFoot says where the export goes, how far writing has come or why
 // it stopped, beside Cancel and Export.
-func (a *AppState) exportFoot(c *ui.Ctx, semantic theme.Theme, m exportMetrics, job *exportJob) {
+func (a *AppState) exportFoot(c *ui.Ctx, semantic theme.Theme, m exportMetrics, job *exportJob, animate bool) {
 	ui.Row(c).W(ui.Pct(1)).Gap(m.gap).Align(ui.AlignStart, ui.AlignCenter).Shrink(0).Body(func() {
 		ui.Row(c).W(ui.Flex(1)).MinW(ui.Px(0)).Gap(theme.Space08.DIPs(m.scale)).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
 			switch {
@@ -550,9 +591,9 @@ func (a *AppState) exportFoot(c *ui.Ctx, semantic theme.Theme, m exportMetrics, 
 			}
 		})
 		components.Button{Key: "cancel", Label: locales.Cancel(), Style: components.SubtleButton,
-			Size: components.MediumButton, Action: a.closeExport, Disabled: job.writing}.View(c, semantic)
+			Size: components.MediumButton, Animate: animate, Action: a.closeExport, Disabled: job.writing}.View(c, semantic)
 		components.Button{Key: "export", Label: locales.Export(), Style: components.PrimaryButton,
-			Size: components.MediumButton, Disabled: job.writing || job.plan == nil || job.planErr != nil,
+			Size: components.MediumButton, Animate: animate, Disabled: job.writing || job.plan == nil || job.planErr != nil,
 			Action: a.runExport}.View(c, semantic)
 	})
 }

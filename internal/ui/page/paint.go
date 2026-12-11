@@ -12,7 +12,7 @@ import (
 	"github.com/ekesti/etch/ui"
 )
 
-func mulAlpha(c ui.Color, a float32) ui.Color { return c.WithAlpha(c.A * a) }
+func mulAlpha(c ui.Color, a float32) ui.Color { return c.ScaleAlpha(a) }
 
 func textRect(r geom.RectF) text.Rect {
 	return text.Rect{X: float32(r.X), Y: float32(r.Y), W: float32(r.W), H: float32(r.H)}
@@ -97,8 +97,12 @@ func (el *Element) paintAt(p components.VectorPainter, r text.Rect, focused bool
 			continue
 		}
 		ux := ox + u.x
+		if el.print != nil {
+			el.paintMarker(p, u, ux, uy)
+			el.paintQuotes(p, u, ox, uy)
+		}
 		// Quote bars, one per quote level.
-		for q := 0; q < u.pres.Context.Quotes; q++ {
+		for q := 0; q < u.pres.Context.Quotes && el.print == nil; q++ {
 			bx := ox + listIndent(u.pres.Context.Indent, m) + float32(q)*m.Indent + m.Indent*0.3
 			fillRect(p, text.Rect{X: bx, Y: uy - m.Gap/2, W: 2, H: u.h + m.Gap}, t.Prose.Subtle, 1)
 		}
@@ -238,12 +242,16 @@ func (el *Element) paintSuggestionHint(p components.VectorPainter, view text.Rec
 }
 
 func (el *Element) paintCaretInView(p components.VectorPainter, r text.Rect, focused bool) {
+	el.paintCaretInViewAt(p, r, focused, el.viewFrameNow())
+}
+
+func (el *Element) paintCaretInViewAt(p components.VectorPainter, r text.Rect, focused bool, now time.Time) {
 	ed := el.Editor
 	if ed == nil || ed.layout == nil {
 		return
 	}
 	el.caretMoving = false
-	now, animate := el.viewFrameNow(), !el.reduceMotion
+	animate := !el.reduceMotion
 	// The caret is drawn over the page at the page's offset: it is drawn
 	// again as long as either moves, or it stays where the page was as
 	// the page's glide runs on after the caret's ends.
@@ -257,6 +265,21 @@ func (el *Element) paintCaretInView(p components.VectorPainter, r text.Rect, foc
 		cr.Y += r.Y + el.Top - el.offset()
 		el.paintCaret(p, r, cr, sel.IsCollapsed(), now, animate)
 	}
+}
+
+func (el *Element) caretBreathes(view text.Rect, focused bool) bool {
+	ed := el.Editor
+	if !focused || el.still || el.reduceMotion || ed == nil || ed.deco.Composition != nil || el.textGesture() != nil {
+		return false
+	}
+	sel := el.shownSelection()
+	if sel.Kind != doc.SelectText || !sel.IsCollapsed() || !el.caret.Shown() {
+		return false
+	}
+	cr := textRect(el.caret.Value())
+	cr.X += view.X + el.column
+	cr.Y += view.Y + el.Top - el.offset()
+	return cr.Y+cr.H > view.Y && cr.Y < view.Y+view.H && cr.X+cr.W > view.X && cr.X < view.X+view.W
 }
 
 type shownUnit struct {

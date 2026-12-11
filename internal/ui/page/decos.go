@@ -339,7 +339,7 @@ func (el *Element) paintOutlines(p components.VectorPainter, ox, oy float32, now
 }
 
 func (el *Element) paintLine(p components.VectorPainter, sd *shownDeco, ox, oy float32, now time.Time, animate bool) {
-	if sd.look.line == present.LineNone {
+	if sd.look.line == present.LineNone && !sd.look.strike {
 		return
 	}
 	ink := sd.look.ink
@@ -363,6 +363,14 @@ func (el *Element) paintLine(p components.VectorPainter, sd *shownDeco, ox, oy f
 			// standing off it as a background does.
 			r := outset(text.Rect{X: x, Y: oy + row.box.Y, W: w, H: row.box.H}, decoPad, 1)
 			components.PaintRing(p, el.scaleFactor(), rectF(r), outlineRadius(el.Editor.metrics, r), 0, ink)
+		}
+		if sd.look.strike && w > 0 {
+			sy := oy + row.box.Y + row.box.H*0.52
+			if row.base > row.box.Y {
+				sy = oy + row.base - (row.base-row.box.Y)*0.36
+			}
+			thick := max(row.box.H*0.06, 1)
+			fillRect(p, text.Rect{X: x, Y: sy - thick/2, W: w, H: thick}, ink, 0)
 		}
 	}
 }

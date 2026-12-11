@@ -34,7 +34,7 @@ func (n *NoticeCenter) View(c *ui.Ctx, semantic theme.Theme, animate bool, botto
 		Align(ui.AlignEnd, ui.AlignEnd).
 		Pad(ui.PadTRBL(margin, margin, bottom+margin, margin)).
 		Body(func() {
-			ui.Scope(c, func(c *ui.Ctx) {
+			ui.Boundary(c, func(c *ui.Ctx) {
 				n.stateRev().Get(c)
 				now := time.Unix(0, 0).Add(c.Now())
 				nextDelay, nextTimerKey, snapshot := n.stepEntries(now, animate)
@@ -121,13 +121,22 @@ func (n *NoticeCenter) stepEntries(now time.Time, animate bool) (time.Duration, 
 		}
 	}
 
+	const exitCleanup = components.MotionNormal + 50*time.Millisecond
 	var soonest time.Duration
 	var soonestKey string
 	kept := n.entries[:0]
 	for _, e := range n.entries {
 		if e.exiting {
-			if !animate || now.Sub(e.exitAt) >= components.MotionNormal+50*time.Millisecond {
+			if !animate || now.Sub(e.exitAt) >= exitCleanup {
 				continue
+			}
+			rem := exitCleanup - now.Sub(e.exitAt)
+			if rem < 0 {
+				rem = 0
+			}
+			if soonestKey == "" || rem < soonest {
+				soonest = rem
+				soonestKey = fmt.Sprintf("notice-exit-%d", e.seq)
 			}
 		} else if !e.notice.Sticky && !n.hovered {
 			rem := e.notice.Kind.shown() - e.elapsed
@@ -234,7 +243,11 @@ func noticeToastCard(
 // noticeTransition brings a toast up into its place and lets it fade where it
 // stood; without motion they come and go at once.
 func noticeTransition(animate bool) ui.PresenceSpec {
-	return components.PopoverPresence(0, animate)
+	if !animate {
+		snap := ui.SpringSpec{Instant: true}
+		return ui.PresenceSpec{Enter: snap, Exit: snap}
+	}
+	return ui.PresenceSpec{Enter: toastSpring, Exit: toastSpring}
 }
 
 func windowFLIPKey(key string) uint64 {

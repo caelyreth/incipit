@@ -220,7 +220,7 @@ func (ed *Editor) Do(in vocab.Intent, at time.Time) bool {
 // DoInput runs an input.
 func (ed *Editor) DoInput(in vocab.Input) bool {
 	if in.At.IsZero() {
-		in.At = time.Now()
+		in.At = ed.now()
 	}
 	switch in.Intent.(type) {
 	case vocab.Timer, profile.SetSuggestion:

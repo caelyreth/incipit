@@ -20,6 +20,7 @@ import (
 // Metrics are the page's prose and margin measures needed to lay out a table.
 type Metrics struct {
 	Body, Spacing, Width, Margin, Reach float32
+	Fit                                 bool
 }
 
 // Line is a single prose line height.
@@ -30,6 +31,8 @@ type TextShape struct {
 	Width        float32
 	NoBreakWords bool
 	Align        text.Align
+	Justify      bool
+	Balance      bool
 }
 
 // CellLayout is the measured layout of one table cell surface.

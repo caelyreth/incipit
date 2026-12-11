@@ -118,7 +118,7 @@ func (el *Element) Tools(surface vocab.Surface) []components.ToolGroup {
 // RunTool runs a tool's command as its chord would, the tools staying.
 func (el *Element) RunTool(id string) {
 	el.tools.byTool = true
-	el.run(vocab.Command{ID: vocab.CommandID(id)}, time.Now())
+	el.run(vocab.Command{ID: vocab.CommandID(id)}, el.eventTime())
 }
 
 // toolShape is how the bar draws a group of a shape.
