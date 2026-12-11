@@ -331,7 +331,14 @@ func (pl *pageLayout) objectRows(u *unitLayout) []row {
 	if u.gaps[0] != nil {
 		rows = append(rows, row{gap: u.gaps[0]})
 	}
+	var cards []*surfaceLayout
 	for _, s := range u.surfaces {
+		if s.card {
+			if s.shown {
+				cards = append(cards, s)
+			}
+			continue
+		}
 		// An own slot not shown is passed through all the same, as
 		// horizontal motion passes it: arriving opens it.
 		if n := len(rows); n > 0 && rows[n-1].gap == nil && besides(rows[n-1].band, s) {
@@ -339,6 +346,9 @@ func (pl *pageLayout) objectRows(u *unitLayout) []row {
 			continue
 		}
 		rows = append(rows, row{band: []*surfaceLayout{s}})
+	}
+	for _, c := range cards {
+		rows = append(rows, row{band: []*surfaceLayout{c}})
 	}
 	if u.gaps[1] != nil {
 		rows = append(rows, row{gap: u.gaps[1]})
