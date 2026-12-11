@@ -8,7 +8,6 @@ import (
 	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/kit/overlay"
-	"github.com/ekesti/etch/rt"
 	sysinput "github.com/ekesti/etch/sys/input"
 	sysmenu "github.com/ekesti/etch/sys/menu"
 	"github.com/ekesti/etch/ui"
@@ -93,57 +92,6 @@ func TestMenuCallbacksBumpReactiveRevision(t *testing.T) {
 	}
 }
 
-type testMockFlyout struct {
-	spec    ui.FlyoutSpec
-	surf    *rt.Surface
-	view    *ui.View
-	closed  bool
-	onClose []func()
-}
-
-func (f *testMockFlyout) Show(bool) {
-	f.view.RebuildFrame()
-}
-func (f *testMockFlyout) Focus() {}
-func (f *testMockFlyout) SetAnchor(a geom.RectF) {
-	f.spec.Anchor = a
-}
-func (f *testMockFlyout) Invalidate() {
-	if !f.closed {
-		f.view.RequestFrame()
-		f.view.StepFrame(0, 0)
-	}
-}
-func (f *testMockFlyout) Close() {
-	if f.closed {
-		return
-	}
-	f.closed = true
-	f.view.Detach()
-	for _, fn := range append([]func(){}, f.onClose...) {
-		fn()
-	}
-}
-func (f *testMockFlyout) OnClose(fn func()) {
-	f.onClose = append(f.onClose, fn)
-}
-
-type testFlyoutHost struct {
-	opened []*testMockFlyout
-}
-
-func (h *testFlyoutHost) open(spec ui.FlyoutSpec, root func(*ui.Ctx)) ui.FlyoutHandle {
-	surf := rt.NewSurface(nil, 360, 320, 1)
-	if spec.Material {
-		surf.SetEnv(sysinput.Env{Scale: 1, ShowsMaterial: true}, sysinput.EnvVibrancy)
-	}
-	v := ui.NewView(surf, root, ui.ViewOptions{DisableTasks: true, DisableDevControl: true})
-	v.RebuildFrame()
-	mf := &testMockFlyout{spec: spec, surf: surf, view: v}
-	h.opened = append(h.opened, mf)
-	return mf
-}
-
 func TestOverlayItemsMarksAndIconsPerLevel(t *testing.T) {
 	t.Parallel()
 	var m Menu
@@ -189,7 +137,6 @@ func TestIncipitFlyoutMenuPresentationAndSubmenuPad(t *testing.T) {
 	settings := theme.DefaultSettings()
 	settings.DrawnMenus = true
 	semantic := settings.Semantic()
-	host := &testFlyoutHost{}
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		theme.Provide(c, settings, semantic, func() {
@@ -213,7 +160,7 @@ func TestIncipitFlyoutMenuPresentationAndSubmenuPad(t *testing.T) {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	tv.View.SetFlyoutOpener(host.open)
+	host := tv.EnableFlyouts()
 	tv.StepFrame(0)
 
 	trig, ok := tv.FindByText("Actions")
@@ -222,24 +169,26 @@ func TestIncipitFlyoutMenuPresentationAndSubmenuPad(t *testing.T) {
 	}
 	tv.Click(trig)
 
-	if len(host.opened) != 1 {
-		t.Fatalf("opened flyouts = %d, want 1", len(host.opened))
+	if len(host.Opened) != 1 {
+		t.Fatalf("opened flyouts = %d, want 1", len(host.Opened))
 	}
-	root := host.opened[0]
+	root := host.Opened[0]
 	wantRadius := theme.DefaultControls.PanelRadius
-	if !root.spec.Material || root.spec.Radius != wantRadius || !root.spec.FadeIn {
-		t.Fatalf("root flyout spec = %+v, want Material=true Radius=%v FadeIn=true", root.spec, wantRadius)
+	if !root.Spec.Material || root.Spec.Radius != wantRadius || !root.Spec.FadeIn {
+		t.Fatalf("root flyout spec = %+v, want Material=true Radius=%v FadeIn=true", root.Spec, wantRadius)
 	}
 
 	// Verify minimum panel width (180*k) inside the flyout view.
-	rootNodes := root.view.Dev().TreeSnapshot()
+	rootTree := root.AccessTree()
 	var menuBounds, moreBounds geom.RectF
-	for _, n := range rootNodes {
-		if n.Role == sysinput.RoleMenu {
-			menuBounds = n.Bounds
-		}
-		if n.Role == sysinput.RoleMenuItem && n.Label == "More" {
-			moreBounds = n.Bounds
+	if rootTree != nil {
+		for _, n := range rootTree.Nodes {
+			if n.Role == sysinput.RoleMenu {
+				menuBounds = geom.RectF{X: float64(n.Bounds.X), Y: float64(n.Bounds.Y), W: float64(n.Bounds.W), H: float64(n.Bounds.H)}
+			}
+			if n.Role == sysinput.RoleMenuItem && n.Label == "More" {
+				moreBounds = geom.RectF{X: float64(n.Bounds.X), Y: float64(n.Bounds.Y), W: float64(n.Bounds.W), H: float64(n.Bounds.H)}
+			}
 		}
 	}
 	if menuBounds.W < 180 {
@@ -250,28 +199,28 @@ func TestIncipitFlyoutMenuPresentationAndSubmenuPad(t *testing.T) {
 	}
 
 	// Hover the "More" submenu item inside the root flyout to open child flyout.
-	root.view.DispatchEvent(sysinput.SurfaceEvent{
+	root.DispatchEvent(sysinput.SurfaceEvent{
 		Kind: sysinput.PointerMove,
 		X:    moreBounds.X + moreBounds.W/2,
 		Y:    moreBounds.Y + moreBounds.H/2,
 	})
-	root.view.StepFrame(0, 0)
+	root.StepFrame()
 
-	if len(host.opened) != 2 {
-		t.Fatalf("opened flyouts after submenu hover = %d, want 2", len(host.opened))
+	if len(host.Opened) != 2 {
+		t.Fatalf("opened flyouts after submenu hover = %d, want 2", len(host.Opened))
 	}
-	sub := host.opened[1]
-	if sub.spec.Parent != root {
+	sub := host.Opened[1]
+	if sub.Parent != root {
 		t.Fatal("expected submenu flyout Parent to be root flyout")
 	}
-	if !sub.spec.Material || sub.spec.Radius != wantRadius || !sub.spec.FadeIn {
-		t.Fatalf("submenu flyout spec = %+v, want Material=true Radius=%v FadeIn=true", sub.spec, wantRadius)
+	if !sub.Spec.Material || sub.Spec.Radius != wantRadius || !sub.Spec.FadeIn {
+		t.Fatalf("submenu flyout spec = %+v, want Material=true Radius=%v FadeIn=true", sub.Spec, wantRadius)
 	}
 	wantPad := float64(theme.Space04.DIPs(theme.DefaultUIFontSize) + 1 + Rim)
-	if math.Abs(sub.spec.Anchor.Y-(moreBounds.Y-wantPad)) > 0.01 ||
-		math.Abs(sub.spec.Anchor.H-(moreBounds.H+2*wantPad)) > 0.01 {
+	if math.Abs(sub.Spec.Anchor.Y-(moreBounds.Y-wantPad)) > 0.01 ||
+		math.Abs(sub.Spec.Anchor.H-(moreBounds.H+2*wantPad)) > 0.01 {
 		t.Fatalf("submenu Anchor = %+v, want Y=%v H=%v (row=%+v pad=%v)",
-			sub.spec.Anchor, moreBounds.Y-wantPad, moreBounds.H+2*wantPad, moreBounds, wantPad)
+			sub.Spec.Anchor, moreBounds.Y-wantPad, moreBounds.H+2*wantPad, moreBounds, wantPad)
 	}
 }
 
@@ -280,7 +229,6 @@ func TestIncipitContextMenuAndMenuButtonFlyout(t *testing.T) {
 	settings := theme.DefaultSettings()
 	settings.DrawnMenus = true
 	semantic := settings.Semantic()
-	host := &testFlyoutHost{}
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		theme.Provide(c, settings, semantic, func() {
@@ -309,7 +257,7 @@ func TestIncipitContextMenuAndMenuButtonFlyout(t *testing.T) {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	tv.View.SetFlyoutOpener(host.open)
+	host := tv.EnableFlyouts()
 	tv.StepFrame(0)
 
 	target, ok := tv.FindByText("RightClickTarget")
@@ -317,13 +265,13 @@ func TestIncipitContextMenuAndMenuButtonFlyout(t *testing.T) {
 		t.Fatal("RightClickTarget not found")
 	}
 	tv.RightClick(target)
-	if len(host.opened) != 1 {
-		t.Fatalf("context menu flyouts = %d, want 1", len(host.opened))
+	if len(host.Opened) != 1 {
+		t.Fatalf("context menu flyouts = %d, want 1", len(host.Opened))
 	}
-	ctxFl := host.opened[0]
+	ctxFl := host.Opened[0]
 	wantRadius := theme.DefaultControls.PanelRadius
-	if !ctxFl.spec.Material || ctxFl.spec.Radius != wantRadius || !ctxFl.spec.FadeIn {
-		t.Fatalf("context flyout spec = %+v, want Material=true Radius=%v FadeIn=true", ctxFl.spec, wantRadius)
+	if !ctxFl.Spec.Material || ctxFl.Spec.Radius != wantRadius || !ctxFl.Spec.FadeIn {
+		t.Fatalf("context flyout spec = %+v, want Material=true Radius=%v FadeIn=true", ctxFl.Spec, wantRadius)
 	}
 	ctxFl.Close()
 
@@ -332,12 +280,12 @@ func TestIncipitContextMenuAndMenuButtonFlyout(t *testing.T) {
 		t.Fatal("MenuButton not found")
 	}
 	tv.Click(btn)
-	if len(host.opened) != 2 {
-		t.Fatalf("MenuButton flyouts = %d, want 2", len(host.opened))
+	if len(host.Opened) != 2 {
+		t.Fatalf("MenuButton flyouts = %d, want 2", len(host.Opened))
 	}
-	mbFl := host.opened[1]
-	if !mbFl.spec.Material || mbFl.spec.Radius != wantRadius || !mbFl.spec.FadeIn {
-		t.Fatalf("MenuButton flyout spec = %+v, want Material=true Radius=%v FadeIn=true", mbFl.spec, wantRadius)
+	mbFl := host.Opened[1]
+	if !mbFl.Spec.Material || mbFl.Spec.Radius != wantRadius || !mbFl.Spec.FadeIn {
+		t.Fatalf("MenuButton flyout spec = %+v, want Material=true Radius=%v FadeIn=true", mbFl.Spec, wantRadius)
 	}
 }
 
