@@ -185,10 +185,13 @@ func MenuItem(e *MenuEntry, n IconName) *MenuEntry {
 }
 
 type contextMenuSlot struct {
-	open          *ui.State[bool]
-	rev           *ui.State[uint64]
-	items         []overlay.MenuItem
-	triggerBounds geom.RectF
+	open           *ui.State[bool]
+	rev            *ui.State[uint64]
+	items          []overlay.MenuItem
+	triggerBounds  geom.RectF
+	overlayToggled bool
+	ignoreClick    bool
+	inClick        bool
 }
 
 // ContextMenuOpts configures AttachContextMenu.
@@ -207,39 +210,65 @@ func AttachMenu(c *ui.Ctx, semantic theme.Theme, label string, build func(*Menu)
 			rev:  ui.NewState(uint64(0)),
 		}
 	})
-	slot.rev.Get(c)
-	if slot.open.Get(c) {
-		var m Menu
-		if build != nil {
-			build(&m)
-		}
-		slot.items = m.overlayItems(slot.rev)
-	}
-	closeMenu := func() { slot.open.Set(false) }
-	toggle := func() {
-		if cfg.presentation == SystemMenus && surf != nil && build != nil {
+	ui.Boundary(c, func(c *ui.Ctx) {
+		slot.rev.Get(c)
+		if slot.open.Get(c) {
 			var m Menu
-			build(&m)
-			if showNativeMenu(c, &m, slot.rev, slot.triggerBounds.X, slot.triggerBounds.Y+slot.triggerBounds.H) {
+			if build != nil {
+				build(&m)
+			}
+			slot.items = m.overlayItems(slot.rev)
+		}
+		closeMenu := func() { slot.open.Set(false) }
+		toggle := func() {
+			inClick := slot.inClick
+			ignore := slot.ignoreClick
+			overToggled := slot.overlayToggled
+			slot.inClick = false
+			slot.ignoreClick = false
+			slot.overlayToggled = false
+			if cfg.presentation == SystemMenus && surf != nil && build != nil {
+				slot.open.Set(false)
+				var m Menu
+				build(&m)
+				if showNativeMenu(c, &m, slot.rev, slot.triggerBounds.X, slot.triggerBounds.Y+slot.triggerBounds.H) {
+					return
+				}
+			}
+			if inClick && (ignore || overToggled) {
 				return
 			}
+			slot.open.Set(!slot.open.Peek())
 		}
-		slot.open.Set(!slot.open.Peek())
-	}
-	overlay.Menu(c, slot.open, slot.items,
-		func(c *ui.Ctx, h ui.Handle, opened bool) {
-			h.OnLayout(func(bounds, _ geom.RectF) {
-				slot.triggerBounds = bounds
-			})
-			if renderTrigger != nil {
-				renderTrigger(c, h, opened, toggle)
-			}
-		},
-		func(c *ui.Ctx, h ui.Handle, it overlay.MenuItem, st overlay.MenuRenderItemState) {
-			renderIncipitMenuItem(c, h, it, st, semantic, scale, closeMenu)
-		},
-		incipitMenuOpts(semantic, scale, label, PopoverTransition(scale, true)),
-	)
+		animate := MotionEnabled(c, true)
+		menuOpts := incipitMenuOpts(semantic, scale, label, PopoverTransition(scale, animate))
+		menuOpts.OnOpenChange = func(bool) {
+			slot.overlayToggled = true
+		}
+		overlay.Menu(c, slot.open, slot.items,
+			func(c *ui.Ctx, h ui.Handle, opened bool) {
+				h = h.
+					OnLayout(func(bounds, _ geom.RectF) {
+						slot.triggerBounds = bounds
+					}).
+					OnPointerDown(func(*ui.InputEvent) {
+						slot.ignoreClick = opened && !slot.open.Peek()
+						slot.overlayToggled = false
+						slot.inClick = false
+					}).
+					OnClick(func(*ui.InputEvent) {
+						slot.inClick = true
+					})
+				if renderTrigger != nil {
+					renderTrigger(c, h, opened, toggle)
+				}
+			},
+			func(c *ui.Ctx, h ui.Handle, it overlay.MenuItem, st overlay.MenuRenderItemState) {
+				renderIncipitMenuItem(c, h, it, st, semantic, scale, closeMenu)
+			},
+			menuOpts,
+		)
+	})
 }
 
 // AttachContextMenu renders target wrapped in an overlay.ContextMenu built lazily via build.
@@ -253,45 +282,48 @@ func AttachContextMenu(c *ui.Ctx, semantic theme.Theme, label string, build func
 			rev:  ui.NewState(uint64(0)),
 		}
 	})
-	slot.rev.Get(c)
-	if slot.open.Get(c) {
-		var m Menu
-		if build != nil {
-			build(&m)
-		}
-		slot.items = m.overlayItems(slot.rev)
-	}
-	nonFocusable := len(opts) > 0 && opts[0].Focusable != nil && !*opts[0].Focusable
-	var onNativeOpen func(x, y float32) bool
-	if cfg.presentation == SystemMenus && surf != nil && build != nil {
-		onNativeOpen = func(x, y float32) bool {
+	ui.Boundary(c, func(c *ui.Ctx) {
+		slot.rev.Get(c)
+		if slot.open.Get(c) {
 			var m Menu
-			build(&m)
-			return showNativeMenu(c, &m, slot.rev, float64(x), float64(y))
+			if build != nil {
+				build(&m)
+			}
+			slot.items = m.overlayItems(slot.rev)
 		}
-	}
-	closeMenu := func() { slot.open.Set(false) }
-	controls := theme.DefaultControls.Scaled(scale)
-	inset := theme.Space04.DIPs(scale) + 1
-	overlay.ContextMenu(c, slot.items, renderTarget,
-		func(c *ui.Ctx, h ui.Handle, it overlay.MenuItem, st overlay.MenuRenderItemState) {
-			renderIncipitMenuItem(c, h, it, st, semantic, scale, closeMenu)
-		},
-		overlay.ContextMenuOpts{
-			Open:             slot.open,
-			NonFocusable:     nonFocusable,
-			Label:            label,
-			ZOrder:           240,
-			OnNativeOpen:     onNativeOpen,
-			Transition:       PopoverTransition(scale, true),
-			Flyout:           true,
-			FlyoutMaterial:   true,
-			FlyoutRadius:     controls.PanelRadius,
-			FlyoutFadeIn:     true,
-			FlyoutSubmenuPad: inset + Rim,
-			RenderContainer: func(c *ui.Ctx, h ui.Handle, st overlay.OverlayState) {
-				renderIncipitMenuContainer(c, h, st, semantic, scale)
+		nonFocusable := len(opts) > 0 && opts[0].Focusable != nil && !*opts[0].Focusable
+		var onNativeOpen func(x, y float32) bool
+		if cfg.presentation == SystemMenus && surf != nil && build != nil {
+			onNativeOpen = func(x, y float32) bool {
+				var m Menu
+				build(&m)
+				return showNativeMenu(c, &m, slot.rev, float64(x), float64(y))
+			}
+		}
+		closeMenu := func() { slot.open.Set(false) }
+		controls := theme.DefaultControls.Scaled(scale)
+		inset := theme.Space04.DIPs(scale) + 1
+		animate := MotionEnabled(c, true)
+		overlay.ContextMenu(c, slot.items, renderTarget,
+			func(c *ui.Ctx, h ui.Handle, it overlay.MenuItem, st overlay.MenuRenderItemState) {
+				renderIncipitMenuItem(c, h, it, st, semantic, scale, closeMenu)
 			},
-		},
-	)
+			overlay.ContextMenuOpts{
+				Open:             slot.open,
+				NonFocusable:     nonFocusable,
+				Label:            label,
+				ZOrder:           240,
+				OnNativeOpen:     onNativeOpen,
+				Transition:       PopoverTransition(scale, animate),
+				Flyout:           true,
+				FlyoutMaterial:   true,
+				FlyoutRadius:     controls.PanelRadius,
+				FlyoutFadeIn:     true,
+				FlyoutSubmenuPad: inset + Rim,
+				RenderContainer: func(c *ui.Ctx, h ui.Handle, st overlay.OverlayState) {
+					renderIncipitMenuContainer(c, h, st, semantic, scale)
+				},
+			},
+		)
+	})
 }

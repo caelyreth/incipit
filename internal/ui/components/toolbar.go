@@ -182,7 +182,8 @@ func (b ToolBar) capView(c *ui.Ctx, semantic theme.Theme, key string, shown bool
 	}
 	Keycaps(c, style, []string{key}, "").
 		Float().
-		Pos(0, 0).
+		InsetRight(-3*unit).
+		InsetBottom(-3*unit).
 		PassThrough().
 		BindOpacity(amount).
 		BindScale(ui.Lerp(c, 0.8, 1.0, amount))
@@ -245,6 +246,11 @@ func (b ToolBar) choice(c *ui.Ctx, semantic theme.Theme, g ToolGroup) {
 					},
 				},
 			)
+			if b.Keyed && g.OpenCap != "" {
+				ui.Boundary(c, func(c *ui.Ctx) {
+					b.capView(c, semantic, g.OpenCap, b.Keyed && b.Armed && enabled && !openSt.Get(c))
+				})
+			}
 		})
 	})
 }
@@ -304,7 +310,11 @@ func (b ToolBar) menu(c *ui.Ctx, semantic theme.Theme, panel ui.Handle, ps overl
 						if !t.Enabled {
 							item = item.Opacity(DisabledOpacity)
 						} else {
-							item = item.Interactive(ui.Style{}.Bg(semantic.GhostElement.Hover), HoverSpring(b.Animate))
+							item = item.InteractiveOpts(ui.InteractiveOpts{
+								Hover:    ui.Style{}.Bg(semantic.GhostElement.Hover),
+								HoverIn:  HoverInSpring(b.Animate),
+								HoverOut: HoverOutSpring(b.Animate),
+							})
 						}
 						item.Body(func() {
 							markSize := 14 * scale / theme.DefaultUIFontSize

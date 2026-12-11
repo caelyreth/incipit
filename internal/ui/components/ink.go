@@ -103,5 +103,5 @@ func InkStar(p VectorPainter, x, y, size float32, ink ui.Color, glow float32) {
 	pb.QuadTo(x-w, y+w, x-r, y)
 	pb.QuadTo(x-w, y-w, x, y-r)
 	pb.Close()
-	p.FillPath(svg.WrapPath(pb.Commands()), svg.FillNonZero, ink.WithAlpha(0.45+0.55*glow))
+	p.FillPath(svg.WrapPath(pb.Commands()), svg.FillNonZero, ink.ScaleAlpha(0.45+0.55*glow))
 }

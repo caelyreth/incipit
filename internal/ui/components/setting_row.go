@@ -27,15 +27,15 @@ func (r SettingRow) View(c *ui.Ctx, semantic theme.Theme) ui.Handle {
 	scale := UIFontSize(c)
 	inset := theme.Space16.DIPs(scale)
 	lead := inset + r.Indent
+	minTextW := 180 * scale / theme.DefaultUIFontSize
 	return ui.Col(c).Shrink(0).W(ui.Pct(1)).MinW(ui.Px(0)).Body(func() {
-		ui.Row(c).W(ui.Pct(1)).MinW(ui.Px(0)).
+		ui.Wrap(c).W(ui.Pct(1)).MinW(ui.Px(0)).
 			MinH(ui.Px(theme.DefaultControls.Scaled(scale).Row+theme.Space12.DIPs(scale))).
 			Align(ui.AlignSpaceBetween, ui.AlignCenter).
 			Gap(theme.Space16.DIPs(scale)).
 			Pad(ui.PadTRBL(theme.Space12.DIPs(scale), inset, theme.Space12.DIPs(scale), lead)).
 			Body(func() {
-				ui.Col(c).W(ui.Flex(1)).MinW(ui.Px(0)).
-					Gap(theme.Space02.DIPs(scale)).Body(func() {
+				ui.Col(c).W(ui.Flex(1)).MinW(ui.Px(minTextW)).MaxW(ui.Pct(1)).Gap(theme.Space02.DIPs(scale)).Body(func() {
 					ui.Row(c).W(ui.Pct(1)).MinW(ui.Px(0)).Align(ui.AlignStart, ui.AlignCenter).Gap(theme.Space04.DIPs(scale)).Body(func() {
 						if r.LabelText != nil {
 							r.LabelText()

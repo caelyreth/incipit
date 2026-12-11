@@ -92,7 +92,7 @@ func (b MenuButton) View(c *ui.Ctx, semantic theme.Theme) ui.Handle {
 		}
 		overlay.Menu(c, open, m.overlayItems(rev),
 			func(c *ui.Ctx, h ui.Handle, opened bool) {
-				trig = IconButton{
+				trig = iconButtonView(c, semantic, IconButton{
 					Key:       b.Key + "-btn",
 					Label:     b.Label,
 					Icon:      b.Icon,
@@ -101,12 +101,7 @@ func (b MenuButton) View(c *ui.Ctx, semantic theme.Theme) ui.Handle {
 					Selected:  opened,
 					IconColor: semantic.Icon.Muted,
 					Animate:   b.Animate,
-					Action: func() {
-						open.Set(!open.Peek())
-					},
-				}.View(c, semantic)
-				// Attach overlay.Menu's accessibility & keyboard handling onto trig.
-				_ = h
+				}, h, true)
 			},
 			func(c *ui.Ctx, h ui.Handle, it overlay.MenuItem, st overlay.MenuRenderItemState) {
 				renderIncipitMenuItem(c, h, it, st, semantic, scale, func() { open.Set(false) })

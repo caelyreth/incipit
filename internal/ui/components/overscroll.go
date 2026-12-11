@@ -148,6 +148,8 @@ func BindOverscroll(
 		OnScroll: func(ev *ui.InputEvent) {
 			raw := input.SurfaceEvent{
 				Kind:        input.PointerScroll,
+				Timestamp:   ev.Timestamp,
+				Mods:        ev.Mods,
 				DX:          float64(ev.DX),
 				DY:          float64(ev.DY),
 				Precise:     ev.Precise,
@@ -155,7 +157,7 @@ func BindOverscroll(
 				ScrollPhase: ev.ScrollPhase,
 			}
 			if style.Handle(over, raw, state, axis, viewport, uiFontSize) {
-				ev.StopPropagation()
+				ev.PreventDefault()
 			}
 		},
 	})

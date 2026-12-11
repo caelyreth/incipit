@@ -119,6 +119,6 @@ func DropFrame(p VectorPainter, r geom.RectF, radius, shown float32, t theme.The
 	if p == nil || r.W <= 0.5 || r.H <= 0.5 || shown <= 0 {
 		return
 	}
-	p.FillRoundedRect(r, [4]float32{radius, radius, radius, radius}, t.Accent.Hint.WithAlpha(shown))
-	DashedOutline(p, r, radius, 1, t.Accent.Foreground.WithAlpha(0.65*shown))
+	p.FillRoundedRect(r, [4]float32{radius, radius, radius, radius}, t.Accent.Hint.ScaleAlpha(shown))
+	DashedOutline(p, r, radius, 1, t.Accent.Foreground.ScaleAlpha(0.65*shown))
 }

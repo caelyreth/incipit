@@ -63,7 +63,7 @@ func glyphDrop(key string) float32 {
 func (k Keycap) Square(key string) bool { return utf8.RuneCountInString(key) == 1 }
 
 // Lift is how far a cap's glyphs rise to center optically.
-func (k Keycap) Lift() float32 { return capLift(nil, k.scale) }
+func (k Keycap) Lift() float32 { return capLiftSys(k.textSys(), k.scale) }
 
 // Keycaps is a run of caps as an element, labelled for assistive
 // technology as label.
@@ -133,7 +133,7 @@ func (k Keycap) PaintCaptioned(p VectorPainter, keys []string, caption string, l
 	}
 	_, width := k.Widths(keys)
 	line := k.Text.LineHeight(k.scale)
-	p.DrawText(left+width+2*k.Gap, top+(k.Height-line)/2-k.Lift(), k.glyphs(caption), k.Ink.WithAlpha(alpha))
+	p.DrawText(left+width+2*k.Gap, top+(k.Height-line)/2-k.Lift(), k.glyphs(caption), k.Ink.ScaleAlpha(alpha))
 }
 
 // Paint draws keys as a run of caps from left, their tops at top, faded by
@@ -144,9 +144,9 @@ func (k Keycap) Paint(p VectorPainter, keys []string, left, top, alpha float32) 
 	}
 	widths, _ := k.Widths(keys)
 	line := k.Text.LineHeight(k.scale)
-	faceCol := k.Face.WithAlpha(alpha)
-	borderCol := k.Border.WithAlpha(alpha)
-	inkCol := k.Ink.WithAlpha(alpha)
+	faceCol := k.Face.ScaleAlpha(alpha)
+	borderCol := k.Border.ScaleAlpha(alpha)
+	inkCol := k.Ink.ScaleAlpha(alpha)
 	radii := [4]float32{k.Radius, k.Radius, k.Radius, k.Radius}
 	for index, key := range keys {
 		box := geom.RectF{X: float64(left), Y: float64(top), W: float64(widths[index]), H: float64(k.Height)}

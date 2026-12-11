@@ -43,7 +43,7 @@ func (s Segmented) View(c *ui.Ctx, semantic theme.Theme) ui.Handle {
 		if activeSt.Peek() != selected {
 			activeSt.Set(selected)
 		}
-		spring := Settle(MotionNormal)
+		spring := Glide(MotionNormal)
 		if !s.Animate {
 			spring = motion.SpringSpec{Instant: true}
 		}

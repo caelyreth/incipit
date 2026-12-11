@@ -134,10 +134,7 @@ func (t *SelectionTrack) observe(row ui.Handle) {
 }
 
 func (t *SelectionTrack) frameNow() time.Time {
-	if t.now > 0 {
-		return time.Unix(0, 0).Add(t.now)
-	}
-	return time.Now()
+	return time.Unix(0, 0).Add(t.now)
 }
 
 func (t *SelectionTrack) requestFrame() {
@@ -258,9 +255,9 @@ func (t *SelectionTrack) paint(p VectorPainter, rect geom.RectF, style Selection
 	box.X += rect.X
 	box.Y += rect.Y
 	radii := [4]float32{style.Radius, style.Radius, style.Radius, style.Radius}
-	p.FillRoundedRect(box, radii, style.Fill.WithAlpha(alpha))
+	p.FillRoundedRect(box, radii, style.Fill.ScaleAlpha(alpha))
 	if style.Border.A > 0 {
-		p.Border(box, radii, 1, style.Border.WithAlpha(alpha))
+		p.Border(box, radii, 1, style.Border.ScaleAlpha(alpha))
 	}
 }
 
@@ -299,7 +296,7 @@ func (t *SelectionTrack) paintMarker(p VectorPainter, rect geom.RectF, style Sel
 	}
 	box.X += rect.X
 	box.Y += rect.Y
-	paintSelectionMarker(p, box, style.Marker.WithAlpha(alpha*style.Marker.A), press)
+	paintSelectionMarker(p, box, style.Marker.ScaleAlpha(alpha), press)
 }
 
 func (t *selectionHighlight) step(now time.Time, animate bool) (geom.RectF, float32, bool) {

@@ -80,7 +80,7 @@ func edgeStops(ink ui.Color, top bool) []ui.GradientStop {
 		if top {
 			alpha = 1 - alpha
 		}
-		stops[index] = ui.ColorStop(float32(index)/4, ink.WithAlpha(alpha))
+		stops[index] = ui.ColorStop(float32(index)/4, ink.ScaleAlpha(alpha))
 	}
 	return stops
 }
@@ -98,7 +98,7 @@ func DividerColor(semantic theme.Theme, weight DividerWeight) ui.Color {
 	case VariantDivider:
 		return semantic.Border.Variant
 	case FadedDivider:
-		return semantic.Border.Default.WithAlpha(0.6)
+		return semantic.Border.Default.ScaleAlpha(0.6)
 	default:
 		return semantic.Border.Default
 	}

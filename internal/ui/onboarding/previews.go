@@ -84,7 +84,7 @@ func menuPreview(c *ui.Ctx, m metrics, semantic theme.Theme, drawn bool) {
 		// Lines of a page behind it.
 		ui.Col(c).Float().InsetTop(14 * m.k).InsetLeft(14 * m.k).InsetRight(14 * m.k).Gap(9 * m.k).Body(func() {
 			for _, w := range []float32{0.92, 0.78, 0.86, 0.60} {
-				ui.Box(c).W(ui.Pct(w)).H(ui.Px(5 * m.k)).Radius(3 * m.k).Bg(semantic.Text.Muted.WithAlpha(0.22))
+				ui.Box(c).W(ui.Pct(w)).H(ui.Px(5 * m.k)).Radius(3 * m.k).Bg(semantic.Text.Muted.ScaleAlpha(0.22))
 			}
 		})
 		items := []string{locales.Open(), locales.OpenAlongside(), "", locales.Duplicate()}
@@ -92,7 +92,7 @@ func menuPreview(c *ui.Ctx, m metrics, semantic theme.Theme, drawn bool) {
 		dark := semantic.Dark
 		if drawn {
 			components.ElevatedSurface(panel, semantic, m.scale, components.PopoverElevation).
-				Border(ui.Border{Width: components.Rim, Color: semantic.Text.Default.WithAlpha(0.1)})
+				Border(ui.Border{Width: components.Rim, Color: semantic.Text.Default.ScaleAlpha(0.1)})
 		} else {
 			material := ui.RGBA(246/255.0, 246/255.0, 246/255.0, 0.94)
 			rim := ui.RGBA(0, 0, 0, 0.12)
@@ -105,7 +105,7 @@ func menuPreview(c *ui.Ctx, m metrics, semantic theme.Theme, drawn bool) {
 		panel.Body(func() {
 			for i, label := range items {
 				if label == "" {
-					rule := semantic.Text.Default.WithAlpha(0.12)
+					rule := semantic.Text.Default.ScaleAlpha(0.12)
 					if !drawn {
 						rule = ui.RGBA(128/255.0, 128/255.0, 128/255.0, 0.3)
 					}
@@ -124,7 +124,7 @@ func menuPreview(c *ui.Ctx, m metrics, semantic theme.Theme, drawn bool) {
 				}
 				if i == 1 {
 					if drawn {
-						row.Bg(semantic.Text.Default.WithAlpha(0.1))
+						row.Bg(semantic.Text.Default.ScaleAlpha(0.1))
 					} else {
 						row.Bg(ui.RGBA(0, 100/255.0, 225/255.0, 1))
 						ink = ui.RGBA(1, 1, 1, 1)

@@ -34,13 +34,20 @@ func UIOpticalLift(c *ui.Ctx, scale float32) float32 {
 var capLifts sync.Map
 
 func capLift(c *ui.Ctx, size float32) float32 {
+	var sys *text.System
+	if c != nil && c.TextSystem() != nil {
+		sys = c.TextSystem()
+	}
+	return capLiftSys(sys, size)
+}
+
+func capLiftSys(sys *text.System, size float32) float32 {
 	key := int(math.Round(float64(size * 10)))
 	if v, ok := capLifts.Load(key); ok {
 		return v.(float32)
 	}
-	var sys *text.System
-	if c != nil && c.TextSystem() != nil {
-		sys = c.TextSystem()
+	if sys == nil {
+		sys = text.Shared()
 	}
 	if sys != nil {
 		style := text.Style{Family: theme.UIFontFamily, Size: size}
@@ -108,7 +115,7 @@ func CenteredLabel(
 	color ui.Color,
 ) ui.Handle {
 	scale := UIFontSize(c)
-	return Lift(Label(c, text, size, color).MaxLines(1).Truncate(ui.TruncateEnd), capLift(c, size.Size(scale)))
+	return Lift(Label(c, text, size, color).NoWrap(), capLift(c, size.Size(scale)))
 }
 
 // TabularCenteredLabel is CenteredLabel with tabular numerals ("tnum") enabled.
@@ -119,7 +126,7 @@ func TabularCenteredLabel(
 	color ui.Color,
 ) ui.Handle {
 	scale := UIFontSize(c)
-	return Lift(TabularLabel(c, text, size, color).MaxLines(1).Truncate(ui.TruncateEnd), capLift(c, size.Size(scale)))
+	return Lift(TabularLabel(c, text, size, color).NoWrap(), capLift(c, size.Size(scale)))
 }
 
 // BaselineRow returns a horizontal row that aligns mixed-size chrome labels on
@@ -128,12 +135,13 @@ func BaselineRow(c *ui.Ctx) ui.Handle {
 	return Lift(ui.Row(c).Align(ui.AlignStart, ui.AlignBaseline), UIOpticalLift(c, UIFontSize(c)))
 }
 
-// Lift raises h optically by lift DIPs via asymmetric vertical padding/offset.
+// Lift raises h optically by lift DIPs in its layout via asymmetric vertical
+// padding so text stays pixel-snapped without fractional transform resampling.
 func Lift(h ui.Handle, lift float32) ui.Handle {
 	if lift == 0 {
 		return h
 	}
-	return h.TranslateY(-lift)
+	return h.PadTRBL(-lift, 0, lift, 0)
 }
 
 // Headline applies the settings-page heading scale and alpha=1.4 leading.

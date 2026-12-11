@@ -50,14 +50,22 @@ func showNativeMenu(c *ui.Ctx, m *Menu, rev *ui.State[uint64], x, y float64) boo
 }
 
 func colorHexCSS(c ui.Color) string {
-	r := uint8(math.Round(float64(max(0, min(1, c.R))) * 255))
-	g := uint8(math.Round(float64(max(0, min(1, c.G))) * 255))
-	b := uint8(math.Round(float64(max(0, min(1, c.B))) * 255))
-	a := uint8(math.Round(float64(max(0, min(1, c.A))) * 255))
-	if a == 255 {
+	a := max(0, min(1, c.A))
+	if a <= 1e-6 {
+		return "#00000000"
+	}
+	inv := float32(1)
+	if a < 1 {
+		inv = 1 / a
+	}
+	r := uint8(math.Round(float64(max(0, min(1, c.R*inv))) * 255))
+	g := uint8(math.Round(float64(max(0, min(1, c.G*inv))) * 255))
+	b := uint8(math.Round(float64(max(0, min(1, c.B*inv))) * 255))
+	au := uint8(math.Round(float64(a) * 255))
+	if au == 255 {
 		return fmt.Sprintf("#%02x%02x%02x", r, g, b)
 	}
-	return fmt.Sprintf("#%02x%02x%02x%02x", r, g, b, a)
+	return fmt.Sprintf("#%02x%02x%02x%02x", r, g, b, au)
 }
 
 func (m *Menu) sysItems(rev *ui.State[uint64]) []*sysmenu.MenuItem {

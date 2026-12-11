@@ -275,7 +275,7 @@ func (t *SelectionTrack) paintPicks(p VectorPainter, rect geom.RectF, style Sele
 		}
 		var pb svg.PathBuilder
 		appendRoundedRect(&pb, sx, sy, sw, sh, style.Radius)
-		p.FillPath(svg.WrapPath(pb.Commands()), svg.FillNonZero, style.Picked.WithAlpha(a))
+		p.FillPath(svg.WrapPath(pb.Commands()), svg.FillNonZero, style.Picked.ScaleAlpha(a))
 	}
 	if filled {
 		p.FillPath(svg.WrapPath(whole.Commands()), svg.FillNonZero, style.Picked)
@@ -312,7 +312,7 @@ func (t *SelectionTrack) paintRing(p VectorPainter, rect geom.RectF, style Selec
 	for _, run := range t.ringRuns {
 		run.X += rect.X
 		run.Y += rect.Y
-		PaintRing(p, t.scale, run, style.Radius, style.RingOutset, style.Ring.WithAlpha(a))
+		PaintRing(p, t.scale, run, style.Radius, style.RingOutset, style.Ring.ScaleAlpha(a))
 	}
 }
 

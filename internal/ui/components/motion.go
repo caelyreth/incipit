@@ -57,13 +57,14 @@ func Settle(settle time.Duration) rtmotion.SpringSpec {
 	sec := max(settle.Seconds(), 0.001)
 	omega := 2 * math.Pi / sec
 	zeta := 1 - float64(settleBounce)
+	eps := 0.001
 	return rtmotion.SpringSpec{
 		Stiffness:    omega * omega,
 		Damping:      2 * zeta * omega,
 		Mass:         1,
 		RetargetMode: rtmotion.RetargetPreserveVelocity,
-		SettleEps:    0.001,
-		VelocityEps:  0.005,
+		SettleEps:    eps,
+		VelocityEps:  eps * omega,
 	}
 }
 
@@ -72,22 +73,55 @@ func Settle(settle time.Duration) rtmotion.SpringSpec {
 func Glide(settle time.Duration) rtmotion.SpringSpec {
 	sec := max(settle.Seconds(), 0.001)
 	omega := 2 * math.Pi / sec
+	eps := 0.001
 	return rtmotion.SpringSpec{
 		Stiffness:    omega * omega,
 		Damping:      2 * omega,
 		Mass:         1,
 		RetargetMode: rtmotion.RetargetPreserveVelocity,
-		SettleEps:    0.001,
-		VelocityEps:  0.005,
+		SettleEps:    eps,
+		VelocityEps:  eps * omega,
 	}
 }
 
-// HoverSpring returns an L1 SpringSpec matching Incipit's hover glide timing.
-func HoverSpring(animate bool) ui.SpringSpec {
+// HoverInSpring returns an L1 SpringSpec for hover enter (90ms glide).
+func HoverInSpring(animate bool) ui.SpringSpec {
 	if !animate {
 		return ui.SpringSpec{Instant: true}
 	}
-	return Glide(160 * time.Millisecond)
+	return Glide(HoverIn)
+}
+
+// HoverOutSpring returns an L1 SpringSpec for hover exit (200ms glide).
+func HoverOutSpring(animate bool) ui.SpringSpec {
+	if !animate {
+		return ui.SpringSpec{Instant: true}
+	}
+	return Glide(HoverOut)
+}
+
+// HoverSpring returns an L1 SpringSpec matching Incipit's hover-in glide timing.
+func HoverSpring(animate bool) ui.SpringSpec {
+	return HoverInSpring(animate)
+}
+
+const rowSink = float32(3)
+
+// PressSink sinks an element while pressed, eased with MotionQuick when animate is true.
+// A row sinks by at most rowSink DIPs total (capped at 1.2% of width) so wide rows do
+// not scale past the drag threshold.
+func PressSink(c *ui.Ctx, el ui.Handle, pressed bool, width float32, animate bool) ui.Handle {
+	target := float32(0)
+	if pressed {
+		target = 1
+	}
+	press := Follow(c, "press", target, MotionQuick, animate)
+	if press > 0.001 {
+		w := max(width, 1)
+		sink := 1 - min(0.012, rowSink/w)*press
+		el = el.Scale(sink)
+	}
+	return el
 }
 
 // SettleEase is t of the way along a Settle as a curve, for what arrives
@@ -205,8 +239,14 @@ func PopoverPresence(_ float32, animate bool) ui.PresenceSpec {
 		snap := ui.SpringSpec{Instant: true}
 		return ui.PresenceSpec{Enter: snap, Exit: snap}
 	}
-	sp := Glide(MotionNormal)
-	return ui.PresenceSpec{Enter: sp, Exit: sp}
+	enter := rtmotion.TransitionSpec{Duration: MotionNormal, Curve: SettleEase}
+	exit := rtmotion.TransitionSpec{Duration: MotionQuick, Curve: GlideEase}
+	return ui.PresenceSpec{
+		Enter:           Settle(MotionNormal),
+		Exit:            Glide(MotionQuick),
+		EnterTransition: &enter,
+		ExitTransition:  &exit,
+	}
 }
 
 // PopoverTransition returns the enter/exit TransitionSpec for anchored menus and popovers.
@@ -216,6 +256,6 @@ func PopoverTransition(_ float32, animate bool) rtmotion.TransitionSpec {
 	}
 	return rtmotion.TransitionSpec{
 		Duration: MotionNormal,
-		Curve:    GlideEase,
+		Curve:    SettleEase,
 	}
 }

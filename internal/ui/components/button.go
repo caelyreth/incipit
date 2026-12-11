@@ -1,11 +1,13 @@
 package components
 
 import (
+	"github.com/caelyreth/incipit/internal/app/keymap"
 	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/svg"
 	"github.com/ekesti/etch/kit/control"
 	"github.com/ekesti/etch/kit/nav"
+	rtmotion "github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -98,7 +100,24 @@ func (b Button) labelView(c *ui.Ctx, ink ui.Color) ui.Handle {
 	if !b.Animate {
 		return CenteredLabel(c, b.Label, theme.TextSmall, ink)
 	}
-	return CenteredLabel(c, b.Label, theme.TextSmall, ink).Shrink(0)
+	prev := ui.Use(c, func() *string { s := b.Label; return &s })
+	fadeLabel := ui.Use(c, func() *string { return new(string) })
+	if *prev != b.Label {
+		*prev = b.Label
+		*fadeLabel = b.Label
+	}
+	var out ui.Handle
+	ui.Key(c, "label:"+b.Label, func() {
+		lbl := CenteredLabel(c, b.Label, theme.TextSmall, ink).Shrink(0)
+		if *fadeLabel == b.Label {
+			lbl = lbl.BindOpacity(ui.TransitionFrom(c, 0, 1, rtmotion.TransitionSpec{
+				Duration: MotionNormal,
+				Curve:    GlideEase,
+			}))
+		}
+		out = lbl
+	})
+	return out
 }
 
 func buttonKeycap(semantic theme.Theme, scale float32, style ButtonStyle, selected bool) Keycap {
@@ -106,7 +125,7 @@ func buttonKeycap(semantic theme.Theme, scale float32, style ButtonStyle, select
 	unit := scale / theme.DefaultUIFontSize
 	k.Height, k.Radius, k.PadX = 18*unit, 4*unit, theme.Space04.DIPs(scale)
 	label := buttonTextColor(semantic, style, selected)
-	k.Face, k.Border, k.Ink = ui.Transparent, label.WithAlpha(0.28), label.WithAlpha(0.72)
+	k.Face, k.Border, k.Ink = ui.Transparent, label.ScaleAlpha(0.28), label.ScaleAlpha(0.72)
 	return k
 }
 
@@ -129,6 +148,10 @@ type IconButton struct {
 }
 
 func (b IconButton) View(c *ui.Ctx, semantic theme.Theme) ui.Handle {
+	return iconButtonView(c, semantic, b, ui.Handle{}, false)
+}
+
+func iconButtonView(c *ui.Ctx, semantic theme.Theme, b IconButton, into ui.Handle, hasInto bool) ui.Handle {
 	scale := UIFontSize(c)
 	size := b.Size
 	if size == 0 {
@@ -154,6 +177,8 @@ func (b IconButton) View(c *ui.Ctx, semantic theme.Theme) ui.Handle {
 		hint = b.Label
 	}
 	return buttonElement(c, semantic, buttonOptions{
+		handle:        into,
+		hasHandle:     hasInto,
 		key:           b.Key,
 		label:         b.Label,
 		tooltip:       hint,
@@ -173,23 +198,35 @@ func (b IconButton) View(c *ui.Ctx, semantic theme.Theme) ui.Handle {
 }
 
 type buttonOptions struct {
-	handle    ui.Handle
-	hasHandle bool
-	key       string
-	label    string
-	tooltip  string
-	binding  string
-	side     HintSide
-	style    ButtonStyle
-	size     ButtonSize
-	selected bool
-	disabled bool
+	handle        ui.Handle
+	hasHandle     bool
+	key           string
+	label         string
+	tooltip       string
+	binding       string
+	side          HintSide
+	style         ButtonStyle
+	size          ButtonSize
+	selected      bool
+	disabled      bool
 	animate       bool
 	preserveFocus bool
 	fill          *ui.Color
-	shortcut ButtonKey
-	action   func()
-	children func()
+	shortcut      ButtonKey
+	action        func()
+	children      func()
+}
+
+func formatButtonKeyShortcut(sc ButtonKey) string {
+	if sc.Key == 0 {
+		return ""
+	}
+	name, ok := sc.Key.Name()
+	if !ok || name == "" {
+		return ""
+	}
+	nm := keymap.NormalizeModifiers(sc.Mods, keymap.PlatformCurrent)
+	return keymap.Spell(keymap.NewChord(name, nm), keymap.PlatformCurrent)
 }
 
 func buttonElement(
@@ -216,83 +253,86 @@ func buttonElement(
 		pressBg = Blend(hover, semantic.Text.Muted, 0.35)
 	}
 
-	pressed := ui.UseState(c, false)
-	focused := ui.UseState(c, false)
-
-	tb := ui.Read(c, toolbarScopeKey)
 	var btn ui.Handle
-	if options.hasHandle {
-		btn = options.handle.
-			Disabled(options.disabled)
-		if options.preserveFocus || tb != nil {
-			btn = btn.PreserveFocus()
-		}
-	} else {
-		var keyShortcuts string
-		if options.shortcut.Key != 0 {
-			if name, ok := options.shortcut.Key.Name(); ok {
-				keyShortcuts = name
-			}
-		}
+	build := func() {
+		pressed := ui.UseState(c, false)
+		focused := ui.UseState(c, false)
+		btnW := ui.Use(c, func() *float32 { return new(float32) })
 
-		ui.Key(c, options.key, func() {
+		tb := ui.Read(c, toolbarScopeKey)
+		if options.hasHandle {
+			btn = options.handle.
+				Disabled(options.disabled).
+				PreserveFocus()
+		} else {
+			keyShortcuts := formatButtonKeyShortcut(options.shortcut)
 			btn = control.Button(c, options.action, control.ButtonOpts{
-				Label:         options.label,
-				KeyShortcuts:  keyShortcuts,
-				Disabled:      options.disabled,
-				PreserveFocus: options.preserveFocus || tb != nil,
-			})
-		})
-	}
-	if tb != nil {
-		btn = tb.Item(c, btn, options.disabled)
-	} else {
-		btn = btn.Focusable()
-	}
-	bg := rest
-	bdr := ui.Border{Width: 1, Color: border}
-	if !options.disabled {
-		if pressed.Get(c) {
+				Label:        options.label,
+				KeyShortcuts: keyShortcuts,
+				Disabled:     options.disabled,
+			}).PreserveFocus()
+		}
+		if tb != nil {
+			btn = tb.Item(c, btn, options.disabled)
+		} else {
+			btn = btn.Focusable()
+		}
+		isPressed := !options.disabled && pressed.Get(c)
+		isFocused := !options.disabled && focused.Get(c)
+		bg := rest
+		bdr := ui.Border{Width: 1, Color: border}
+		if isPressed {
 			bg = pressBg
 		}
-		if focused.Get(c) {
+		if isFocused {
 			bdr = ui.Border{Width: 1.5, Color: semantic.Border.Focused}
 		}
-	}
-	btn = btn.
-		H(ui.Px(height)).
-		Align(ui.AlignCenter, ui.AlignCenter).
-		Radius(theme.DefaultControls.Scaled(scale).Radius).
-		Border(bdr).
-		Bg(bg)
-
-	if !options.disabled {
 		btn = btn.
-			Interactive(ui.Style{}.Bg(hover), HoverSpring(options.animate)).
-			OnFocus(func(visible bool) { focused.Set(visible) }).
-			OnBlur(func() { focused.Set(false) }).
-			Input(ui.Input{
-				OnPointerDown:   func(_ *ui.InputEvent) { pressed.Set(true) },
-				OnPointerUp:     func(_ *ui.InputEvent) { pressed.Set(false) },
-				OnPointerCancel: func(_ *ui.InputEvent) { pressed.Set(false) },
+			H(ui.Px(height)).
+			Align(ui.AlignCenter, ui.AlignCenter).
+			Radius(theme.DefaultControls.Scaled(scale).Radius).
+			Border(bdr).
+			Bg(bg).
+			OnLayout(func(bounds, _ geom.RectF) {
+				*btnW = float32(bounds.W)
 			})
-	} else {
-		btn = btn.Opacity(DisabledOpacity)
-	}
-	if options.shortcut.Key != 0 && !options.disabled && options.action != nil {
-		sc := options.shortcut
-		act := options.action
-		btn = btn.OnKeyDown(func(ev *ui.InputEvent) {
-			if ev.Key == sc.Key && (ev.Mods&(input.ModCtrl|input.ModAlt|input.ModShift|input.ModSuper)) == sc.Mods {
-				act()
-				ev.StopPropagation()
+
+		if !options.disabled {
+			btn = btn.
+				InteractiveOpts(ui.InteractiveOpts{
+					Hover:    ui.Style{}.Bg(hover),
+					HoverIn:  HoverInSpring(options.animate),
+					HoverOut: HoverOutSpring(options.animate),
+					Pressed:  isPressed,
+				}).
+				OnFocus(func(visible bool) { focused.Set(visible) }).
+				OnBlur(func() { focused.Set(false) }).
+				Input(ui.Input{
+					OnPointerDown:   func(_ *ui.InputEvent) { pressed.Set(true) },
+					OnPointerUp:     func(_ *ui.InputEvent) { pressed.Set(false) },
+					OnPointerCancel: func(_ *ui.InputEvent) { pressed.Set(false) },
+				})
+		} else {
+			btn = btn.Opacity(DisabledOpacity)
+		}
+		btn = PressSink(c, btn, isPressed, *btnW, options.animate)
+		if options.tooltip != "" {
+			btn = Hint(c, semantic, btn, options.tooltip, options.binding, options.side)
+		}
+		btn.Body(func() {
+			if options.shortcut.Key != 0 && !options.disabled && options.action != nil {
+				ui.OnShortcut(c, options.shortcut.Key, options.shortcut.Mods, options.action)
+			}
+			if options.children != nil {
+				options.children()
 			}
 		})
 	}
-	if options.tooltip != "" {
-		btn = Hint(c, semantic, btn, options.tooltip, options.binding, options.side)
+	if options.key != "" {
+		ui.Key(c, options.key, build)
+	} else {
+		build()
 	}
-	btn.Body(options.children)
 	return btn
 }
 

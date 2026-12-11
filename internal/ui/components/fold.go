@@ -21,9 +21,9 @@ type Fold struct {
 }
 
 type foldState struct {
-	natural  float32
-	measured bool
-	prevOpen bool
+	natural     *ui.State[float32]
+	measured    *ui.State[bool]
+	snapInitial bool
 }
 
 // View draws the fold and reports how open it is, from 0 to 1.
@@ -31,7 +31,10 @@ func (f Fold) View(c *ui.Ctx, content func()) float32 {
 	var alpha float32
 	ui.Key(c, f.Key, func() {
 		st := ui.Use(c, func() *foldState {
-			return &foldState{prevOpen: f.Open}
+			return &foldState{
+				natural:  ui.NewState(float32(0)),
+				measured: ui.NewState(false),
+			}
 		})
 		settle := f.Settle
 		if settle == 0 {
@@ -42,34 +45,41 @@ func (f Fold) View(c *ui.Ctx, content func()) float32 {
 			open = 1
 		}
 
-		sp := Glide(settle)
-		if !f.Animate {
-			sp.Instant = true
-		}
-		if !st.measured && f.Open && !f.Appear {
-			alpha = 1
-		} else if !st.measured {
-			alpha = 0
-		} else {
-			alpha = ui.AnimateFloat(c, open, sp)
+		measured := st.measured.Get(c)
+		natural := st.natural.Get(c)
+		snap := st.snapInitial
+		st.snapInitial = false
+
+		alphaSpec := Glide(settle)
+		heightSpec := Glide(settle).ForDIP()
+		if !f.Animate || !measured || snap {
+			alphaSpec.Instant = true
+			heightSpec.Instant = true
 		}
 
-		if !f.Open && alpha <= 0.001 && st.measured {
+		alphaTarget := open
+		heightTarget := natural * open
+		if !measured {
+			if f.Open && !f.Appear {
+				alphaTarget = 1
+			} else {
+				alphaTarget = 0
+			}
+			heightTarget = 0
+		}
+
+		alpha = ui.AnimateFloatFrom(c, alphaTarget, alphaTarget, alphaSpec)
+		height := ui.AnimateFloatFrom(c, heightTarget, heightTarget, heightSpec)
+
+		if !f.Open && alpha <= 0.001 && height <= 0.25 && measured {
 			ui.Col(c).W(ui.Pct(1)).H(ui.Px(0)).Clip(ui.ClipRect)
 			alpha = 0
 			return
 		}
 
-		height := st.natural * open
-		if st.measured && f.Animate {
-			height = ui.AnimateFloat(c, st.natural*open, Glide(settle))
-		} else if !st.measured && (!f.Open || f.Appear) {
-			height = 0
-		}
-
 		fold := ui.Col(c).W(ui.Pct(1)).Clip(ui.ClipRect).Opacity(alpha)
-		if st.measured || !f.Open || f.Appear {
-			if height < st.natural-0.25 || height > st.natural+0.25 || !st.measured {
+		if measured || !f.Open || f.Appear {
+			if height < natural-0.25 || height > natural+0.25 || !measured {
 				fold = fold.H(ui.Px(max(0, height)))
 			}
 		}
@@ -77,20 +87,12 @@ func (f Fold) View(c *ui.Ctx, content func()) float32 {
 			ui.Col(c).W(ui.Pct(1)).Shrink(0).
 				OnLayout(func(bounds, _ geom.RectF) {
 					bh := float32(bounds.H)
-					if bh > 0 && (bh != st.natural || !st.measured) {
-						snapInit := !st.measured
-						st.natural = bh
-						st.measured = true
-						if snapInit && f.Animate {
-							shown := float32(0)
-							if f.Open && !f.Appear {
-								shown = 1
-							}
-							snapSpec := Glide(settle)
-							snapSpec.Instant = true
-							ui.AnimateFloat(c, bh*shown, snapSpec)
-							ui.AnimateFloat(c, shown, snapSpec)
+					if bh > 0 && (bh != st.natural.Peek() || !st.measured.Peek()) {
+						if !st.measured.Peek() && f.Open && !f.Appear {
+							st.snapInitial = true
 						}
+						st.natural.Set(bh)
+						st.measured.Set(true)
 					}
 				}).
 				Body(content)

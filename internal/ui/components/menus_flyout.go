@@ -65,9 +65,15 @@ func (m *Menu) overlayItems(rev *ui.State[uint64]) []overlay.MenuItem {
 			},
 			OnSelect: sel,
 		}
+		if e.hasSwatch {
+			item.Swatch = e.swatch
+		}
 		if e.palette {
-			item.Kind = overlay.MenuGroup
+			item.Kind = overlay.MenuPalette
 			item.GroupLabel = e.label
+			if e.submenu != nil {
+				item.Children = e.submenu.overlayItems(rev)
+			}
 		} else if e.submenu != nil {
 			item.Kind = overlay.MenuSubmenu
 			item.Children = e.submenu.overlayItems(rev)
@@ -110,10 +116,10 @@ func renderIncipitMenuContainer(c *ui.Ctx, h ui.Handle, st overlay.OverlayState,
 	controls := theme.DefaultControls.Scaled(scale)
 	inset := theme.Space04.DIPs(scale) + 1
 	ink := semantic.Text.Default
-	rim := ink.WithAlpha(0.1)
+	rim := ink.ScaleAlpha(0.1)
 	bg := semantic.Surface.Elevated
 	if st.HasMaterial {
-		bg = bg.WithAlpha(menuOverMaterial * bg.A)
+		bg = bg.ScaleAlpha(menuOverMaterial)
 	}
 	h = h.MinW(ui.Px(180*k)).
 		Align(ui.AlignStart, ui.AlignStretch).
@@ -136,8 +142,8 @@ func renderIncipitMenuItem(c *ui.Ctx, h ui.Handle, it overlay.MenuItem, st overl
 	pad := theme.Space02.DIPs(scale)
 	across := 8 * k
 	ink := semantic.Text.Default
-	rule := ink.WithAlpha(0.12)
-	wash := ink.WithAlpha(0.10)
+	rule := ink.ScaleAlpha(0.12)
+	wash := ink.ScaleAlpha(0.10)
 
 	if it.Kind == overlay.MenuSeparator {
 		h.AlignSelf(ui.AlignStretch).PadXY(across, 4*k).Shrink(0).Body(func() {
@@ -157,7 +163,7 @@ func renderIncipitMenuItem(c *ui.Ctx, h ui.Handle, it overlay.MenuItem, st overl
 
 	rtl := c != nil && c.Env().RightToLeft
 
-	if it.Kind == overlay.MenuGroup && entry != nil && entry.palette && entry.submenu != nil {
+	if (it.Kind == overlay.MenuPalette || it.Kind == overlay.MenuGroup) && entry != nil && entry.palette && entry.submenu != nil {
 		paletteSwatch := 16 * k
 		paletteGap := 9 * k
 		paletteRingOut := 2.5 * k
@@ -202,17 +208,22 @@ func renderIncipitMenuItem(c *ui.Ctx, h ui.Handle, it overlay.MenuItem, st overl
 							fill = sw.swatch
 						}
 						if disabled {
-							fill = fill.WithAlpha(0.4 * fill.A)
+							fill = fill.ScaleAlpha(0.4)
 						}
 						mark := ui.RGBA(0, 0, 0, 1)
 						if relativeLuminance(fill) < 0.4 {
 							mark = ui.RGBA(1, 1, 1, 1)
 						}
-						ring := !disabled && (hovered.Get(c) || focused.Get(c))
+						ring := !disabled && (hovered.Get(c) || focused.Get(c) || st.PaletteIndex == i)
 						checked := sw.checked
 						side := paletteSwatch + 2*paletteRingOut
+						swIdx := i
 						activateSwatch := func() {
 							if disabled {
+								return
+							}
+							if st.SelectSwatch != nil {
+								st.SelectSwatch(swIdx)
 								return
 							}
 							if sw.onSelect != nil {

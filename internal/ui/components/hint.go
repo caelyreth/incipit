@@ -2,7 +2,7 @@ package components
 
 import (
 	"github.com/caelyreth/incipit/internal/ui/theme"
-	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/kit/overlay"
 	"github.com/ekesti/etch/ui"
 )
 
@@ -22,13 +22,8 @@ const (
 	HintBefore
 )
 
-type hintState struct {
-	hovered *ui.State[bool]
-	shown   *ui.State[bool]
-}
-
-// Hint attaches a virtual-clock delayed hover tooltip in the shell's raised
-// hairline material to el without disturbing focus or layout wrappers.
+// Hint attaches a delayed hover/focus tooltip in the shell's raised hairline
+// material to el via Etch's overlay.AttachTooltip without disturbing focus or layout.
 func Hint(c *ui.Ctx, semantic theme.Theme, el ui.Handle, label, binding string, side HintSide) ui.Handle {
 	if label == "" || c == nil || el.Key() == 0 {
 		return el
@@ -49,41 +44,18 @@ func Hint(c *ui.Ctx, semantic theme.Theme, el ui.Handle, label, binding string, 
 		anchor = ui.AnchorOpts{Side: ui.AnchorTop, Align: ui.AnchorCenter, Offset: gap, Margin: 6}
 	}
 
-	trigRef := ui.UseRef(c)
-	st := ui.Use(c, func() *hintState {
-		return &hintState{
-			hovered: ui.NewState(false),
-			shown:   ui.NewState(false),
-		}
-	})
-	el = el.Ref(trigRef).OnHover(func(entered bool) {
-		st.hovered.Set(entered)
-		if !entered {
-			st.shown.Set(false)
-		}
-	})
+	delay := theme.TooltipDelay
+	animate := MotionEnabled(c, true)
 
-	ui.Scope(c, func(c *ui.Ctx) {
-		hovered := st.hovered.Get(c)
-		shown := st.shown.Get(c)
-
-		ui.After(c, hovered && !shown, theme.TooltipDelay, func() {
-			if st.hovered.Peek() {
-				st.shown.Set(true)
-			}
-		})
-
-		ui.Presence(c, shown, PopoverPresence(scale, true), func(c *ui.Ctx, ps ui.PresenceState) {
+	return overlay.AttachTooltip(c, el,
+		func(c *ui.Ctx, h ui.Handle, st overlay.OverlayState) {
 			ElevatedSurface(
-				ui.Box(c).
-					AnchorTo(trigRef, anchor).
-					Portal(ui.PortalOpts{ZOrder: 200}).PassThrough().
-					PadXY(8*k, 4*k).
+				h.PadXY(8*k, 4*k).
 					Shadow(ui.Shadow{OffsetY: 2 * k, Blur: 10 * k, Color: ui.RGBA(0, 0, 0, 0.14)}).
-					BindOpacity(ps.Progress).
-					Access(ui.Access{Role: input.RoleTooltip, Label: label}),
+					BindOpacity(st.Progress),
 				semantic, scale, PopoverElevation,
-			).Border(ui.Border{Width: 1, Color: semantic.Border.Variant}).
+			).Radius(8*k).
+				Border(ui.Border{Width: 1, Color: semantic.Border.Variant}).
 				Body(func() {
 					ui.Row(c).Align(ui.AlignStart, ui.AlignCenter).Gap(8 * k).Body(func() {
 						CenteredLabel(c, label, theme.TextSmall, semantic.Text.Default)
@@ -92,7 +64,12 @@ func Hint(c *ui.Ctx, semantic theme.Theme, el ui.Handle, label, binding string, 
 						}
 					})
 				})
-		})
-	})
-	return el
+		},
+		overlay.TooltipOpts{
+			OpenDelay:  &delay,
+			Anchor:     anchor,
+			Label:      label,
+			Transition: PopoverTransition(scale, animate),
+		},
+	)
 }

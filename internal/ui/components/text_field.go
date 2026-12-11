@@ -50,8 +50,7 @@ func (f TextField) View(c *ui.Ctx, semantic theme.Theme) ui.Handle {
 			return &textFieldSlot{buf: b, lastSynced: initVal}
 		})
 		if f.Value != nil && *f.Value != slot.lastSynced && *f.Value != slot.buf.Text() {
-			slot.buf.SelectAll()
-			slot.buf.ReplaceText(nil, *f.Value)
+			slot.buf.SetTextSilent(*f.Value)
 			slot.lastSynced = *f.Value
 		}
 
@@ -88,6 +87,8 @@ func (f TextField) View(c *ui.Ctx, semantic theme.Theme) ui.Handle {
 				Style:            style,
 				TextColor:        fgCol,
 				PlaceholderColor: phCol,
+				CaretColor:       semantic.Accent.Foreground,
+				SelectionColor:   semantic.Prose.Selection,
 				Label:            f.Label,
 				OnChange: func(v string) {
 					slot.lastSynced = v

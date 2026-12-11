@@ -95,6 +95,11 @@ func (n *RollingNumber) View(c *ui.Ctx, key string, value int, size, lineH float
 		w = ui.AnimateFloat(c, targetW, wSpec)
 		w = max(0, w)
 
+		pruneTick := ui.UseState(c, 0)
+		_ = pruneTick.Get(c)
+		inBuild := true
+		defer func() { inBuild = false }()
+
 		kept := n.entries[:0]
 		ui.Box(c).Size(ui.Px(w), ui.Px(lineH)).Shrink(0).Clip(ui.ClipRect).Body(func() {
 			for i := range n.entries {
@@ -112,12 +117,23 @@ func (n *RollingNumber) View(c *ui.Ctx, key string, value int, size, lineH float
 				}
 				y := ui.Float{}.Add(c, yTarget)
 				a := ui.Float{}.Add(c, aTarget)
+				settled := false
 				ui.Key(c, e.seq, func() {
+					exitSettled := ui.Use(c, func() *bool { return new(bool) })
 					if animate {
 						y = ui.SpringFrom(c, initialY, yTarget, spring)
 						a = ui.SpringFrom(c, initialA, aTarget, spring)
 						e.mountDir = 0
 					}
+					if !e.active && animate {
+						ui.OnSettle(c, a, func() {
+							*exitSettled = true
+							if !inBuild {
+								pruneTick.Set(pruneTick.Peek() + 1)
+							}
+						})
+					}
+					settled = *exitSettled
 					ui.Text(c, Thousands(e.value), ui.TextStyle{
 						Family:     theme.UIFontFamily,
 						Size:       size,
@@ -126,7 +142,7 @@ func (n *RollingNumber) View(c *ui.Ctx, key string, value int, size, lineH float
 					}).NoWrap().Fg(ink).Pos(0, 0).BindTranslateY(ui.Lerp(c, 0, lineH, y)).BindOpacity(a)
 				})
 
-				if e.active || (animate && a.Value() > 0.01) {
+				if e.active || (animate && !settled) {
 					kept = append(kept, e)
 				}
 			}

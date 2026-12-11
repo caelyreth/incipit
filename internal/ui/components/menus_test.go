@@ -390,8 +390,7 @@ func TestIncipitMenuColumnAlignmentAndPalette(t *testing.T) {
 		t.Fatal("trigger Menu not found")
 	}
 	tv.Click(trig)
-	tv.Advance(300 * time.Millisecond)
-	tv.StepFrame(0)
+	tv.Settle()
 
 	menuNode, ok := tv.FindByRole(sysinput.RoleMenu, "Menu")
 	if !ok {
@@ -449,8 +448,7 @@ func TestIncipitMenuColumnAlignmentAndPalette(t *testing.T) {
 
 	// Clicking the light swatch invokes its callback and closes the menu.
 	tv.Click(lightSw)
-	tv.Advance(300 * time.Millisecond)
-	tv.StepFrame(0)
+	tv.Settle()
 	if pickedSwatch != "light" {
 		t.Fatalf("pickedSwatch = %q, want light", pickedSwatch)
 	}
@@ -478,6 +476,62 @@ func TestRelativeLuminanceThresholds(t *testing.T) {
 	light := ui.Hex(0xF8FAFC)
 	if lum := relativeLuminance(light); lum < 0.4 {
 		t.Fatalf("light swatch luminance = %v, want >= 0.4", lum)
+	}
+}
+
+func TestColorHexCSSUnpremultipliesAlpha(t *testing.T) {
+	t.Parallel()
+	if got := colorHexCSS(ui.RGBA(1, 0.5, 0, 0.5)); got != "#ff800080" {
+		t.Fatalf("colorHexCSS(RGBA(1, 0.5, 0, 0.5)) = %q, want #ff800080", got)
+	}
+	if got := colorHexCSS(ui.Hex(0x3B82F6)); got != "#3b82f6" {
+		t.Fatalf("colorHexCSS(Hex(0x3B82F6)) = %q, want #3b82f6", got)
+	}
+}
+
+func TestIncipitMenuPaletteArrowNavigation(t *testing.T) {
+	t.Parallel()
+	settings := theme.DefaultSettings()
+	settings.DrawnMenus = true
+	semantic := settings.Semantic()
+	picked := ""
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		theme.Provide(c, settings, semantic, func() {
+			Menus(c, semantic, true, func() {
+				AttachMenu(c, semantic, "Menu", func(m *Menu) {
+					m.Item("Top", nil)
+					m.Palette("Color", func(pal *Menu) {
+						pal.Item("First", func() { picked = "first" }).Swatch(ui.Hex(0xEF4444)).Radio(true)
+						pal.Item("Second", func() { picked = "second" }).Swatch(ui.Hex(0x3B82F6)).Radio(false)
+					})
+				}, func(c *ui.Ctx, h ui.Handle, _ bool, toggle func()) {
+					h.Pos(16, 12).Size(ui.Px(80), ui.Px(28)).OnClick(func(*ui.InputEvent) {
+						toggle()
+					}).Body(func() {
+						ui.Text(c, "Menu", ui.TextStyle{Size: 13})
+					})
+				})
+			})
+		})
+	}, uitest.TestViewOptions{Width: 400, Height: 300, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	tv.Click(tv.MustFindByText(t, "Menu"))
+	tv.Settle()
+
+	tv.Hover(tv.MustFindByRole(t, sysinput.RoleMenuItem, "Color"))
+	tv.StepFrame(16 * time.Millisecond)
+	tv.PressKey(sysinput.KeyRight)
+	tv.PressKey(sysinput.KeyEnter)
+	tv.Settle()
+
+	if picked != "second" {
+		t.Fatalf("picked after Down, Down, Right, Enter = %q, want second", picked)
 	}
 }
 

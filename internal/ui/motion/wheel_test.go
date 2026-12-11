@@ -129,3 +129,13 @@ func TestWheelCancelledLetsTheRestGo(t *testing.T) {
 		t.Fatalf("a cancelled wheel still handed over the whole notch: %v", total)
 	}
 }
+
+func TestWheelImmediateOnsetGlide(t *testing.T) {
+	t.Parallel()
+	var wheel Wheel
+	wheel.Turn(120, at(0))
+	first, moving := wheel.Step(at(1), true)
+	if !moving || first < 14 {
+		t.Fatalf("first frame = %v (moving=%v), want >= 14 DIPs for immediate-onset 100ms glide", first, moving)
+	}
+}

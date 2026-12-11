@@ -230,7 +230,7 @@ func (b *BrandMark) Paint(cv *ui.Canvas, box geom.RectF, ink ui.Color, drawn flo
 	s := float32(min(float32(box.W)/art.w, float32(box.H)/art.h))
 	ox := float32(box.X) + (float32(box.W)-art.w*s)/2
 	oy := float32(box.Y) + (float32(box.H)-art.h*s)/2
-	col := ink.WithAlpha(Smoothstep(min(drawn, 1)))
+	col := ink.ScaleAlpha(Smoothstep(min(drawn, 1)))
 	cv.PushTranslate(ox, oy)
 	defer cv.PopTransform()
 	for _, shape := range art.shapes {

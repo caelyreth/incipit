@@ -320,7 +320,7 @@ func (d ActionDock) View(c *ui.Ctx, semantic theme.Theme) ui.Handle {
 			Clip(ui.ClipRounded).
 			PadAll(pad).
 			Radius(metrics.DockRadius-(room-pad)).
-			Border(ui.Border{Width: keeps, Color: semantic.Border.Variant.WithAlpha(keeps)}).
+			Border(ui.Border{Width: keeps, Color: semantic.Border.Variant.ScaleAlpha(keeps)}).
 			Bg(semantic.Surface.Panel).
 			OnLayout(func(bounds, _ geom.RectF) {
 				if !st.wrapped && !anyAnimating && bounds.W > 0 {

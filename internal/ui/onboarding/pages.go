@@ -466,9 +466,9 @@ func (s *State) foot(c *ui.Ctx, semantic theme.Theme, m metrics, animate bool, s
 		track.Draw(func(p *ui.Canvas, r geom.RectF) {
 			cy := float32(r.Y) + float32(r.H)/2
 			x0 := float32(r.X) + 8*m.k
-			p.FillRect(geom.RectF{X: float64(x0), Y: float64(cy - 0.5), W: float64(step * float32(len(pages)-1)), H: 1}, semantic.Text.Muted.WithAlpha(0.3))
+			p.FillRect(geom.RectF{X: float64(x0), Y: float64(cy - 0.5), W: float64(step * float32(len(pages)-1)), H: 1}, semantic.Text.Muted.ScaleAlpha(0.3))
 			for i := range pages {
-				ink, d := semantic.Text.Muted.WithAlpha(0.5), 5*m.k
+				ink, d := semantic.Text.Muted.ScaleAlpha(0.5), 5*m.k
 				if i <= at {
 					ink, d = semantic.Text.Heading, 6*m.k
 				}

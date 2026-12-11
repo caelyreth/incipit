@@ -226,3 +226,94 @@ func TestSwitchThumbGeometryAndKeyboardSpring(t *testing.T) {
 		t.Fatalf("expected checked thumb pixel at rightX=%d (%v) to differ from leftX=%d (%v) and track=%v", rightX, rightSample, leftX, leftSample, bgSample)
 	}
 }
+
+func TestButtonShortcutPreserveFocusAndMenuButtonAX(t *testing.T) {
+	t.Parallel()
+	settings := theme.DefaultSettings()
+	semantic := settings.Semantic()
+	val := "abc"
+	shortcutCount := 0
+	menuSelected := false
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		theme.Provide(c, settings, semantic, func() {
+			ui.Col(c).Gap(8).PadAll(12).Body(func() {
+				TextField{
+					Key: "tf", Label: "Query", Value: &val, AutoFocus: true,
+				}.View(c, semantic)
+				Button{
+					Key:      "save",
+					Label:    "Save",
+					Shortcut: ButtonKey{Mods: input.ModSuper | input.ModShift, Key: input.KeyS, Cap: "S"},
+					Action:   func() { shortcutCount++ },
+				}.View(c, semantic)
+				MenuButton{
+					Key:   "more",
+					Label: "More",
+					Icon:  IconClose.SVG(),
+					Build: func(m *Menu) {
+						m.Item("Run", func() { menuSelected = true })
+					},
+				}.View(c, semantic)
+			})
+		})
+	}, uitest.TestViewOptions{Width: 400, Height: 240, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tv.Close()
+
+	tv.StepFrame(16 * time.Millisecond)
+	if !tv.TextInputState().Active {
+		t.Fatal("expected TextField to have initial focus")
+	}
+
+	saveBtn := tv.MustFindByRole(t, input.RoleButton, "Save")
+	findAX := func(id uint64) (input.AccessNode, bool) {
+		for _, an := range tv.Harness.Surface.AccessTree().Nodes {
+			if an.ID == id {
+				return an, true
+			}
+		}
+		return input.AccessNode{}, false
+	}
+	saveAX, ok := findAX(saveBtn.ID)
+	if !ok || saveAX.KeyShortcuts == "" || saveAX.KeyShortcuts == "s" {
+		t.Fatalf("Button AX KeyShortcuts = %q (ok=%v), want modifiers included", saveAX.KeyShortcuts, ok)
+	}
+
+	// Clicking standalone Button preserves focus on TextField.
+	tv.Click(saveBtn)
+	tv.StepFrame(16 * time.Millisecond)
+	if shortcutCount != 1 {
+		t.Fatalf("click count = %d, want 1", shortcutCount)
+	}
+	if !tv.TextInputState().Active {
+		t.Fatal("standalone Button click stole focus from TextField")
+	}
+
+	// Window shortcut triggers Button even while TextField is focused.
+	tv.PressKey(input.KeyS, input.ModSuper|input.ModShift)
+	tv.StepFrame(16 * time.Millisecond)
+	if shortcutCount != 2 {
+		t.Fatalf("shortcut count = %d, want 2", shortcutCount)
+	}
+
+	// MenuButton wires overlay.Menu trigger handle (PopupMenu + Expanded + open).
+	moreBtn := tv.MustFindByRole(t, input.RoleButton, "More")
+	moreAX, ok := findAX(moreBtn.ID)
+	if !ok || moreAX.HasPopup != input.PopupMenu {
+		t.Fatalf("MenuButton HasPopup = %v (ok=%v), want PopupMenu", moreAX.HasPopup, ok)
+	}
+	tv.Click(moreBtn)
+	tv.Settle()
+	moreOpen := tv.MustFindByRole(t, input.RoleButton, "More")
+	if !moreOpen.IsExpanded() {
+		t.Fatal("MenuButton did not report AccessExpanded after click")
+	}
+	runItem := tv.MustFindByText(t, "Run")
+	tv.Click(runItem)
+	tv.Settle()
+	if !menuSelected {
+		t.Fatal("MenuButton item did not fire")
+	}
+}

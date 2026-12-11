@@ -54,3 +54,43 @@ func TestTextFieldAutoFocusAndClearPreserveTextInput(t *testing.T) {
 		t.Fatalf("redo did not clear the value: %q", value)
 	}
 }
+
+func TestTextFieldExternalSyncIsSilent(t *testing.T) {
+	t.Parallel()
+	settings := theme.DefaultSettings()
+	semantic := settings.Semantic()
+	value := ui.NewState("initial")
+	changes := 0
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		v := value.Get(c)
+		theme.Provide(c, settings, semantic, func() {
+			TextField{
+				Key:       "sync-field",
+				Label:     "Sync field",
+				Value:     &v,
+				AutoFocus: true,
+				Changed:   func() { changes++ },
+			}.View(c, semantic)
+		})
+	}, uitest.TestViewOptions{Width: 320, Height: 80, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tv.Close()
+
+	tv.StepFrame(16 * time.Millisecond)
+	value.Set("external")
+	tv.StepFrame(16 * time.Millisecond)
+	if changes != 0 {
+		t.Fatalf("external sync fired Changed %d times, want 0", changes)
+	}
+	if got := tv.TextInputState().Text; got != "external" {
+		t.Fatalf("TextInputState.Text = %q, want external", got)
+	}
+	// Undo must not revert a silent external sync.
+	tv.PressKey(input.KeyZ, input.ModSuper)
+	tv.StepFrame(16 * time.Millisecond)
+	if got := tv.TextInputState().Text; got != "external" {
+		t.Fatalf("undo reverted silent external sync to %q", got)
+	}
+}

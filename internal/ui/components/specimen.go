@@ -93,12 +93,18 @@ func (s Specimen) View(c *ui.Ctx, semantic theme.Theme, preview func()) ui.Handl
 					}).PreserveFocus()
 				}
 				h = h.Focusable().
+					Cursor(input.CursorPointer).
 					Access(ui.Access{Role: input.RoleRadio, Label: s.Title, Description: s.Caption, States: states, Actions: input.ActionPress}).
 					PadAll(pad).
 					Radius(controls.PanelRadius).
 					W(ui.Flex(1)).Shrink(1).MinW(ui.Px(0)).
 					Bg(semantic.Surface.Page).
-					Interactive(ui.Style{}.Bg(Blend(semantic.Surface.Page, semantic.Surface.Elevated, 0.5)).Border(ui.Border{Width: 1, Color: semantic.Border.Default}), HoverSpring(s.Animate)).
+					InteractiveOpts(ui.InteractiveOpts{
+						Hover:    ui.Style{}.Bg(Blend(semantic.Surface.Page, semantic.Surface.Elevated, 0.5)).Border(ui.Border{Width: 1, Color: semantic.Border.Default}),
+						HoverIn:  HoverInSpring(s.Animate),
+						HoverOut: HoverOutSpring(s.Animate),
+						Pressed:  st.pressed.Get(c),
+					}).
 					Border(ui.Border{Width: 1, Color: semantic.Border.Variant}).
 					Input(ui.Input{
 						OnPointerHover:  func(entered bool, _ *ui.InputEvent) { st.hovered.Set(entered) },
