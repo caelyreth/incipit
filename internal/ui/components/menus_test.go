@@ -480,3 +480,79 @@ func TestRelativeLuminanceThresholds(t *testing.T) {
 		t.Fatalf("light swatch luminance = %v, want >= 0.4", lum)
 	}
 }
+
+func TestIncipitMenuNearBoundaryFullWidthAndNoShortcutOverlap(t *testing.T) {
+	t.Parallel()
+	settings := theme.DefaultSettings()
+	settings.DrawnMenus = true
+	semantic := settings.Semantic()
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		theme.Provide(c, settings, semantic, func() {
+			Menus(c, semantic, true, func() {
+				AttachContextMenu(c, semantic, "Sheet", func(m *Menu) {
+					MenuItem(m.Item("Open", nil), IconPin)
+					MenuItem(m.Item("Open Aside", nil), IconSettings)
+					MenuItem(m.Item("Show in Group", nil), IconFolder)
+					MenuItem(m.Item("Duplicate", nil).Shortcut(sysinput.ModSuper, sysinput.KeyD), IconPin)
+					MenuItem(m.Item("Export...", nil).Shortcut(sysinput.ModSuper|sysinput.ModShift, sysinput.KeyE), IconExport)
+					MenuItem(m.Item("Move to Trash with 8 Sheets", nil).Danger().Shortcut(sysinput.ModSuper, sysinput.KeyBackspace), IconTrash)
+				}, func(c *ui.Ctx, h ui.Handle) {
+					h.Size(ui.Fill, ui.Fill)
+				})
+			})
+		})
+	}, uitest.TestViewOptions{Width: 480, Height: 320, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	// Right-click very close to the bottom-right edge (in-window Portal fallback, as in --live).
+	tv.RightClickAt(450, 290)
+	tv.StepFrame(0)
+
+	menuNode, ok := tv.FindByRole(sysinput.RoleMenu, "Sheet")
+	if !ok {
+		t.Fatal("expected context menu to open")
+	}
+	if menuNode.Bounds.W <= 200 {
+		t.Fatalf("menu width = %v, want > 200 to fit full labels + shortcuts without collapsing to 180", menuNode.Bounds.W)
+	}
+	if menuNode.Bounds.X+menuNode.Bounds.W > 480 {
+		t.Fatalf("menu overflows right edge: %+v", menuNode.Bounds)
+	}
+	if menuNode.Bounds.Y+menuNode.Bounds.H > 320 {
+		t.Fatalf("menu overflows bottom edge: %+v", menuNode.Bounds)
+	}
+
+	// Verify every label and shortcut has positive width and never overlaps.
+	snap := tv.View.Dev().TreeSnapshot()
+	byText := map[string]geom.RectF{}
+	for _, n := range snap {
+		if n.Kind == "Text" && n.Label != "" {
+			byText[n.Label] = n.Bounds
+		}
+	}
+	for _, lbl := range []string{"Open Aside", "Show in Group", "Duplicate", "Export...", "Move to Trash with 8 Sheets"} {
+		r, ok := byText[lbl]
+		if !ok || r.W < 40 {
+			t.Fatalf("label %q bounds = %+v (found=%v), want full uncrushed width", lbl, r, ok)
+		}
+	}
+	for _, pair := range [][2]string{
+		{"Duplicate", "⌘D"},
+		{"Export...", "⇧⌘E"},
+		{"Move to Trash with 8 Sheets", "⌘⌫"},
+	} {
+		lr, lok := byText[pair[0]]
+		sr, sok := byText[pair[1]]
+		if !lok || !sok {
+			t.Fatalf("missing pair %v: label=%v shortcut=%v", pair, lok, sok)
+		}
+		if lr.X+lr.W > sr.X-12 {
+			t.Fatalf("label %q (%+v) overlaps/crowds shortcut %q (%+v)", pair[0], lr, pair[1], sr)
+		}
+	}
+}

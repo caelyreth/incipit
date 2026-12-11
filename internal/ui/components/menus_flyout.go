@@ -353,18 +353,20 @@ func renderIncipitMenuItem(c *ui.Ctx, h ui.Handle, it overlay.MenuItem, st overl
 			Family:     theme.UIFontFamily,
 			Size:       size,
 			LineHeight: line / max(size, 1),
-		}).Fg(rowInk).NoWrap().MaxLines(1).Truncate(ui.TruncateEnd).W(ui.Flex(1)).MinW(ui.Px(0))
+		}).Fg(rowInk).NoWrap().MaxLines(1).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
+		if it.Shortcut != "" || it.Kind == overlay.MenuSubmenu {
+			minGap := 16 * k
+			if it.Shortcut == "" {
+				minGap = 0
+			}
+			ui.Box(c).W(ui.Flex(1)).MinW(ui.Px(minGap))
+		}
 		if it.Shortcut != "" {
-			sc := ui.Text(c, it.Shortcut, ui.TextStyle{
+			ui.Text(c, it.Shortcut, ui.TextStyle{
 				Family:     theme.UIFontFamily,
 				Size:       size,
 				LineHeight: line / max(size, 1),
 			}).Fg(semantic.Text.Muted).NoWrap().MaxLines(1).Shrink(0)
-			if rtl {
-				sc.PadEnd(16 * k)
-			} else {
-				sc.PadStart(16 * k)
-			}
 		}
 		if it.Kind == overlay.MenuSubmenu {
 			ui.Box(c).Size(ui.Px(16*k), ui.Px(16*k)).Shrink(0).Draw(func(cv *ui.Canvas, r geom.RectF) {
