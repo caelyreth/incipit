@@ -225,6 +225,49 @@ func TestTheToolsClimbTheSelection(t *testing.T) {
 	}
 }
 
+func TestSelectionToolsExpandMovesAndDoesNotOverlap(t *testing.T) {
+	t.Parallel()
+	el, tt, ref := toolsPage(t, "Support needs the onboarding flow pending. Next sentence.")
+	el.animate = true
+	selectSpan(t, el, ref, 0, 7) // "Support"
+	rest(tt)
+
+	barBefore, ok := tt.Find(locales.SelectionTools())
+	if !ok {
+		t.Fatalf("no selection tools shown: %v", tt.Texts())
+	}
+	shBefore, okSh := tt.Find("Shrink selection")
+	exBefore, okEx := tt.Find("Expand selection")
+	if !okSh || !okEx {
+		t.Fatalf("missing shrink/expand before click: sh=%v ex=%v texts=%v", okSh, okEx, tt.Texts())
+	}
+	t.Logf("BEFORE: bar=%+v shrink=%+v expand=%+v", barBefore, shBefore, exBefore)
+	if shBefore.X+shBefore.W > exBefore.X+0.5 {
+		t.Fatalf("BEFORE click: Shrink and Expand overlapped: shrink=%+v expand=%+v", shBefore, exBefore)
+	}
+
+	if err := tt.Click("Expand selection"); err != nil {
+		t.Fatalf("%v: %v", err, tt.Texts())
+	}
+	// Clicking Expand from rest must immediately schedule follow-up frames (never freeze at t=0).
+	if !tt.FramePending() {
+		t.Fatal("expected FLIP follow-up frame to be pending immediately after clicking Expand")
+	}
+	for range 45 {
+		tt.Advance(16 * time.Millisecond)
+	}
+
+	barAfter, _ := tt.Find(locales.SelectionTools())
+	shAfter, _ := tt.Find("Shrink selection")
+	exAfter, _ := tt.Find("Expand selection")
+	if shAfter.X+shAfter.W > exAfter.X+0.5 {
+		t.Fatalf("AFTER click: Shrink and Expand overlapped: shrink=%+v expand=%+v", shAfter, exAfter)
+	}
+	if barAfter.X <= barBefore.X+5 {
+		t.Fatalf("Selection toolbar stuck in same place after expanding selection: before=%+v after=%+v", barBefore, barAfter)
+	}
+}
+
 // The selection's tools move with the text as the page glides under them,
 // frame by frame, not only when the view is next built for another reason;
 // once the page rests, nothing asks for frames.

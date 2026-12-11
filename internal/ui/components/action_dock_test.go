@@ -313,6 +313,66 @@ func TestToolBarShrinkExpandNoOverlap(t *testing.T) {
 	}
 }
 
+// When a middle group exits (e.g. Paragraph leaving between Insert and Marks),
+// its exiting fade overlay must stay at its dock-relative slot and never jump
+// to (0, 0) on top of the leading group.
+func TestActionDockExitingMiddleGroupStaysInPlaceNoZeroJump(t *testing.T) {
+	t.Parallel()
+	settings := theme.DefaultSettings()
+	semantic := settings.Semantic()
+	showKind := ui.NewState(true)
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		theme.Provide(c, settings, semantic, func() {
+			groups := []ToolGroup{{
+				Key: "insert", Label: "Insert", Shape: ToolActions,
+				Tools: []Tool{
+					{ID: "picture", Label: "Picture", Icon: IconImage, Enabled: true},
+					{ID: "table", Label: "Table", Icon: IconTable, Enabled: true},
+				},
+			}}
+			if showKind.Get(c) {
+				groups = append(groups, ToolGroup{
+					Key: "kind", Label: "Turn Into", Shape: ToolChoice,
+					Tools: []Tool{{ID: "p", Label: "Paragraph", Enabled: true, On: true}},
+				})
+			}
+			groups = append(groups, ToolGroup{
+				Key: "marks", Label: "Marks", Shape: ToolToggles,
+				Tools: []Tool{{ID: "bold", Label: "Bold", Icon: IconBold, Enabled: true}},
+			})
+			ui.Row(c).Fill().Bg(semantic.Surface.Background).Align(ui.AlignCenter, ui.AlignCenter).Body(func() {
+				ToolBar{Key: "writing-actions", Label: "Writing actions", Groups: groups, Room: 460, Animate: true, Move: true}.View(c, semantic)
+			})
+		})
+	}, uitest.TestViewOptions{Width: 500, Height: 160, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tv.Close()
+
+	tv.StepFrame(16 * time.Millisecond)
+	tableBefore := tv.MustFindByText(t, "Table")
+	paraBefore := tv.MustFindByText(t, "Paragraph")
+
+	showKind.Set(false)
+	tv.StepFrame(0)
+
+	// On the very first exit frame, exiting Paragraph must remain to the right of Table
+	// and vertically aligned with its previous slot (never at dock (0, 0)).
+	paraExit, ok := tv.FindByText("Paragraph")
+	if !ok {
+		t.Fatalf("expected exiting Paragraph overlay to remain rendered on exit frame 0")
+	}
+	tableAfter := tv.MustFindByText(t, "Table")
+	if paraExit.Bounds.X < tableAfter.Bounds.X+tableAfter.Bounds.W-1 {
+		t.Fatalf("exiting Paragraph overlapped leading Insert group: table=%+v paraExit=%+v (before: table=%+v para=%+v)",
+			tableAfter.Bounds, paraExit.Bounds, tableBefore.Bounds, paraBefore.Bounds)
+	}
+	if dy := paraExit.Bounds.Y - paraBefore.Bounds.Y; dy < -1 || dy > 1 {
+		t.Fatalf("exiting Paragraph jumped vertically on frame 0: beforeY=%v exitY=%v", paraBefore.Bounds.Y, paraExit.Bounds.Y)
+	}
+}
+
 func renderedDockWidth(tv *uitest.TestView) float32 {
 	w, h, px := tv.Readback()
 	r0, g0, b0 := px[0], px[1], px[2]

@@ -311,6 +311,11 @@ func buttonElement(
 					OnPointerDown:   func(_ *ui.InputEvent) { pressed.Set(true) },
 					OnPointerUp:     func(_ *ui.InputEvent) { pressed.Set(false) },
 					OnPointerCancel: func(_ *ui.InputEvent) { pressed.Set(false) },
+					OnPointerHover: func(entered bool, _ *ui.InputEvent) {
+						if !entered && pressed.Peek() {
+							pressed.Set(false)
+						}
+					},
 				})
 		} else {
 			btn = btn.Opacity(DisabledOpacity)

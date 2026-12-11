@@ -35,7 +35,8 @@ type ActionDock struct {
 type dockPrevGroup struct {
 	group      ActionGroup
 	hasDivider bool
-	x, y       float32
+	absX, absY float32
+	measured   bool
 }
 
 type dockExitGroup struct {
@@ -46,11 +47,13 @@ type dockExitGroup struct {
 }
 
 type actionDockState struct {
-	initialized bool
-	lineW       float32
-	wrapped     bool
-	prev        map[string]*dockPrevGroup
-	exiting     []dockExitGroup
+	initialized  bool
+	lineW        float32
+	dockX, dockY float32
+	dockMeasured bool
+	wrapped      bool
+	prev         map[string]*dockPrevGroup
+	exiting      []dockExitGroup
 }
 
 func actionGroupKey(g ActionGroup, index int) string {
@@ -120,9 +123,10 @@ func (d ActionDock) View(c *ui.Ctx, semantic theme.Theme) ui.Handle {
 			}
 			st.exiting = kept
 			for k, pg := range st.prev {
-				if !curKeys[k] && pg.group.Render != nil && !slices.ContainsFunc(st.exiting, func(e dockExitGroup) bool { return e.key == k }) {
+				if !curKeys[k] && pg.measured && st.dockMeasured && pg.group.Render != nil && !slices.ContainsFunc(st.exiting, func(e dockExitGroup) bool { return e.key == k }) {
 					st.exiting = append(st.exiting, dockExitGroup{
-						key: k, group: pg.group, hasDivider: pg.hasDivider, x: pg.x, y: pg.y,
+						key: k, group: pg.group, hasDivider: pg.hasDivider,
+						x: pg.absX - st.dockX, y: pg.absY - st.dockY,
 					})
 				}
 			}
@@ -164,8 +168,8 @@ func (d ActionDock) View(c *ui.Ctx, semantic theme.Theme) ui.Handle {
 							Align(ui.AlignStart, ui.AlignCenter).
 							Gap(gap).
 							LayoutTransition(ui.LayoutTransitionOpts{Position: true, Spring: dockSpring}).
-							OnLayout(func(_, local geom.RectF) {
-								pg.x, pg.y = float32(local.X), float32(local.Y)
+							OnLayout(func(bounds, _ geom.RectF) {
+								pg.absX, pg.absY, pg.measured = float32(bounds.X), float32(bounds.Y), true
 							})
 						if index > 0 {
 							row = row.PadStart(gap)
@@ -239,6 +243,7 @@ func (d ActionDock) View(c *ui.Ctx, semantic theme.Theme) ui.Handle {
 			Bg(semantic.Surface.Panel).
 			LayoutTransition(ui.LayoutTransitionOpts{Position: d.Move, Size: true, Spring: dockSpring}).
 			OnLayout(func(bounds, _ geom.RectF) {
+				st.dockX, st.dockY, st.dockMeasured = float32(bounds.X), float32(bounds.Y), true
 				if !st.wrapped && bounds.W > 0 {
 					st.lineW = float32(bounds.W)
 				}
