@@ -15,7 +15,7 @@ import (
 func TagChip(c *ui.Ctx, text string, size theme.TextSize, pad, width float32, fill, ink ui.Color) ui.Handle {
 	scale := UIFontSize(c)
 	return ui.Row(c).
-		H(ui.Px(size.LineHeight(scale) + theme.Space04.DIPs(scale))).
+		H(ui.Px(size.LineHeight(scale)+theme.Space04.DIPs(scale))).
 		Radius(3*scale/theme.DefaultUIFontSize).
 		PadXY(pad, 0).
 		MaxW(ui.Px(width)).MinW(ui.Px(0)).
@@ -62,7 +62,7 @@ func (s Swatch) View(c *ui.Ctx, semantic theme.Theme) ui.Handle {
 			Focusable().
 			Access(ui.Access{Role: input.RoleRadio, Label: s.Label, States: states, Actions: input.ActionPress}).
 			Size(ui.Px(size), ui.Px(size)).
-			Radius(size/2).
+			Radius(size / 2).
 			Bg(s.Color).
 			Border(ui.Border{Width: 2 * scale / theme.DefaultUIFontSize, Color: ring})
 	})
@@ -111,14 +111,7 @@ func (b MenuButton) View(c *ui.Ctx, semantic theme.Theme) ui.Handle {
 			func(c *ui.Ctx, h ui.Handle, it overlay.MenuItem, st overlay.MenuRenderItemState) {
 				renderIncipitMenuItem(c, h, it, st, semantic, scale, func() { open.Set(false) })
 			},
-			overlay.MenuOpts{
-				Label:      b.Label,
-				ZOrder:     240,
-				Transition: PopoverTransition(scale, b.Animate),
-				RenderContainer: func(c *ui.Ctx, h ui.Handle, st overlay.OverlayState) {
-					renderIncipitMenuContainer(c, h, st, semantic, scale)
-				},
-			},
+			incipitMenuOpts(semantic, scale, b.Label, PopoverTransition(scale, b.Animate)),
 		)
 	})
 	return trig

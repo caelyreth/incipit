@@ -238,14 +238,7 @@ func AttachMenu(c *ui.Ctx, semantic theme.Theme, label string, build func(*Menu)
 		func(c *ui.Ctx, h ui.Handle, it overlay.MenuItem, st overlay.MenuRenderItemState) {
 			renderIncipitMenuItem(c, h, it, st, semantic, scale, closeMenu)
 		},
-		overlay.MenuOpts{
-			Label:      label,
-			ZOrder:     240,
-			Transition: PopoverTransition(scale, true),
-			RenderContainer: func(c *ui.Ctx, h ui.Handle, st overlay.OverlayState) {
-				renderIncipitMenuContainer(c, h, st, semantic, scale)
-			},
-		},
+		incipitMenuOpts(semantic, scale, label, PopoverTransition(scale, true)),
 	)
 }
 
@@ -278,17 +271,24 @@ func AttachContextMenu(c *ui.Ctx, semantic theme.Theme, label string, build func
 		}
 	}
 	closeMenu := func() { slot.open.Set(false) }
+	controls := theme.DefaultControls.Scaled(scale)
+	inset := theme.Space04.DIPs(scale) + 1
 	overlay.ContextMenu(c, slot.items, renderTarget,
 		func(c *ui.Ctx, h ui.Handle, it overlay.MenuItem, st overlay.MenuRenderItemState) {
 			renderIncipitMenuItem(c, h, it, st, semantic, scale, closeMenu)
 		},
 		overlay.ContextMenuOpts{
-			Open:         slot.open,
-			NonFocusable: nonFocusable,
-			Label:        label,
-			ZOrder:       240,
-			OnNativeOpen: onNativeOpen,
-			Transition:   PopoverTransition(scale, true),
+			Open:             slot.open,
+			NonFocusable:     nonFocusable,
+			Label:            label,
+			ZOrder:           240,
+			OnNativeOpen:     onNativeOpen,
+			Transition:       PopoverTransition(scale, true),
+			Flyout:           true,
+			FlyoutMaterial:   true,
+			FlyoutRadius:     controls.PanelRadius,
+			FlyoutFadeIn:     true,
+			FlyoutSubmenuPad: inset + Rim,
 			RenderContainer: func(c *ui.Ctx, h ui.Handle, st overlay.OverlayState) {
 				renderIncipitMenuContainer(c, h, st, semantic, scale)
 			},

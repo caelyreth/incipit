@@ -1,11 +1,18 @@
 package components
 
 import (
+	"math"
 	"testing"
+	"time"
 
+	"github.com/caelyreth/incipit/internal/ui/theme"
+	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/kit/overlay"
+	"github.com/ekesti/etch/rt"
 	sysinput "github.com/ekesti/etch/sys/input"
 	sysmenu "github.com/ekesti/etch/sys/menu"
 	"github.com/ekesti/etch/ui"
+	"github.com/ekesti/etch/ui/uitest"
 )
 
 func TestMenuSysMenuConversion(t *testing.T) {
@@ -83,5 +90,445 @@ func TestMenuCallbacksBumpReactiveRevision(t *testing.T) {
 	sItems[0].Click(sItems[0], nil)
 	if clicks != 2 || rev.Peek() != 2 {
 		t.Fatalf("after sysMenu Click: clicks=%d rev=%d", clicks, rev.Peek())
+	}
+}
+
+type testMockFlyout struct {
+	spec    ui.FlyoutSpec
+	surf    *rt.Surface
+	view    *ui.View
+	closed  bool
+	onClose []func()
+}
+
+func (f *testMockFlyout) Show(bool) {
+	f.view.RebuildFrame()
+}
+func (f *testMockFlyout) Focus() {}
+func (f *testMockFlyout) SetAnchor(a geom.RectF) {
+	f.spec.Anchor = a
+}
+func (f *testMockFlyout) Invalidate() {
+	if !f.closed {
+		f.view.RequestFrame()
+		f.view.StepFrame(0, 0)
+	}
+}
+func (f *testMockFlyout) Close() {
+	if f.closed {
+		return
+	}
+	f.closed = true
+	f.view.Detach()
+	for _, fn := range append([]func(){}, f.onClose...) {
+		fn()
+	}
+}
+func (f *testMockFlyout) OnClose(fn func()) {
+	f.onClose = append(f.onClose, fn)
+}
+
+type testFlyoutHost struct {
+	opened []*testMockFlyout
+}
+
+func (h *testFlyoutHost) open(spec ui.FlyoutSpec, root func(*ui.Ctx)) ui.FlyoutHandle {
+	surf := rt.NewSurface(nil, 360, 320, 1)
+	if spec.Material {
+		surf.SetEnv(sysinput.Env{Scale: 1, ShowsMaterial: true}, sysinput.EnvVibrancy)
+	}
+	v := ui.NewView(surf, root, ui.ViewOptions{DisableTasks: true, DisableDevControl: true})
+	v.RebuildFrame()
+	mf := &testMockFlyout{spec: spec, surf: surf, view: v}
+	h.opened = append(h.opened, mf)
+	return mf
+}
+
+func TestOverlayItemsMarksAndIconsPerLevel(t *testing.T) {
+	t.Parallel()
+	var m Menu
+	m.Item("Plain", nil)
+	m.Item("Checked", nil).Checked(true)
+	m.Item("WithIcon", nil).Icon(IconPin.MenuIcon())
+	m.Separator()
+	m.Submenu("More", func(sub *Menu) {
+		sub.Item("SubPlain", nil).Checked(false).Radio(false)
+		sub.Item("SubIcon", nil).Icon(IconFolder.MenuIcon())
+	})
+
+	items := m.overlayItems(nil)
+	if len(items) != 5 {
+		t.Fatalf("items len = %d, want 5", len(items))
+	}
+	for _, idx := range []int{0, 1, 2, 4} {
+		d, ok := items[idx].Data.(overlayMenuItemData)
+		if !ok {
+			t.Fatalf("item %d Data type = %T, want overlayMenuItemData", idx, items[idx].Data)
+		}
+		if !d.hasMarks || !d.hasIcons {
+			t.Fatalf("level 0 item %d metadata = %+v, want hasMarks=true hasIcons=true", idx, d)
+		}
+	}
+	sub := items[4].Children
+	if len(sub) != 2 {
+		t.Fatalf("submenu len = %d, want 2", len(sub))
+	}
+	for i, it := range sub {
+		d, ok := it.Data.(overlayMenuItemData)
+		if !ok {
+			t.Fatalf("submenu item %d Data type = %T, want overlayMenuItemData", i, it.Data)
+		}
+		if d.hasMarks || !d.hasIcons {
+			t.Fatalf("submenu item %d metadata = %+v, want hasMarks=false hasIcons=true", i, d)
+		}
+	}
+}
+
+func TestIncipitFlyoutMenuPresentationAndSubmenuPad(t *testing.T) {
+	t.Parallel()
+	settings := theme.DefaultSettings()
+	settings.DrawnMenus = true
+	semantic := settings.Semantic()
+	host := &testFlyoutHost{}
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		theme.Provide(c, settings, semantic, func() {
+			Menus(c, semantic, true, func() {
+				AttachMenu(c, semantic, "Actions", func(m *Menu) {
+					m.Item("Open", nil)
+					m.Submenu("More", func(sub *Menu) {
+						sub.Item("Inside", nil)
+					})
+				}, func(c *ui.Ctx, h ui.Handle, _ bool, toggle func()) {
+					h.Pos(20, 16).Size(ui.Px(80), ui.Px(28)).OnClick(func(*ui.InputEvent) {
+						toggle()
+					}).Body(func() {
+						ui.Text(c, "Actions", ui.TextStyle{Size: 13})
+					})
+				})
+			})
+		})
+	}, uitest.TestViewOptions{Width: 420, Height: 320, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.View.SetFlyoutOpener(host.open)
+	tv.StepFrame(0)
+
+	trig, ok := tv.FindByText("Actions")
+	if !ok {
+		t.Fatal("trigger Actions not found")
+	}
+	tv.Click(trig)
+
+	if len(host.opened) != 1 {
+		t.Fatalf("opened flyouts = %d, want 1", len(host.opened))
+	}
+	root := host.opened[0]
+	wantRadius := theme.DefaultControls.PanelRadius
+	if !root.spec.Material || root.spec.Radius != wantRadius || !root.spec.FadeIn {
+		t.Fatalf("root flyout spec = %+v, want Material=true Radius=%v FadeIn=true", root.spec, wantRadius)
+	}
+
+	// Verify minimum panel width (180*k) inside the flyout view.
+	rootNodes := root.view.Dev().TreeSnapshot()
+	var menuBounds, moreBounds geom.RectF
+	for _, n := range rootNodes {
+		if n.Role == sysinput.RoleMenu {
+			menuBounds = n.Bounds
+		}
+		if n.Role == sysinput.RoleMenuItem && n.Label == "More" {
+			moreBounds = n.Bounds
+		}
+	}
+	if menuBounds.W < 180 {
+		t.Fatalf("flyout menu width = %v, want >= 180", menuBounds.W)
+	}
+	if moreBounds.W <= 0 || moreBounds.H <= 0 {
+		t.Fatalf("More submenu row bounds = %+v, want non-empty", moreBounds)
+	}
+
+	// Hover the "More" submenu item inside the root flyout to open child flyout.
+	root.view.DispatchEvent(sysinput.SurfaceEvent{
+		Kind: sysinput.PointerMove,
+		X:    moreBounds.X + moreBounds.W/2,
+		Y:    moreBounds.Y + moreBounds.H/2,
+	})
+	root.view.StepFrame(0, 0)
+
+	if len(host.opened) != 2 {
+		t.Fatalf("opened flyouts after submenu hover = %d, want 2", len(host.opened))
+	}
+	sub := host.opened[1]
+	if sub.spec.Parent != root {
+		t.Fatal("expected submenu flyout Parent to be root flyout")
+	}
+	if !sub.spec.Material || sub.spec.Radius != wantRadius || !sub.spec.FadeIn {
+		t.Fatalf("submenu flyout spec = %+v, want Material=true Radius=%v FadeIn=true", sub.spec, wantRadius)
+	}
+	wantPad := float64(theme.Space04.DIPs(theme.DefaultUIFontSize) + 1 + Rim)
+	if math.Abs(sub.spec.Anchor.Y-(moreBounds.Y-wantPad)) > 0.01 ||
+		math.Abs(sub.spec.Anchor.H-(moreBounds.H+2*wantPad)) > 0.01 {
+		t.Fatalf("submenu Anchor = %+v, want Y=%v H=%v (row=%+v pad=%v)",
+			sub.spec.Anchor, moreBounds.Y-wantPad, moreBounds.H+2*wantPad, moreBounds, wantPad)
+	}
+}
+
+func TestIncipitContextMenuAndMenuButtonFlyout(t *testing.T) {
+	t.Parallel()
+	settings := theme.DefaultSettings()
+	settings.DrawnMenus = true
+	semantic := settings.Semantic()
+	host := &testFlyoutHost{}
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		theme.Provide(c, settings, semantic, func() {
+			Menus(c, semantic, true, func() {
+				ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
+					AttachContextMenu(c, semantic, "Target", func(m *Menu) {
+						m.Item("Copy", nil)
+					}, func(c *ui.Ctx, h ui.Handle) {
+						h.Size(ui.Px(120), ui.Px(40)).Body(func() {
+							ui.Text(c, "RightClickTarget", ui.TextStyle{Size: 13})
+						})
+					})
+					MenuButton{
+						Key:   "mb",
+						Label: "More",
+						Icon:  IconSettings.SVG(),
+						Build: func(m *Menu) {
+							m.Item("Prefs", nil)
+						},
+					}.View(c, semantic)
+				})
+			})
+		})
+	}, uitest.TestViewOptions{Width: 420, Height: 320, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.View.SetFlyoutOpener(host.open)
+	tv.StepFrame(0)
+
+	target, ok := tv.FindByText("RightClickTarget")
+	if !ok {
+		t.Fatal("RightClickTarget not found")
+	}
+	tv.RightClick(target)
+	if len(host.opened) != 1 {
+		t.Fatalf("context menu flyouts = %d, want 1", len(host.opened))
+	}
+	ctxFl := host.opened[0]
+	wantRadius := theme.DefaultControls.PanelRadius
+	if !ctxFl.spec.Material || ctxFl.spec.Radius != wantRadius || !ctxFl.spec.FadeIn {
+		t.Fatalf("context flyout spec = %+v, want Material=true Radius=%v FadeIn=true", ctxFl.spec, wantRadius)
+	}
+	ctxFl.Close()
+
+	btn, ok := tv.FindByRole(sysinput.RoleButton, "More")
+	if !ok {
+		t.Fatal("MenuButton not found")
+	}
+	tv.Click(btn)
+	if len(host.opened) != 2 {
+		t.Fatalf("MenuButton flyouts = %d, want 2", len(host.opened))
+	}
+	mbFl := host.opened[1]
+	if !mbFl.spec.Material || mbFl.spec.Radius != wantRadius || !mbFl.spec.FadeIn {
+		t.Fatalf("MenuButton flyout spec = %+v, want Material=true Radius=%v FadeIn=true", mbFl.spec, wantRadius)
+	}
+}
+
+func TestIncipitMenuContainerMaterialAndShadowModes(t *testing.T) {
+	t.Parallel()
+	semantic := theme.DefaultSettings().Semantic()
+	scale := theme.DefaultUIFontSize
+
+	renderSample := func(backdrop ui.Color, st overlay.OverlayState) (insideR, belowR uint8) {
+		tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+			ui.Box(c).Size(ui.Fill, ui.Fill).Bg(backdrop).Body(func() {
+				h := ui.Col(c).Pos(20, 10).Size(ui.Px(180), ui.Px(80))
+				renderIncipitMenuContainer(c, h, st, semantic, scale)
+				h.Body(func() {
+					ui.Box(c).Size(ui.Px(100), ui.Px(20))
+				})
+			})
+		}, uitest.TestViewOptions{Width: 220, Height: 140, Scale: 1, Backend: "software"})
+		if err != nil {
+			t.Fatalf("NewTestView: %v", err)
+		}
+		defer tv.Close()
+		tv.StepFrame(0)
+		img := tv.Snapshot()
+		return img.NRGBAAt(60, 40).R, img.NRGBAAt(60, 96).R
+	}
+
+	flyoutState := overlay.OverlayState{
+		Open:        true,
+		InFlyout:    true,
+		HasMaterial: true,
+		Progress:    ui.Float{}, // zero in flyout mode — container must still be visible!
+	}
+	matBlackR, _ := renderSample(ui.Hex(0x000000), flyoutState)
+	matWhiteR, shadowFlyoutR := renderSample(ui.Hex(0xFFFFFF), flyoutState)
+	diff := int(matWhiteR) - int(matBlackR)
+	// 15% material bleed-through over 0 vs 255 => ~38.
+	if diff < 34 || diff > 42 {
+		t.Fatalf("flyout HasMaterial bleed-through diff = %d (white=%d, black=%d), want ~38", diff, matWhiteR, matBlackR)
+	}
+	if shadowFlyoutR != 255 {
+		t.Fatalf("flyout mode below-panel R = %d, want 255 (no inner drop shadow)", shadowFlyoutR)
+	}
+
+	fallbackState := overlay.OverlayState{
+		Open:        true,
+		InFlyout:    false,
+		HasMaterial: false,
+		Progress:    ui.Float{}.Add(nil, 1),
+	}
+	opBlackR, _ := renderSample(ui.Hex(0x000000), fallbackState)
+	opWhiteR, shadowFallbackR := renderSample(ui.Hex(0xFFFFFF), fallbackState)
+	if opWhiteR != opBlackR {
+		t.Fatalf("opaque fallback panel differed over white/black: white=%d black=%d", opWhiteR, opBlackR)
+	}
+	if shadowFallbackR >= 255 {
+		t.Fatalf("in-window fallback below-panel R = %d, want < 255 (inner drop shadow)", shadowFallbackR)
+	}
+}
+
+func TestIncipitMenuColumnAlignmentAndPalette(t *testing.T) {
+	t.Parallel()
+	settings := theme.DefaultSettings()
+	settings.DrawnMenus = true
+	semantic := settings.Semantic()
+	pickedSwatch := ""
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		theme.Provide(c, settings, semantic, func() {
+			Menus(c, semantic, true, func() {
+				AttachMenu(c, semantic, "Menu", func(m *Menu) {
+					m.Item("CheckedItem", nil).Checked(true)
+					m.Item("IconItem", nil).Icon(IconPin.MenuIcon())
+					m.Item("PlainItem", nil)
+					m.Item("DangerDisabled", nil).Icon(IconTrash.TintedMenuIcon(ui.Hex(0xEF4444))).Danger().Disabled(true)
+					m.Separator()
+					m.Palette("Color", func(pal *Menu) {
+						pal.Item("DarkSwatch", nil).Swatch(ui.Hex(0x1E293B)).Radio(true)
+						pal.Item("LightSwatch", func() { pickedSwatch = "light" }).Swatch(ui.Hex(0xF8FAFC)).Radio(false)
+					}).Icon(IconPalette.MenuIcon())
+					m.Submenu("Sub", func(sub *Menu) {
+						sub.Item("SubChild", nil)
+					}).Shortcut(sysinput.ModSuper, sysinput.KeyD)
+				}, func(c *ui.Ctx, h ui.Handle, _ bool, toggle func()) {
+					h.Pos(16, 12).Size(ui.Px(80), ui.Px(28)).OnClick(func(*ui.InputEvent) {
+						toggle()
+					}).Body(func() {
+						ui.Text(c, "Menu", ui.TextStyle{Size: 13})
+					})
+				})
+			})
+		})
+	}, uitest.TestViewOptions{Width: 460, Height: 420, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	trig, ok := tv.FindByText("Menu")
+	if !ok {
+		t.Fatal("trigger Menu not found")
+	}
+	tv.Click(trig)
+	tv.Advance(300 * time.Millisecond)
+	tv.StepFrame(0)
+
+	menuNode, ok := tv.FindByRole(sysinput.RoleMenu, "Menu")
+	if !ok {
+		t.Fatal("RoleMenu not found")
+	}
+	if menuNode.Bounds.W < 180 {
+		t.Fatalf("menu panel width = %v, want >= 180", menuNode.Bounds.W)
+	}
+
+	// All item label text nodes (Text!="") must share the exact same X
+	// when marks + icons columns are present.
+	textX := map[string]float64{}
+	for _, n := range tv.View.Dev().TreeSnapshot() {
+		if n.Text != "" {
+			textX[n.Text] = n.Bounds.X
+		}
+	}
+	for _, lbl := range []string{"CheckedItem", "IconItem", "PlainItem", "DangerDisabled"} {
+		if _, ok := textX[lbl]; !ok {
+			t.Fatalf("missing text node %q in TreeSnapshot (%+v)", lbl, textX)
+		}
+	}
+	if textX["CheckedItem"] != textX["IconItem"] || textX["IconItem"] != textX["PlainItem"] || textX["PlainItem"] != textX["DangerDisabled"] {
+		t.Fatalf("label X alignment mismatch: checked=%v icon=%v plain=%v danger=%v",
+			textX["CheckedItem"], textX["IconItem"], textX["PlainItem"], textX["DangerDisabled"])
+	}
+	// menuX + Rim(1) + inset(5) + across(8) + mark(16) + gap(8) + icon(16) + gap(8) = menuX + 62.
+	wantLabelX := menuNode.Bounds.X + 62
+	if math.Abs(textX["IconItem"]-wantLabelX) > 0.5 {
+		t.Fatalf("label X = %v, want %v (menuX=%v)", textX["IconItem"], wantLabelX, menuNode.Bounds.X)
+	}
+
+	// Palette first swatch disc (Bounds.X + paletteRingOut = Bounds.X + 2.5) must align
+	// directly with the icon column: labelX - gap(8) - icon(16) = menuX + 38.
+	if _, ok := tv.FindByRole(sysinput.RoleMenuItemRadio, "DarkSwatch"); ok {
+		t.Fatalf("unexpected RoleMenuItemRadio for swatch")
+	}
+	radios := tv.FindAllByRole(sysinput.RoleRadio)
+	if len(radios) != 2 {
+		t.Fatalf("swatch radios = %d, want 2", len(radios))
+	}
+	darkSw, lightSw := radios[0], radios[1]
+	if !darkSw.IsChecked() || lightSw.IsChecked() {
+		t.Fatalf("swatch checked states = (%v, %v), want (true, false)", darkSw.IsChecked(), lightSw.IsChecked())
+	}
+	wantIconX := textX["IconItem"] - 24
+	gotSwatchDiscX := darkSw.Bounds.X + 2.5
+	if math.Abs(gotSwatchDiscX-wantIconX) > 0.5 {
+		t.Fatalf("palette first swatch disc X = %v, want %v (aligned under icon column)", gotSwatchDiscX, wantIconX)
+	}
+	// Second swatch disc is paletteGap (9px) after first disc: 16 + 9 = 25px center-to-center.
+	if math.Abs((lightSw.Bounds.X-darkSw.Bounds.X)-25) > 0.5 {
+		t.Fatalf("swatch center spacing = %v, want 25 (16+9)", lightSw.Bounds.X-darkSw.Bounds.X)
+	}
+
+	// Clicking the light swatch invokes its callback and closes the menu.
+	tv.Click(lightSw)
+	tv.Advance(300 * time.Millisecond)
+	tv.StepFrame(0)
+	if pickedSwatch != "light" {
+		t.Fatalf("pickedSwatch = %q, want light", pickedSwatch)
+	}
+	if _, stillOpen := tv.FindByRole(sysinput.RoleMenu, "Menu"); stillOpen {
+		t.Fatal("expected menu to close after clicking palette swatch")
+	}
+}
+
+func TestRelativeLuminanceThresholds(t *testing.T) {
+	t.Parallel()
+	if lum := relativeLuminance(ui.RGBA(0, 0, 0, 1)); lum != 0 {
+		t.Fatalf("black luminance = %v, want 0", lum)
+	}
+	if lum := relativeLuminance(ui.RGBA(1, 1, 1, 1)); math.Abs(lum-1) > 1e-6 {
+		t.Fatalf("white luminance = %v, want 1", lum)
+	}
+	dark := ui.Hex(0x1E293B)
+	if lum := relativeLuminance(dark); lum >= 0.4 {
+		t.Fatalf("dark swatch luminance = %v, want < 0.4", lum)
+	}
+	// Disabled dark swatch (alpha 0.4) must keep the same unpremultiplied luminance (< 0.4).
+	if lum := relativeLuminance(dark.WithAlpha(0.4)); lum >= 0.4 {
+		t.Fatalf("disabled dark swatch luminance = %v, want < 0.4", lum)
+	}
+	light := ui.Hex(0xF8FAFC)
+	if lum := relativeLuminance(light); lum < 0.4 {
+		t.Fatalf("light swatch luminance = %v, want >= 0.4", lum)
 	}
 }
