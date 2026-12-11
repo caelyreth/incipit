@@ -99,13 +99,6 @@ type Element struct {
 	windowW  float32
 	windowH  float32 // fallback size from c.Size() before first Draw
 	column   float32 // the column's left, in the element
-	// textX and textY are where the page's text last painted, and
-	// textPainted whether it has; textMoving tells that it moved or is
-	// scrolling, so moving text suppresses settled per-glyph pixel snapping
-	// until the frame at rest.
-	textX, textY float32
-	textPainted  bool
-	textMoving   bool
 	// drag is the press the page holds until it lets go: a control's or
 	// the text's (controls.go). menuChosen is whether a secondary click
 	// readied the menu since the last press or key, menuOffers whether it

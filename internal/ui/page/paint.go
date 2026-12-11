@@ -79,14 +79,6 @@ func (el *Element) paintAt(p components.VectorPainter, r text.Rect, focused bool
 	}
 	t := el.Theme
 	ox, oy := r.X+el.column, r.Y+el.Top-el.offset()
-	el.textMoving = el.glide.Moving() || el.wheel.Moving() || el.overscroll.Offset() != 0 ||
-		el.acrossMoving || el.roomsMoving ||
-		(el.textPainted && (abs32(el.textX-ox) > 0.01 || abs32(el.textY-oy) > 0.01))
-	el.textX, el.textY, el.textPainted = ox, oy, true
-	if el.textMoving {
-		// The frame after it stops paints it at rest, on whole pixels.
-		el.animating = true
-	}
 	top, bottom := r.Y, r.Y+r.H
 	m := ed.metrics
 	paints := el.shownPaints(pl)
@@ -227,7 +219,7 @@ func (el *Element) paintSuggestionHint(p components.VectorPainter, view text.Rec
 		if ink == (ui.Color{}) {
 			ink = el.Theme.Text.Muted
 		}
-		paintText(p, el.scaleFactor(), lv.shaped, ox+lv.textX, oy+lv.textY, mulAlpha(ink, lv.alpha), el.textMoving)
+		paintText(p, lv.shaped, ox+lv.textX, oy+lv.textY, mulAlpha(ink, lv.alpha))
 		paintCap(ox+lv.tabX, oy+lv.tabMidY-style.Height/2, lv.alpha)
 	}
 	if !focused || ed.deco.Suggestion == nil || el.sugg.alpha <= 0.004 {
@@ -445,9 +437,9 @@ func (el *Element) paintGhosts(p components.VectorPainter, s *surfaceLayout, sx,
 		if ink == (ui.Color{}) {
 			ink = el.Theme.Prose.Text
 		}
-		paintGhostLine(p, el.scaleFactor(), s, sg.u0, sg.shaped, sx, sy, ink, el.textMoving)
+		paintGhostLine(p, s, sg.u0, sg.shaped, sx, sy, ink)
 		for _, l := range sg.lines {
-			paintGhostLine(p, el.scaleFactor(), s, l.u, l.shaped, sx, sy, ink, el.textMoving)
+			paintGhostLine(p, s, l.u, l.shaped, sx, sy, ink)
 		}
 	}
 	for _, h := range s.hints {
@@ -455,20 +447,20 @@ func (el *Element) paintGhosts(p components.VectorPainter, s *surfaceLayout, sx,
 		if ink == (ui.Color{}) {
 			ink = el.Theme.Prose.Notation
 		}
-		paintGhostLine(p, el.scaleFactor(), s, h.u, h.shaped, sx, sy, ink, el.textMoving)
+		paintGhostLine(p, s, h.u, h.shaped, sx, sy, ink)
 	}
 }
 
 // paintGhostLine draws a line of a ghost where the surface's text, at u,
 // puts it, on that line's baseline.
-func paintGhostLine(p components.VectorPainter, scale float32, s *surfaceLayout, u int, shaped *textLayout, sx, sy float32, ink ui.Color, moving bool) {
+func paintGhostLine(p components.VectorPainter, s *surfaceLayout, u int, shaped *textLayout, sx, sy float32, ink ui.Color) {
 	line, _, _ := s.lineOf(u)
 	r := s.caretRect(u)
 	gb := float32(0)
 	if gl := shaped.Lines(); len(gl) > 0 {
 		gb = gl[0].Baseline
 	}
-	paintText(p, scale, shaped, sx+r.X, sy+line.Baseline-gb, ink, moving)
+	paintText(p, shaped, sx+r.X, sy+line.Baseline-gb, ink)
 }
 
 // paintBoxes draws closed inline nodes in their object boxes: a formula
@@ -503,6 +495,6 @@ func (el *Element) paintBoxes(p components.VectorPainter, s *surfaceLayout, sx, 
 		if ink == (ui.Color{}) {
 			ink = el.Theme.Prose.Text
 		}
-		paintText(p, el.scaleFactor(), sg.shaped, sx+o.X+boxPad, sy+o.Y+(o.H-h)/2, ink, el.textMoving)
+		paintText(p, sg.shaped, sx+o.X+boxPad, sy+o.Y+(o.H-h)/2, ink)
 	}
 }

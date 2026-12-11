@@ -311,9 +311,9 @@ func (a *AppState) sheetView(c *ui.Ctx, open shell.Page, frame shell.SheetFrame)
 		return
 	}
 	semantic, moving := a.sheetTheme(session, open.ID, time.Unix(0, 0).Add(c.Now()))
-	ui.Key(c, "sheet-theme-"+open.Column, func() {
-		ui.After(c, moving, time.Millisecond, a.bump)
-	})
+	if moving {
+		c.RequestFrame()
+	}
 	var boxRef *ui.Ref
 	var prevFocusWithin *bool
 	ui.Key(c, open.Column, func() {

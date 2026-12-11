@@ -201,7 +201,7 @@ type formulaInks struct {
 
 // Draw draws box with its baseline's start at origin. Colors the formula
 // names itself are kept.
-func drawFormula(p components.VectorPainter, scale float32, box *untie.Box, origin components.PtF, inks formulaInks, moving bool) {
+func drawFormula(p components.VectorPainter, box *untie.Box, origin components.PtF, inks formulaInks) {
 	if p == nil || box == nil {
 		return
 	}
@@ -209,33 +209,32 @@ func drawFormula(p components.VectorPainter, scale float32, box *untie.Box, orig
 	if drawing == nil || len(drawing.ops) == 0 {
 		return
 	}
-	components.WithTextOrigin(p, scale, origin.X, origin.Y, moving, func(ox, oy float32) {
-		// The viewport is the box's ink, a pad around it so its edges keep
-		// their smoothing: set from its start and centered across its height,
-		// it puts the baseline's start at origin.
-		const pad = 1
-		viewport := text.Rect{
-			X: ox + drawing.bounds.X - pad, Y: oy + drawing.bounds.Y - pad,
-			W: drawing.bounds.W + 2*pad, H: drawing.bounds.H + 2*pad,
-		}
-		clipRect(p, viewport, 0, func() {
-			for i := range drawing.ops {
-				op := &drawing.ops[i]
-				color := resolveFormulaColor(inks, op.paint)
-				if op.rule {
-					fillRect(p, text.Rect{
-						X: ox + op.rect.X,
-						Y: oy + op.rect.Y,
-						W: op.rect.W,
-						H: op.rect.H,
-					}, color, 0)
-					continue
-				}
-				p.PushTranslate(ox+op.at.X, oy+op.at.Y)
-				p.FillPath(op.baked, svg.FillNonZero, color)
-				p.PopTransform()
+	ox, oy := origin.X, origin.Y
+	// The viewport is the box's ink, a pad around it so its edges keep
+	// their smoothing: set from its start and centered across its height,
+	// it puts the baseline's start at origin.
+	const pad = 1
+	viewport := text.Rect{
+		X: ox + drawing.bounds.X - pad, Y: oy + drawing.bounds.Y - pad,
+		W: drawing.bounds.W + 2*pad, H: drawing.bounds.H + 2*pad,
+	}
+	clipRect(p, viewport, 0, func() {
+		for i := range drawing.ops {
+			op := &drawing.ops[i]
+			color := resolveFormulaColor(inks, op.paint)
+			if op.rule {
+				fillRect(p, text.Rect{
+					X: ox + op.rect.X,
+					Y: oy + op.rect.Y,
+					W: op.rect.W,
+					H: op.rect.H,
+				}, color, 0)
+				continue
 			}
-		})
+			p.PushTranslate(ox+op.at.X, oy+op.at.Y)
+			p.FillPath(op.baked, svg.FillNonZero, color)
+			p.PopTransform()
+		}
 	})
 }
 

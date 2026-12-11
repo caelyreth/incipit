@@ -245,10 +245,10 @@ func (el *Element) paintInline(p components.VectorPainter, sg seg, o text.Rect) 
 			lay = shapeRichText(el.textSys(), []textSpan{{Text: face.Text, Family: face.Family, Size: face.Size, Weight: face.Weight, Italic: face.Italic}}, text.Style{Family: face.Family, Size: face.Size, Italic: true}, table.TextShape{})
 		}
 		w, h := lay.Size()
-		paintText(p, el.scaleFactor(), lay, cx-w/2, base-h*0.78, el.hintInk(sg.text, sg.open, lk.hint), el.textMoving)
+		paintText(p, lay, cx-w/2, base-h*0.78, el.hintInk(sg.text, sg.open, lk.hint))
 	}
 	if d := lk.drawn; lk.ink > 0.001 && d.box != nil {
-		drawFormula(p, el.scaleFactor(), d.box, components.PtF{X: cx - (d.to-d.from)/2 - d.from, Y: base}, el.inks(lk.ink), el.textMoving)
+		drawFormula(p, d.box, components.PtF{X: cx - (d.to-d.from)/2 - d.from, Y: base}, el.inks(lk.ink))
 	}
 }
 
@@ -276,14 +276,14 @@ func (el *Element) paintMath(p components.VectorPainter, u *unitLayout, ux, uy f
 		}
 		lay := ml.hint
 		w, h := lay.Size()
-		paintText(p, el.scaleFactor(), lay, ux+(m.Width-u.x-w)/2, uy+(ml.h-h)/2, el.hintInk(u.pres.Node.Text(), heldMath(u), lk.hint), el.textMoving)
+		paintText(p, lay, ux+(m.Width-u.x-w)/2, uy+(ml.h-h)/2, el.hintInk(u.pres.Node.Text(), heldMath(u), lk.hint))
 	}
 	d := lk.drawn
 	if lk.ink <= 0.001 || d.box == nil {
 		return a
 	}
 	pad := (ml.h - d.ascent - d.descent) / 2
-	drawFormula(p, el.scaleFactor(), d.box, components.PtF{X: ux, Y: uy + pad + d.ascent}, el.inks(lk.ink), el.textMoving)
+	drawFormula(p, d.box, components.PtF{X: ux, Y: uy + pad + d.ascent}, el.inks(lk.ink))
 	return a
 }
 
@@ -363,7 +363,7 @@ func (el *Element) paintDialectPill(p components.VectorPainter, rect text.Rect, 
 	fillRect(p, rect, bg, radius)
 	components.PaintRing(p, el.scaleFactor(), rectF(rect), radius, 0, border)
 	lay, lw, lh := el.dialectPillLayout(dialect)
-	paintText(p, el.scaleFactor(), lay, rect.X+(rect.W-lw)/2, rect.Y+(rect.H-lh)/2, ink, el.textMoving)
+	paintText(p, lay, rect.X+(rect.W-lw)/2, rect.Y+(rect.H-lh)/2, ink)
 }
 
 type clickControlDrag struct {

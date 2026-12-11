@@ -833,9 +833,9 @@ func (f *fakeLibrary) RestoreGroup(id string) bool {
 	f.call("restore group " + id)
 	return true
 }
-func (f *fakeLibrary) DeleteGroup(id string)  { f.call("delete group " + id) }
-func (f *fakeLibrary) EmptyTrash()            { f.call("empty trash") }
-func (f *fakeLibrary) Export(id string)       { f.call("export " + id) }
+func (f *fakeLibrary) DeleteGroup(id string) { f.call("delete group " + id) }
+func (f *fakeLibrary) EmptyTrash()           { f.call("empty trash") }
+func (f *fakeLibrary) Export(id string)      { f.call("export " + id) }
 func (f *fakeLibrary) SheetInfo(id string) (SheetInfo, bool) {
 	f.call("info " + id)
 	return f.info, f.info.ID == id
@@ -916,12 +916,10 @@ func (f *fakeSettings) SectionView(c *ui.Ctx, _ theme.Theme, id string, _ Settin
 			f.drawn[id] = frameNow(c)
 		}
 		if h := f.grow * (1 + float32(frameNow(c).Sub(f.drawn[id])/(16*time.Millisecond))); h < f.tall {
-			rev := ui.Use(c, func() *ui.State[uint64] { return ui.NewState[uint64](0) })
-			_ = rev.Get(c)
 			ui.Key(c, "grow", func() {
 				ui.Box(c).H(ui.Px(h))
-				ui.After(c, true, time.Millisecond, rev.Touch)
 			})
+			c.RequestFrame()
 		} else {
 			ui.Key(c, "grow", func() {
 				ui.Box(c).H(ui.Px(f.tall))

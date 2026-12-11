@@ -68,9 +68,9 @@ func (a *AppState) exportView(c *ui.Ctx) {
 	// A window of its own, it takes the app's theme as the main window's
 	// view does: its UI size, its face and its colors, through a change.
 	semantic, changing := a.colors.At(a.Shell.Settings, time.Unix(0, 0).Add(c.Now()))
-	ui.Key(c, "export-colors", func() {
-		ui.After(c, changing, time.Millisecond, a.bumpExport)
-	})
+	if changing {
+		c.RequestFrame()
+	}
 	theme.Provide(c, a.Shell.Settings, semantic, func() {
 		components.Menus(c, semantic, a.Shell.Settings.DrawnMenus, func() {
 			m := newExportMetrics(c)
@@ -201,7 +201,7 @@ func panelHead(c *ui.Ctx, semantic theme.Theme, m exportMetrics, children func()
 // exportFiles lists what will be written, under the folder it goes into,
 // which is chosen at its head.
 func (a *AppState) exportFiles(c *ui.Ctx, semantic theme.Theme, m exportMetrics, job *exportJob) {
-	panel(c, semantic, m, "export-files").W(ui.Px(320*m.k)).H(ui.Pct(1)).Shrink(0).Body(func() {
+	panel(c, semantic, m, "export-files").W(ui.Px(320 * m.k)).H(ui.Pct(1)).Shrink(0).Body(func() {
 		panelHead(c, semantic, m, func() {
 			components.Label(c, locales.ExportFiles(), theme.TextSmall, semantic.Text.Muted).
 				W(ui.Flex(1)).MinW(ui.Px(0)).MaxLines(1)
@@ -569,7 +569,7 @@ func exportProgressBar(c *ui.Ctx, semantic theme.Theme, frac float64, width, hei
 	frac = max(0, min(1, frac))
 	control.Progress(c, frac, control.ProgressOpts{Max: 1}).
 		Size(ui.Px(width), ui.Px(height)).Shrink(0).
-		Radius(height/2).Bg(semantic.Surface.Inset).Clip(ui.ClipRounded).
+		Radius(height / 2).Bg(semantic.Surface.Inset).Clip(ui.ClipRounded).
 		Body(func() {
 			if frac > 0 {
 				ui.Box(c).H(ui.Pct(1)).W(ui.Pct(float32(frac))).Bg(semantic.Accent.Foreground).Radius(height / 2)

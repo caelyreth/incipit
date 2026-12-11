@@ -24,7 +24,7 @@ func TestTextMovesAsOneLineAtFractionalOrigins(t *testing.T) {
 		tester := newTester(t, func(c *ui.Ctx) {
 			ui.Box(c).Fill().Bg(ui.RGBA(0, 0, 0, 1)).Draw(func(p *ui.Canvas, _ geom.RectF) {
 				ink := ui.RGBA(220.0/255, 220.0/255, 220.0/255, 1)
-				paintText(p, scale, layout, 24+dx, 24+dy, ink, true)
+				paintText(p, layout, 24+dx, 24+dy, ink)
 				p.PushTranslate(dx, dy)
 				p.DrawText(324, 24, layout.ensure(), ink)
 				p.PopTransform()

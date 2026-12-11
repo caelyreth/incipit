@@ -1,7 +1,6 @@
 package page
 
 import (
-	"math"
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -388,21 +387,14 @@ func longestLineTL(l *textLayout) float32 {
 	return w
 }
 
-// paintText draws a caller-owned layout, keeping its glyphs together while
-// the page moves; at rest its origin is the text system's own. Its logical
-// origin stays shared with decorations and input geometry.
-func paintText(p components.VectorPainter, scale float32, layout *textLayout, x, y float32, ink ui.Color, moving bool) {
+// paintText draws a caller-owned layout at its logical origin, which stays
+// shared with decorations and input geometry. The text system draws the
+// line as one run at any fractional origin.
+func paintText(p components.VectorPainter, layout *textLayout, x, y float32, ink ui.Color) {
 	if p == nil || layout == nil || ink.A <= 0 {
 		return
 	}
-	components.WithTextOrigin(p, scale, x, y, moving, func(ox, oy float32) {
-		p.DrawText(ox, oy, layout.ensure(), ink)
-	})
-}
-
-func paintTextColored(p components.VectorPainter, scale float32, s *surfaceLayout, x, y float32, ink ui.Color, moving bool, buf []ui.TextColorSpan, resolve func([]vocabGroupsOrColor) ui.Color) []ui.TextColorSpan {
-	_ = resolve
-	return buf
+	p.DrawText(x, y, layout.ensure(), ink)
 }
 
 // paintSurfaceTextColors resolves per-segment colors into a caller scratch buffer
@@ -438,19 +430,9 @@ func (el *Element) paintSurfaceText(p components.VectorPainter, s *surfaceLayout
 		}
 	}
 	el.colorSpans = spans
-	scale := el.scaleFactor()
-	components.WithTextOrigin(p, scale, x, y, el.textMoving, func(ox, oy float32) {
-		if len(spans) == 0 {
-			p.DrawText(ox, oy, laid, ink)
-			return
-		}
-		p.DrawTextColored(ox, oy, laid, ink, spans)
-	})
-}
-
-type vocabGroupsOrColor struct{}
-
-func init() {
-	// Keep math.Round reference unambiguous across files if needed.
-	_ = math.Round(0)
+	if len(spans) == 0 {
+		p.DrawText(x, y, laid, ink)
+		return
+	}
+	p.DrawTextColored(x, y, laid, ink, spans)
 }

@@ -411,9 +411,9 @@ func (s *State) View(c *ui.Ctx) {
 			})
 		})
 	})
-	ui.Key(c, "anim-next", func() {
-		ui.After(c, s.needAnim, time.Millisecond, s.bump)
-	})
+	if s.needAnim {
+		c.RequestFrame()
+	}
 }
 
 // entering is how far an element of the page shown has come in, from 0
