@@ -222,6 +222,97 @@ func TestActionDockShrinksAsFirstGroupLeaves(t *testing.T) {
 	}
 }
 
+// Changing the primary dropdown text inside a kept group smoothly animates the
+// dock pill width via L1 LayoutTransition rather than jumping in one frame.
+func TestActionDockResizesSmoothlyOnDropdownLabelChange(t *testing.T) {
+	t.Parallel()
+	settings := theme.DefaultSettings()
+	semantic := settings.Semantic()
+	label := ui.NewState("Text")
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		theme.Provide(c, settings, semantic, func() {
+			cur := label.Get(c)
+			groups := []ToolGroup{{
+				Key: "style", Label: "Style", Shape: ToolChoice,
+				Tools: []Tool{
+					{ID: "p", Label: "Text", Enabled: true, On: cur == "Text"},
+					{ID: "ul", Label: "Bulleted List Item", Enabled: true, On: cur == "Bulleted List Item"},
+				},
+			}, {
+				Key: "marks", Label: "Marks", Shape: ToolToggles,
+				Tools: []Tool{{ID: "bold", Label: "Bold", Icon: IconBold, Enabled: true}},
+			}}
+			ui.Row(c).Fill().Bg(semantic.Surface.Background).Align(ui.AlignCenter, ui.AlignCenter).Body(func() {
+				ToolBar{Key: "writing-actions", Label: "Writing actions", Groups: groups, Room: 460, Animate: true, Move: true}.View(c, semantic)
+			})
+		})
+	}, uitest.TestViewOptions{Width: 500, Height: 160, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tv.Close()
+
+	tv.StepFrame(16 * time.Millisecond)
+	from := renderedDockWidth(tv)
+	label.Set("Bulleted List Item")
+	tv.StepFrame(16 * time.Millisecond)
+	for elapsed := time.Duration(0); elapsed < MotionScene/4; elapsed += 16 * time.Millisecond {
+		tv.StepFrame(16 * time.Millisecond)
+	}
+	between := renderedDockWidth(tv)
+	for elapsed := time.Duration(0); elapsed < MotionScene*3; elapsed += 16 * time.Millisecond {
+		tv.StepFrame(16 * time.Millisecond)
+	}
+	to := renderedDockWidth(tv)
+	if !(from < between && between < to) {
+		t.Fatalf("The dock should grow smoothly on dropdown label change from %v to %v, got %v mid-flight", from, to, between)
+	}
+}
+
+// Shrink and Expand selection buttons inside one ToolGroup must never squeeze
+// or overlap when toggled repeatedly.
+func TestToolBarShrinkExpandNoOverlap(t *testing.T) {
+	t.Parallel()
+	settings := theme.DefaultSettings()
+	semantic := settings.Semantic()
+	canShrink := ui.NewState(false)
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		theme.Provide(c, settings, semantic, func() {
+			groups := []ToolGroup{
+				{Key: "marks", Label: "Marks", Shape: ToolToggles, Tools: []Tool{
+					{ID: "bold", Label: "Bold", Icon: IconBold, Enabled: true},
+					{ID: "italic", Label: "Italic", Icon: IconItalic, Enabled: true},
+				}},
+				{Key: "selection", Label: "Selection", Shape: ToolActions, Tools: []Tool{
+					{ID: "scopes.shrink", Label: "Shrink selection", Icon: IconShrinkSelection, Enabled: canShrink.Get(c)},
+					{ID: "scopes.expand", Label: "Expand selection", Icon: IconExpandSelection, Enabled: true},
+				}},
+			}
+			ui.Row(c).Fill().Bg(semantic.Surface.Background).Align(ui.AlignCenter, ui.AlignCenter).Body(func() {
+				ToolBar{Key: "selection-tools-bar", Label: "Selection tools", Groups: groups, Room: 460, Animate: true, Move: true, Size: CompactButton}.View(c, semantic)
+			})
+		})
+	}, uitest.TestViewOptions{Width: 500, Height: 160, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tv.Close()
+
+	tv.StepFrame(16 * time.Millisecond)
+	for range 3 {
+		canShrink.Set(!canShrink.Peek())
+		tv.StepFrame(16 * time.Millisecond)
+		for range 30 {
+			tv.StepFrame(16 * time.Millisecond)
+		}
+		sh := tv.MustFindByText(t, "Shrink selection")
+		ex := tv.MustFindByText(t, "Expand selection")
+		if sh.Bounds.X+sh.Bounds.W > ex.Bounds.X+0.5 {
+			t.Fatalf("Shrink and Expand buttons overlapped: shrink=%+v expand=%+v", sh.Bounds, ex.Bounds)
+		}
+	}
+}
+
 func renderedDockWidth(tv *uitest.TestView) float32 {
 	w, h, px := tv.Readback()
 	r0, g0, b0 := px[0], px[1], px[2]

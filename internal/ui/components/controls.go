@@ -6,6 +6,7 @@ import (
 	"github.com/ekesti/etch/gfx/svg"
 	"github.com/ekesti/etch/kit/control"
 	"github.com/ekesti/etch/kit/overlay"
+	rtmotion "github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -135,12 +136,29 @@ func choiceButtonView(c *ui.Ctx, semantic theme.Theme, b ChoiceButton, into ui.H
 	if b.Size == 0 {
 		b.Size = CompactButton
 	}
+	prevLabel := ui.Use(c, func() *string { s := b.Label; return &s })
+	fadeLabel := ui.Use(c, func() *string { return new(string) })
+	if b.Animate && *prevLabel != b.Label {
+		*prevLabel = b.Label
+		*fadeLabel = b.Label
+	} else if !b.Animate {
+		*prevLabel = b.Label
+		*fadeLabel = ""
+	}
 	content := func() {
 		ink, chevron := semantic.Text.Default, semantic.Icon.Muted
 		if b.Selected {
 			ink, chevron = semantic.Text.OnInverse, semantic.Text.OnInverse
 		}
-		CenteredLabel(c, b.Label, theme.TextSmall, ink).Shrink(0)
+		ui.Key(c, "choice-lbl:"+b.Label, func() {
+			lbl := CenteredLabel(c, b.Label, theme.TextSmall, ink).Shrink(0)
+			if b.Animate && *fadeLabel == b.Label {
+				lbl = lbl.BindOpacity(ui.TransitionFrom(c, 0, 1, rtmotion.TransitionSpec{
+					Duration: MotionNormal,
+					Curve:    GlideEase,
+				}))
+			}
+		})
 		Icon(c, IconChevronDown.SVG(), 12*k, chevron)
 	}
 	return buttonElement(c, semantic, buttonOptions{

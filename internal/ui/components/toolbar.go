@@ -150,17 +150,23 @@ func (b ToolBar) run(id string) {
 }
 
 func (b ToolBar) button(c *ui.Ctx, semantic theme.Theme, t Tool) {
+	sp := Settle(MotionScene).ForDIP()
+	if !b.Animate {
+		sp = ui.SpringSpec{Instant: true}
+	}
 	ui.Key(c, t.ID, func() {
-		ui.Box(c).Body(func() {
-			IconButton{
-				Key: t.ID, Label: t.Label, Binding: t.Binding, HintSide: b.Side,
-				Icon: t.Icon.SVG(), Style: SubtleButton, Size: b.Size,
-				Selected: t.On, Disabled: !t.Enabled, Animate: b.Animate,
-				IconColor: semantic.Icon.Muted,
-				Action:    func() { b.run(t.ID) },
-			}.View(c, semantic)
-			b.capView(c, semantic, t.Cap, b.Keyed && b.Armed && t.Enabled)
-		})
+		ui.Box(c).Shrink(0).
+			LayoutTransition(ui.LayoutTransitionOpts{Position: true, Spring: sp}).
+			Body(func() {
+				IconButton{
+					Key: t.ID, Label: t.Label, Binding: t.Binding, HintSide: b.Side,
+					Icon: t.Icon.SVG(), Style: SubtleButton, Size: b.Size,
+					Selected: t.On, Disabled: !t.Enabled, Animate: b.Animate,
+					IconColor: semantic.Icon.Muted,
+					Action:    func() { b.run(t.ID) },
+				}.View(c, semantic)
+				b.capView(c, semantic, t.Cap, b.Keyed && b.Armed && t.Enabled)
+			})
 	})
 }
 

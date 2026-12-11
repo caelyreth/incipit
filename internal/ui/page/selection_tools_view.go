@@ -119,26 +119,6 @@ func (el *Element) selectionToolsView(c *ui.Ctx, pl *pageLayout, focused bool) {
 				}
 			}
 
-			shownTarget := float32(0)
-			shownSpec := components.Settle(components.MotionNormal)
-			if size.W <= 0 {
-				shownSpec.Instant = true
-			} else {
-				shownTarget = 1
-				if !animate {
-					shownSpec.Instant = true
-				}
-			}
-			shown := ui.AnimateFloat(c, shownTarget, shownSpec)
-
-			posSpec := components.Settle(components.MotionScene)
-			if !animate || size.W <= 0 || !*placed || st.Exiting {
-				posSpec.Instant = true
-			}
-			var animX, animY float32
-			ui.Key(c, "pos-x", func() { animX = ui.AnimateFloat(c, targetX, posSpec) })
-			ui.Key(c, "pos-y", func() { animY = ui.AnimateFloat(c, targetY, posSpec) })
-
 			holder := ui.Row(c).Float().Pos(0, 0).
 				Size(ui.Px(cur.viewW), ui.Px(trackH)).
 				Align(ui.AlignStart, ui.AlignStart).PassThrough()
@@ -146,8 +126,13 @@ func (el *Element) selectionToolsView(c *ui.Ctx, pl *pageLayout, focused bool) {
 				// Unmeasured: laid out unseen, its rise not begun.
 				holder = holder.Pad(ui.Edge{Top: r.Y + cur.top}).Opacity(0)
 			} else {
-				visOpacity := max(float32(0.004), min(shown, 1))
-				holder = holder.Pad(ui.Edge{Top: animY, Left: animX}).Opacity(visOpacity).TranslateY(rise * (1 - shown))
+				// Place holder directly at (targetX, targetY) and let ToolBar's L1 LayoutTransition
+				// glide both position and width on one unified spring without fighting.
+				holder = holder.Pad(ui.Edge{Top: targetY, Left: targetX})
+				if animate && !st.Exiting {
+					shown := ui.SpringFrom(c, 0, 1, components.Glide(components.MotionNormal))
+					holder = holder.BindOpacity(shown).BindTranslateY(ui.Lerp(c, rise, 0, shown))
+				}
 				t.rise = rise
 				move = animate && *placed && !st.Exiting
 				*placed = true
