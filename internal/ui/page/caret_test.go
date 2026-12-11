@@ -204,3 +204,44 @@ func TestSubheadingMorphsSmoothlyWithoutTerminalJump(t *testing.T) {
 		t.Fatalf("expected tiny terminal delta after settling, got deltas %v", deltas)
 	}
 }
+
+func TestCaretTracksTypewriterAndScrollGlideWithoutSticking(t *testing.T) {
+	t.Parallel()
+	el := newElement(t)
+	for range 30 {
+		typeText(el, "A paragraph of prose for typewriter scroll glide testing.")
+		el.Editor.Do(vocab.Break{}, time.Unix(100, 0))
+	}
+	tt := newTester(t, el.View, 900, 500)
+	tt.Advance(time.Second)
+
+	// Enable typewriter mode: page starts gliding to center the caret's line even
+	// though the caret's document-local coordinate did not move.
+	el.Typewriter = true
+	el.wake()
+	tt.StepFrame(16 * time.Millisecond)
+	if !el.caretGliding {
+		t.Fatal("expected caretGliding=true immediately when typewriter scroll glide starts")
+	}
+
+	startScroll := el.scroll
+	sawIntermediate := false
+	for range 40 {
+		tt.StepFrame(16 * time.Millisecond)
+		if el.scroll != startScroll && el.glide.Moving() {
+			if !el.caretGliding {
+				t.Fatal("caretGliding dropped to false while typewriter glide was still moving")
+			}
+			sawIntermediate = true
+		}
+	}
+	if !sawIntermediate {
+		t.Fatalf("expected typewriter glide to advance smoothly across frames (start=%v end=%v)", startScroll, el.scroll)
+	}
+
+	// After settling, caret returns cleanly to solid/breathing mode without sticking.
+	tt.Advance(2 * time.Second)
+	if el.caretGliding {
+		t.Fatal("expected caretGliding=false after typewriter glide settled")
+	}
+}

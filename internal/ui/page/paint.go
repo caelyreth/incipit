@@ -255,7 +255,7 @@ func (el *Element) paintCaretInView(p components.VectorPainter, r text.Rect, foc
 	// The caret is drawn over the page at the page's offset: it is drawn
 	// again as long as either moves, or it stays where the page was as
 	// the page's glide runs on after the caret's ends.
-	if el.stepCaret(ed.layout, now, animate) || el.viewMoving || el.acrossMoving {
+	if el.stepCaret(ed.layout, now, animate) || el.scrollMotionPending() {
 		el.caretMoving = true
 	}
 	sel := el.shownSelection()

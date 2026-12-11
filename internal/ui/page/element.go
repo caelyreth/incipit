@@ -697,9 +697,13 @@ func (el *Element) View(c *ui.Ctx) {
 							} else if el.OnScroll != nil && el.scroll != prevScroll && el.OnScroll() {
 								el.wake()
 							} else if el.animating {
-								contentRef.RequestDraw()
-								if el.caretGliding {
-									glideRef.RequestDraw()
+								if !el.caretGliding && (el.viewMoving || el.acrossMoving || el.roomsMoving) {
+									el.wake()
+								} else {
+									contentRef.RequestDraw()
+									if el.caretGliding {
+										glideRef.RequestDraw()
+									}
 								}
 							}
 						})
@@ -721,7 +725,7 @@ func (el *Element) View(c *ui.Ctx) {
 						el.caretMoving = el.stepCaret(ed.layout, now, !el.reduceMotion)
 					}
 					selNow := el.shownSelection()
-					moving := el.caretMoving || el.viewMoving || el.acrossMoving
+					moving := el.caretMoving || el.scrollMotionPending()
 					cr := el.fromPage(textRect(el.caret.Value()))
 					caretVisible := focused && el.viewport.W > 0 && el.viewport.H > 0 && selNow.Kind == doc.SelectText && el.caret.Shown() &&
 						cr.Y+cr.H > 0 && cr.Y < el.viewport.H && cr.X+cr.W > 0 && cr.X < el.viewport.W
@@ -769,7 +773,7 @@ func (el *Element) View(c *ui.Ctx) {
 									el.paintCaretInView(p, r, focused)
 									if el.caretMoving {
 										glideRef.RequestDraw()
-									} else if !el.viewMoving && !el.acrossMoving && el.caretGliding {
+									} else if !el.scrollMotionPending() && el.caretGliding {
 										el.wake()
 									}
 								})
@@ -844,6 +848,13 @@ func (el *Element) frameTime() time.Time {
 // manualHold is how long a scroll by hand holds the page against the
 // caret's line.
 const manualHold = 650 * time.Millisecond
+
+// scrollMotionPending reports whether any viewport, horizontal, or unit-room
+// animation is active or armed before contentBox.Draw advances stepViewport.
+func (el *Element) scrollMotionPending() bool {
+	return el.viewMoving || el.acrossMoving || el.roomsMoving ||
+		el.glide.Moving() || el.wheel.Moving() || el.overscroll.Offset() != 0 || el.astray
+}
 
 // offset is where the page is drawn from: its scroll, less its pull past
 // an edge.
