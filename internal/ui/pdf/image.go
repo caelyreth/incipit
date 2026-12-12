@@ -7,7 +7,6 @@ import (
 	"math"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/svg"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/ui"
@@ -24,7 +23,7 @@ func (l *Layout) Image(i, width int) *image.RGBA {
 	height := max(int(math.Round(float64(paper.Height*k))), 1)
 	c := &canvas{img: image.NewRGBA(image.Rect(0, 0, width, height)), layout: l}
 	draw.Draw(c.img, c.img.Bounds(), image.White, image.Point{}, draw.Src)
-	if g := l.options.Ground; g.A > 0 {
+	if g := l.options.Ground; colorAlpha(g) > 0 {
 		r, gg, b, a := colorChannels(g)
 		draw.Draw(c.img, c.img.Bounds(), image.NewUniform(color.NRGBA{R: r, G: gg, B: b, A: a}), image.Point{}, draw.Over)
 	}
@@ -51,8 +50,8 @@ func (m affine) at(x, y float32) (float32, float32) {
 }
 
 // under is m after t.
-func (m affine) under(t scene.Transform2D) affine {
-	if t == scene.IdentityTransform() {
+func (m affine) under(t geom.Transform2D) affine {
+	if t == geom.Identity() {
 		return m
 	}
 	x, y := m.at(t[4], t[5])
@@ -97,7 +96,7 @@ func (c *canvas) op(page affine, dr *Drawing, op RecordOp) {
 	m := page.under(op.State.Transform)
 	switch op.Kind {
 	case OpFillRect:
-		if op.Color.A <= 0 {
+		if colorAlpha(op.Color) <= 0 {
 			return
 		}
 		r := rectF{X: float32(op.Rect.X), Y: float32(op.Rect.Y), W: float32(op.Rect.W), H: float32(op.Rect.H)}
@@ -105,7 +104,7 @@ func (c *canvas) op(page affine, dr *Drawing, op RecordOp) {
 		c.shape.roundRect(r, op.Radii, false)
 		c.fill(op.Color)
 	case OpBorder:
-		if op.Color.A <= 0 || op.BorderWidth <= 0 {
+		if colorAlpha(op.Color) <= 0 || op.BorderWidth <= 0 {
 			return
 		}
 		r := rectF{X: float32(op.Rect.X), Y: float32(op.Rect.Y), W: float32(op.Rect.W), H: float32(op.Rect.H)}
@@ -122,14 +121,14 @@ func (c *canvas) op(page affine, dr *Drawing, op RecordOp) {
 		}
 		c.fill(op.Color)
 	case OpFillPath, OpStrokePath:
-		if op.Color.A <= 0 || op.Path.Empty() {
+		if colorAlpha(op.Color) <= 0 || op.Path.Empty() {
 			return
 		}
 		c.shape.reset(m)
 		if op.Kind == OpStrokePath && op.StrokeWidth > 0 {
-			c.shape.stroke(op.Path.Cmds, op.StrokeWidth)
+			c.shape.stroke(op.Path, op.StrokeWidth)
 		} else {
-			c.shape.svgPath(op.Path.Cmds)
+			c.shape.svgPath(op.Path)
 		}
 		c.fill(op.Color)
 	case OpText:
@@ -146,7 +145,7 @@ func (c *canvas) op(page affine, dr *Drawing, op RecordOp) {
 				}
 				cl := line.GlyphCluster(g)
 				col := glyphColor(op, cl)
-				if col.A <= 0 {
+				if colorAlpha(col) <= 0 {
 					continue
 				}
 				gx := op.TextPos[0] + g.X
@@ -158,7 +157,7 @@ func (c *canvas) op(page affine, dr *Drawing, op RecordOp) {
 				}
 				if segs := c.layout.outline(g.Font, g.ID); len(segs) > 0 {
 					// text.GlyphPath is y-up from the baseline; flip Y into y-down page coords.
-					c.shape.reset(m.under(scene.Transform2D{1, 0, 0, -1, gx, gy}))
+					c.shape.reset(m.under(geom.Transform2D{1, 0, 0, -1, gx, gy}))
 					c.shape.glyphSegs(segs)
 					c.fill(col)
 				}
@@ -288,7 +287,7 @@ func (c *canvas) imageData(m affine, img *ImageData, src geom.RectF, dst rectF, 
 		return
 	}
 	sx, sy := dst.W/float32(src.W), dst.H/float32(src.H)
-	to := m.under(scene.Transform2D{sx, 0, 0, sy, dst.X - float32(src.X)*sx, dst.Y - float32(src.Y)*sy})
+	to := m.under(geom.Transform2D{sx, 0, 0, sy, dst.X - float32(src.X)*sx, dst.Y - float32(src.Y)*sy})
 	layer := image.NewRGBA(r)
 	xdraw.CatmullRom.Transform(layer, f64.Aff3{float64(to.a), float64(to.c), float64(to.x), float64(to.b), float64(to.d), float64(to.y)},
 		pix, part, xdraw.Src, nil)
@@ -337,9 +336,10 @@ func (s *shape) add(op pathKind, pts ...[2]float32) {
 	s.ops = append(s.ops, o)
 }
 
-func (s *shape) svgPath(cmds []svg.PathCmd) {
+func (s *shape) svgPath(p svg.Path) {
 	open := false
-	for _, cmd := range cmds {
+	for i := range p.Len() {
+		cmd := p.At(i)
 		if cmd.Op == svg.PathMove && open {
 			s.add(pathClose)
 		}
@@ -429,7 +429,7 @@ func (s *shape) roundRect(r rectF, radii [4]float32, hole bool) {
 }
 
 // stroke adds cmds's line, width wide, its ends and joins round.
-func (s *shape) stroke(cmds []svg.PathCmd, width float32) {
+func (s *shape) stroke(p svg.Path, width float32) {
 	half := width / 2
 	disc := func(q [2]float32) {
 		s.roundRect(rectF{X: q[0] - half, Y: q[1] - half, W: width, H: width}, [4]float32{half, half, half, half}, false)
@@ -449,7 +449,8 @@ func (s *shape) stroke(cmds []svg.PathCmd, width float32) {
 		at = to
 	}
 	const pieces = 12
-	for _, cmd := range cmds {
+	for idx := range p.Len() {
+		cmd := p.At(idx)
 		a := at
 		switch cmd.Op {
 		case svg.PathMove:

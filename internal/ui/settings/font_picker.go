@@ -367,54 +367,54 @@ func (s *State) fontPickerOption(
 	}
 	ui.Key(c, item.key, func() {
 		row := ui.Row(c).
-		Focusable().PreserveFocus().Cursor(input.CursorPointer).
-		Access(ui.Access{
-			Role:    input.RoleListItem,
-			Label:   item.label,
-			States:  states,
-			Actions: input.ActionPress,
-			OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
-				if kind == input.AccessPress {
-					activate()
-					return true
-				}
-				return false
-			},
-		}).
-		W(ui.Pct(1)).MinW(ui.Px(0)).MinH(ui.Px(controls.Height)).
-		PadXY(theme.Space08.DIPs(scale), theme.Space04.DIPs(scale)).
-		Gap(theme.Space08.DIPs(scale)).Align(ui.AlignStart, ui.AlignCenter).
-		Radius(controls.Radius).
-		OnClick(func(*ui.InputEvent) { activate() })
+			Focusable().PreserveFocus().Cursor(input.CursorPointer).
+			Access(ui.Access{
+				Role:    input.RoleListItem,
+				Label:   item.label,
+				States:  states,
+				Actions: input.ActionPress,
+				OnAction: func(kind input.AccessActionKind, _ input.AccessActionEvent) bool {
+					if kind == input.AccessPress {
+						activate()
+						return true
+					}
+					return false
+				},
+			}).
+			W(ui.Pct(1)).MinW(ui.Px(0)).MinH(ui.Px(controls.Height)).
+			PadXY(theme.Space08.DIPs(scale), theme.Space04.DIPs(scale)).
+			Gap(theme.Space08.DIPs(scale)).Align(ui.AlignStart, ui.AlignCenter).
+			Radius(controls.Radius).
+			OnClick(func(*ui.InputEvent) { activate() })
 
-	switch {
-	case item.selected:
-		row = row.Bg(semantic.Element.Selected)
-	case highlighted:
-		row = row.Bg(semantic.GhostElement.Hover)
-	default:
-		row = row.Interactive(ui.Style{}.Bg(semantic.GhostElement.Hover), components.HoverSpring(animate))
-	}
-
-	row.Body(func() {
-		mark := ui.Box(c).Size(ui.Px(14*k), ui.Px(14*k)).Shrink(0).Align(ui.AlignCenter, ui.AlignCenter)
-		if item.selected {
-			mark.Body(func() {
-				components.Icon(c, components.IconCheck.SVG(), 14*k, semantic.Accent.Foreground)
-			})
+		switch {
+		case item.selected:
+			row = row.Bg(semantic.Element.Selected)
+		case highlighted:
+			row = row.Bg(semantic.GhostElement.Hover)
+		default:
+			row = row.Interactive(ui.Style{}.Bg(semantic.GhostElement.Hover), components.HoverSpring(animate))
 		}
-		ui.Col(c).W(ui.Flex(1)).MinW(ui.Px(0)).Gap(1).Body(func() {
-			components.Label(c, item.label, theme.TextSmall, semantic.Text.Default).MaxLines(1).Truncate(ui.TruncateEnd)
-			if item.note != "" {
-				components.Label(c, item.note, theme.TextXSmall, semantic.Text.Muted).MaxLines(1).Truncate(ui.TruncateEnd)
+
+		row.Body(func() {
+			mark := ui.Box(c).Size(ui.Px(14*k), ui.Px(14*k)).Shrink(0).Align(ui.AlignCenter, ui.AlignCenter)
+			if item.selected {
+				mark.Body(func() {
+					components.Icon(c, components.IconCheck.SVG(), 14*k, semantic.Accent.Foreground)
+				})
+			}
+			ui.Col(c).W(ui.Flex(1)).MinW(ui.Px(0)).Gap(1).Body(func() {
+				components.Label(c, item.label, theme.TextSmall, semantic.Text.Default).MaxLines(1).Truncate(ui.TruncateEnd)
+				if item.note != "" {
+					components.Label(c, item.note, theme.TextXSmall, semantic.Text.Muted).MaxLines(1).Truncate(ui.TruncateEnd)
+				}
+			})
+			if item.badge != "" {
+				components.BadgeFrame(ui.Box(c).Bg(semantic.Tag.Background), scale).
+					Align(ui.AlignCenter, ui.AlignCenter).Body(func() {
+					components.CenteredLabel(c, item.badge, theme.TextXSmall, semantic.Tag.Foreground)
+				})
 			}
 		})
-		if item.badge != "" {
-			components.BadgeFrame(ui.Box(c).Bg(semantic.Tag.Background), scale).
-				Align(ui.AlignCenter, ui.AlignCenter).Body(func() {
-				components.CenteredLabel(c, item.badge, theme.TextXSmall, semantic.Tag.Foreground)
-			})
-		}
-	})
 	})
 }

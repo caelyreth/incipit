@@ -75,7 +75,7 @@ func (a CreateArea) View(c *ui.Ctx, semantic theme.Theme) ui.Handle {
 		press := ui.AnimateFloat(c, pressTarget, pressSpec)
 
 		line := Blend(semantic.Border.Default, semantic.Accent.Foreground, hover)
-		fill := Blend(ui.Transparent, semantic.Accent.Tint, hover)
+		fill := Blend(ui.Transparent(), semantic.Accent.Tint, hover)
 		ink := Blend(semantic.Text.Muted, semantic.Accent.Foreground, hover)
 
 		area = control.Button(c, a.Action, control.ButtonOpts{

@@ -19,6 +19,7 @@ type pageTester struct {
 	*uitest.TestView
 	w, h        int
 	rev         *ui.State[uint64]
+	axOn        bool
 	lastClickAt time.Time
 	lastClickX  float32
 	lastClickY  float32
@@ -58,7 +59,7 @@ func (tt *pageTester) Frame() {
 
 func (tt *pageTester) Advance(d time.Duration) time.Duration {
 	if d <= 0 {
-		return tt.Harness.Advance(0)
+		return tt.Harness().Advance(0)
 	}
 	rem := d
 	for rem > 0 {
@@ -66,11 +67,11 @@ func (tt *pageTester) Advance(d time.Duration) time.Duration {
 		tt.TestView.StepFrame(step)
 		rem -= step
 	}
-	return tt.Harness.Advance(0)
+	return tt.Harness().Advance(0)
 }
 
 func (tt *pageTester) Now() time.Time {
-	return time.Unix(0, 0).Add(tt.TestView.View.Now())
+	return time.Unix(0, 0).Add(tt.TestView.View().Now())
 }
 
 func (tt *pageTester) Move(x, y float32) {
@@ -78,7 +79,7 @@ func (tt *pageTester) Move(x, y float32) {
 }
 
 func (tt *pageTester) Scroll(x, y, dx, dy float32) {
-	tt.TestView.Wheel(float64(x), float64(y), float64(dx), float64(dy))
+	tt.TestView.Scroll(float64(x), float64(y), float64(dx), float64(dy))
 }
 
 func (tt *pageTester) Type(s string) {
@@ -86,7 +87,7 @@ func (tt *pageTester) Type(s string) {
 }
 
 func (tt *pageTester) Image() *image.NRGBA {
-	return tt.TestView.Snapshot()
+	return tt.TestView.Screenshot()
 }
 
 func (tt *pageTester) ClickAt(x, y float32) {
@@ -99,19 +100,19 @@ func (tt *pageTester) ClickAt(x, y float32) {
 		tt.lastClicks = 1
 	}
 	tt.lastClickAt, tt.lastClickX, tt.lastClickY = now, x, y
-	tt.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: float64(x), Y: float64(y), Pointer: input.PointerMouse})
-	tt.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: float64(x), Y: float64(y), Button: 0, Buttons: 1, Clicks: tt.lastClicks, Pointer: input.PointerMouse})
-	tt.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: float64(x), Y: float64(y), Button: 0, Buttons: 0, Clicks: tt.lastClicks, Pointer: input.PointerMouse})
+	tt.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: float64(x), Y: float64(y), Pointer: input.PointerMouse})
+	tt.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: float64(x), Y: float64(y), Button: 0, Buttons: 1, Clicks: tt.lastClicks, Pointer: input.PointerMouse})
+	tt.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: float64(x), Y: float64(y), Button: 0, Buttons: 0, Clicks: tt.lastClicks, Pointer: input.PointerMouse})
 	tt.StepFrame(16 * time.Millisecond)
 }
 
 func (tt *pageTester) Press(x, y float32) {
-	tt.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: float64(x), Y: float64(y), Button: 0, Buttons: 1, Clicks: 1})
+	tt.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: float64(x), Y: float64(y), Button: 0, Buttons: 1, Clicks: 1})
 	tt.StepFrame(16 * time.Millisecond)
 }
 
 func (tt *pageTester) Release(x, y float32) {
-	tt.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: float64(x), Y: float64(y), Button: 0, Buttons: 0, Clicks: 1})
+	tt.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: float64(x), Y: float64(y), Button: 0, Buttons: 0, Clicks: 1})
 	tt.StepFrame(16 * time.Millisecond)
 }
 
@@ -124,23 +125,24 @@ func (tt *pageTester) LookUp(x, y float32) {
 }
 
 func (tt *pageTester) UseScreenReader() {
+	tt.axOn = true
 	tt.TestView.SetAccessibility(true)
 }
 
-func (tt *pageTester) AccessByRole(role input.AccessRole, label string) (input.AccessNode, bool) {
-	if tt.View == nil || tt.View.Surface() == nil || !tt.View.Surface().AccessibilityOn() {
-		return input.AccessNode{}, false
+func (tt *pageTester) AccessByRole(role input.AccessRole, label string) (uitest.AccessNode, bool) {
+	if !tt.axOn {
+		return uitest.AccessNode{}, false
 	}
 	tree := tt.TestView.AccessTree()
 	if tree == nil {
-		return input.AccessNode{}, false
+		return uitest.AccessNode{}, false
 	}
 	for _, n := range tree.Nodes {
 		if n.Role == role && n.Label == label {
 			return n, true
 		}
 	}
-	return input.AccessNode{}, false
+	return uitest.AccessNode{}, false
 }
 
 func (tt *pageTester) Menu() []string {
@@ -163,16 +165,16 @@ func (tt *pageTester) ChooseMenuItem(label string) error {
 
 func (tt *pageTester) SetFocused(focused bool) {
 	if focused {
-		tt.SendEvent(input.SurfaceEvent{Kind: input.SurfaceFocus})
+		tt.SendEvent(uitest.Event{Kind: uitest.SurfaceFocus})
 	} else {
-		tt.View.Blur()
-		tt.SendEvent(input.SurfaceEvent{Kind: input.SurfaceBlur})
+		tt.View().Blur()
+		tt.SendEvent(uitest.Event{Kind: uitest.SurfaceBlur})
 	}
 	tt.StepFrame(16 * time.Millisecond)
 }
 
 func (tt *pageTester) SetReduceMotion(reduce bool) {
-	tt.SetEnv(input.Env{Preferences: input.Preferences{ReduceMotion: reduce}}, input.EnvPreferences)
+	tt.OverrideEnv(uitest.EnvOverride{ReduceMotion: &reduce})
 }
 
 func (tt *pageTester) TextInputActive() (bool, input.TextSelection) {
@@ -195,12 +197,12 @@ func (tt *pageTester) Key(mods input.Modifiers, key input.Key) {
 
 func (tt *pageTester) TypeKey(mods input.Modifiers, key input.Key, txt string) {
 	tt.Advance(time.Millisecond)
-	tt.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: key, Mods: mods, Text: txt})
+	tt.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: key, Mods: mods, Text: txt})
 	if txt != "" {
-		tt.SendEvent(input.SurfaceEvent{Kind: input.TextInput, Text: txt})
+		tt.SendEvent(uitest.Event{Kind: uitest.TextInput, Text: txt})
 	}
 	tt.Advance(16 * time.Millisecond)
-	tt.SendEvent(input.SurfaceEvent{Kind: input.KeyReleased, Key: key, Mods: mods})
+	tt.SendEvent(uitest.Event{Kind: uitest.KeyReleased, Key: key, Mods: mods})
 	tt.StepFrame(16 * time.Millisecond)
 }
 
@@ -269,7 +271,7 @@ func sendKey(el *Element, mods input.Modifiers, key input.Key, at time.Time) boo
 	}
 	defer func() { el.Editor.clock = prev }()
 	return el.handle(&ui.InputEvent{
-		Kind: input.KeyPressed,
+		Kind: ui.EventKeyDown,
 		Mods: mods,
 		Key:  key,
 	})
@@ -283,7 +285,7 @@ func sendScroll(el *Element, x, y, dx, dy float32, precise bool, at time.Time) b
 	defer func() { el.Editor.clock = prev }()
 	el.pointer.X, el.pointer.Y = x, y
 	return el.handle(&ui.InputEvent{
-		Kind:    input.PointerScroll,
+		Kind:    ui.EventPointerScroll,
 		LocalX:  x,
 		LocalY:  y,
 		DX:      dx,
@@ -292,7 +294,7 @@ func sendScroll(el *Element, x, y, dx, dy float32, precise bool, at time.Time) b
 	})
 }
 
-func sendPointer(el *Element, kind input.SurfaceEventKind, button int, x, y float32, clicks int, mods input.Modifiers, at time.Time) bool {
+func sendPointer(el *Element, kind ui.EventKind, button int, x, y float32, clicks int, mods input.Modifiers, at time.Time) bool {
 	prev := el.Editor.clock
 	if !at.IsZero() {
 		el.Editor.clock = func() time.Time { return at }

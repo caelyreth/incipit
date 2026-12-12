@@ -83,6 +83,36 @@ type printing struct {
 	tall float32
 }
 
+type printImageStore struct {
+	next   uint16
+	images map[uint16]*pdf.ImageData
+}
+
+func (s *printImageStore) UploadImage(w, h int, rgba []byte) (gpu.ImageHandle, bool) {
+	if w <= 0 || h <= 0 || len(rgba) < w*h*4 {
+		return gpu.ImageHandle{}, false
+	}
+	s.next++
+	if s.images == nil {
+		s.images = map[uint16]*pdf.ImageData{}
+	}
+	pix := make([]byte, w*h*4)
+	copy(pix, rgba[:len(pix)])
+	s.images[s.next] = &pdf.ImageData{
+		ID:     uint64(s.next),
+		W:      w,
+		H:      h,
+		Stride: w * 4,
+		Pix:    pix,
+	}
+	return gpu.ImageHandle{ID: s.next, Generation: 1}, true
+}
+
+func (s *printImageStore) DeleteImage(h gpu.ImageHandle) bool {
+	delete(s.images, h.ID)
+	return true
+}
+
 // Print lays e's page out as it prints, width DIPs wide and tall on a sheet
 // of paper, in the colors and prose given, and returns what it draws as a
 // vector drawing (*pdf.Drawing) and where it may be cut (*pdf.Flow): still
@@ -94,8 +124,8 @@ func Print(e *engine.Engine, colors theme.Theme, prose theme.ProseStyle, picture
 	el := NewElement(ed)
 	el.focusPending = false
 	el.Theme, el.Prose, el.print = colors, prose, &printing{tall: tall}
-	cache := gpu.NewImageCache(0)
-	el.images = cache
+	store := &printImageStore{}
+	el.images = store
 	if pictures != nil {
 		pictures.Sync = true
 		el.Pictures = pictures
@@ -111,19 +141,10 @@ func Print(e *engine.Engine, colors theme.Theme, prose theme.ProseStyle, picture
 		Width:      width,
 		Height:     h,
 		Recorder:   rec,
-		Cache:      cache,
 		TextSystem: el.textSys(),
 		LookupImage: func(h gpu.ImageHandle) (*pdf.ImageData, bool) {
-			if e, ok := cache.Get(h.ID, cache.Frame()); ok && e.Generation == h.Generation {
-				return &pdf.ImageData{
-					ID:     uint64(h.ID),
-					W:      e.Width,
-					H:      e.Height,
-					Stride: e.Stride,
-					Pix:    e.Pix,
-				}, true
-			}
-			return nil, false
+			img, ok := store.images[h.ID]
+			return img, ok
 		},
 	}, &flow
 }

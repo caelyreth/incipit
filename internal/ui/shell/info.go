@@ -10,7 +10,7 @@ import (
 	"github.com/ekesti/etch/i18n"
 	"github.com/ekesti/etch/kit/focus"
 	"github.com/ekesti/etch/kit/overlay"
-	rtmotion "github.com/ekesti/etch/rt/motion"
+	rtmotion "github.com/ekesti/etch/motion"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -109,7 +109,7 @@ func (s *State) infoView(c *ui.Ctx, semantic theme.Theme, animate bool) {
 		d.Backdrop.Bg(semantic.Surface.Background.ScaleAlpha(0.6)).
 			BindOpacity(d.State.Progress).PadAll(pad)
 		components.ElevatedSurface(d.Panel, semantic, scale, components.PanelElevation).
-			W(ui.Px(infoWidth*k)).MaxW(ui.Pct(1)).PadAll(pad).
+			W(ui.Px(infoWidth * k)).MaxW(ui.Pct(1)).PadAll(pad).
 			BindOpacity(d.State.Progress).
 			Body(func() {
 				ui.Col(c).W(ui.Pct(1)).MinW(ui.Px(0)).Gap(theme.Space16.DIPs(scale)).Body(func() {
@@ -162,7 +162,7 @@ func (s *State) infoRow(c *ui.Ctx, semantic theme.Theme, name, value, note strin
 	scale := s.Settings.UIFontSize
 	ui.Row(c).W(ui.Pct(1)).MinW(ui.Px(0)).Gap(theme.Space12.DIPs(scale)).Align(ui.AlignStart, ui.AlignStart).Body(func() {
 		components.Label(c, name, theme.TextSmall, semantic.Text.Muted).
-			W(ui.Px(infoLabel*scale/theme.DefaultUIFontSize)).Shrink(0)
+			W(ui.Px(infoLabel * scale / theme.DefaultUIFontSize)).Shrink(0)
 		components.TabularLabel(c, value, theme.TextSmall, semantic.Text.Default).W(ui.Flex(1)).MinW(ui.Px(0))
 		if note != "" {
 			components.TabularLabel(c, note, theme.TextSmall, semantic.Text.Muted).Shrink(0).MaxLines(1)

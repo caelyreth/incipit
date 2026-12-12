@@ -270,7 +270,7 @@ func (s *State) keyChip(
 				Label:   shortcutLabel(shortcut, command),
 				States:  states,
 				Actions: input.ActionPress,
-				OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+				OnAction: func(kind input.AccessActionKind, _ input.AccessActionEvent) bool {
 					if kind == input.AccessPress && editable {
 						activate()
 						return true
@@ -290,52 +290,52 @@ func (s *State) keyChip(
 		edge := mixColor(semantic.Border.Variant, semantic.Border.Focused, ring)
 		shown, leaving := st.shown, st.leaving
 		out, in := swapGlyphs(swap)
-	lift := components.UIOpticalLift(c, geometry.glyph)
+		lift := components.UIOpticalLift(c, geometry.glyph)
 
-	chipH.Draw(func(p *ui.Canvas, r geom.RectF) {
-		x0 := float32(r.X) + geometry.margin
-		top := float32(r.Y) + (float32(r.H)-geometry.cap)/2
-		for index := range max(len(shown), len(leaving)) {
-			now, was := capAt(shown, index), capAt(leaving, index)
-			hasNow, hasWas := index < len(shown), index < len(leaving)
-			x, w := now.x, now.w
-			if leaving != nil {
-				x, w = morph(leaving, shown, index, ease)
-			}
-			if w < 0.5 {
-				continue
-			}
-			capRect := geom.RectF{X: float64(x0 + x), Y: float64(top), W: float64(w), H: float64(geometry.cap)}
-			// A cap coming or going is only as solid as it is wide.
-			solid := min(1, 2*w/geometry.cap)
-			p.FillRoundedRect(capRect, [4]float32{geometry.radius, geometry.radius, geometry.radius, geometry.radius}, face.ScaleAlpha(solid))
-			if unbound && leaving == nil {
-				components.DashedOutline(p, capRect, geometry.radius, 1, edge)
-			} else {
-				p.Border(capRect, [4]float32{geometry.radius, geometry.radius, geometry.radius, geometry.radius}, 1, edge.ScaleAlpha(solid))
-			}
-			drawCapGlyph := func(capItem keyCap, alpha float32) {
-				if capItem.layout == nil || alpha <= 0 {
-					return
+		chipH.Draw(func(p *ui.Canvas, r geom.RectF) {
+			x0 := float32(r.X) + geometry.margin
+			top := float32(r.Y) + (float32(r.H)-geometry.cap)/2
+			for index := range max(len(shown), len(leaving)) {
+				now, was := capAt(shown, index), capAt(leaving, index)
+				hasNow, hasWas := index < len(shown), index < len(leaving)
+				x, w := now.x, now.w
+				if leaving != nil {
+					x, w = morph(leaving, shown, index, ease)
 				}
-				gx := float32(capRect.X) + (float32(capRect.W)-capItem.ink)/2
-				gy := float32(capRect.Y) + (float32(capRect.H)-capItem.layout.Height)/2 - lift
-				p.DrawText(gx, gy, capItem.layout, ink.ScaleAlpha(alpha))
-			}
-			p.PushRoundedClip(capRect, [4]float32{geometry.radius, geometry.radius, geometry.radius, geometry.radius})
-			if leaving == nil {
-				drawCapGlyph(now, 1)
-			} else {
-				if hasWas && out > 0 {
-					drawCapGlyph(was, out)
+				if w < 0.5 {
+					continue
 				}
-				if hasNow && in > 0 {
-					drawCapGlyph(now, in)
+				capRect := geom.RectF{X: float64(x0 + x), Y: float64(top), W: float64(w), H: float64(geometry.cap)}
+				// A cap coming or going is only as solid as it is wide.
+				solid := min(1, 2*w/geometry.cap)
+				p.FillRoundedRect(capRect, [4]float32{geometry.radius, geometry.radius, geometry.radius, geometry.radius}, face.ScaleAlpha(solid))
+				if unbound && leaving == nil {
+					components.DashedOutline(p, capRect, geometry.radius, 1, edge)
+				} else {
+					p.Border(capRect, [4]float32{geometry.radius, geometry.radius, geometry.radius, geometry.radius}, 1, edge.ScaleAlpha(solid))
 				}
+				drawCapGlyph := func(capItem keyCap, alpha float32) {
+					if capItem.layout == nil || alpha <= 0 {
+						return
+					}
+					gx := float32(capRect.X) + (float32(capRect.W)-capItem.ink)/2
+					gy := float32(capRect.Y) + (float32(capRect.H)-capItem.layout.Height)/2 - lift
+					p.DrawText(gx, gy, capItem.layout, ink.ScaleAlpha(alpha))
+				}
+				p.PushRoundedClip(capRect, [4]float32{geometry.radius, geometry.radius, geometry.radius, geometry.radius})
+				if leaving == nil {
+					drawCapGlyph(now, 1)
+				} else {
+					if hasWas && out > 0 {
+						drawCapGlyph(was, out)
+					}
+					if hasNow && in > 0 {
+						drawCapGlyph(now, in)
+					}
+				}
+				p.PopClip()
 			}
-			p.PopClip()
-		}
-	})
+		})
 	})
 }
 

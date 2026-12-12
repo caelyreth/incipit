@@ -32,7 +32,7 @@ func choicePopoverTrigger(c *ui.Ctx, h ui.Handle, semantic theme.Theme, label st
 	if pressed.Get(c) {
 		bg = press
 	}
-	bdr := ui.Border{Width: 1, Color: ui.Transparent}
+	bdr := ui.Border{Width: 1, Color: ui.Transparent()}
 	if focused.Get(c) {
 		bdr = ui.Border{Width: 1.5, Color: semantic.Border.Focused}
 	}
@@ -243,7 +243,7 @@ func (s *State) backupsPanel(c *ui.Ctx, semantic theme.Theme, pop overlay.Popove
 								Label:   option.Date,
 								States:  input.AccessFocusable,
 								Actions: input.ActionPress,
-								OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+								OnAction: func(kind input.AccessActionKind, _ input.AccessActionEvent) bool {
 									if kind == input.AccessPress {
 										activate()
 										return true

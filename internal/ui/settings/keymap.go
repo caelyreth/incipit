@@ -194,14 +194,14 @@ func (s *State) shortcutRow(
 					part = part.Shrink(0)
 				}
 				if animate {
-					part = part.FLIP(settingsFLIPKey(string(shortcut.Command)+"/"+key), components.Settle(components.MotionNormal))
+					part = part.LayoutTransition(ui.LayoutTransitionOpts{Key: settingsFLIPKey(string(shortcut.Command) + "/" + key), Position: true, Spring: components.Settle(components.MotionNormal)})
 				}
 				part.Body(content)
 			})
 		}
 		block.Body(func() {
 			ui.Row(c).W(ui.Pct(1)).MinW(ui.Px(0)).Align(ui.AlignStart, ui.AlignCenter).
-				MinH(ui.Px(theme.DefaultControls.Scaled(scale).Row+theme.Space08.DIPs(scale))).
+				MinH(ui.Px(theme.DefaultControls.Scaled(scale).Row + theme.Space08.DIPs(scale))).
 				Gap(theme.Space12.DIPs(scale)).
 				Pad(ui.PadTRBL(theme.Space08.DIPs(scale), inset, theme.Space08.DIPs(scale), start)).
 				Body(func() {
@@ -305,7 +305,7 @@ func (s *State) shortcutKeys(c *ui.Ctx, semantic theme.Theme, shortcut appsettin
 			Label:   shortcutLabel(shortcut, shortcut.Command),
 			States:  input.AccessFocusable,
 			Actions: input.ActionPress,
-			OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+			OnAction: func(kind input.AccessActionKind, _ input.AccessActionEvent) bool {
 				if kind == input.AccessPress {
 					activate()
 					return true
@@ -329,7 +329,7 @@ func (s *State) shortcutKeys(c *ui.Ctx, semantic theme.Theme, shortcut appsettin
 			}
 		})
 	if animate {
-		button = button.FLIP(settingsFLIPKey("keys-"+tkey), components.Settle(components.MotionNormal))
+		button = button.LayoutTransition(ui.LayoutTransitionOpts{Key: settingsFLIPKey("keys-" + tkey), Position: true, Spring: components.Settle(components.MotionNormal)})
 	}
 	button.Body(func() {
 		if len(shortcut.Bindings) == 0 {
@@ -400,7 +400,7 @@ func (s *State) policyBadge(c *ui.Ctx, semantic theme.Theme, shortcut appsetting
 			Label:   locales.OpenPolicy(title),
 			States:  input.AccessFocusable,
 			Actions: input.ActionPress,
-			OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+			OnAction: func(kind input.AccessActionKind, _ input.AccessActionEvent) bool {
 				if kind == input.AccessPress {
 					activate()
 					return true

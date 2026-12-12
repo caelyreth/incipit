@@ -203,7 +203,6 @@ type ContextMenuOpts struct {
 func AttachMenu(c *ui.Ctx, semantic theme.Theme, label string, build func(*Menu), renderTrigger func(c *ui.Ctx, h ui.Handle, open bool, toggle func())) {
 	cfg := ui.Read(c, menuStyleKey)
 	scale := UIFontSize(c)
-	surf := c.Surface()
 	slot := ui.Use(c, func() *contextMenuSlot {
 		return &contextMenuSlot{
 			open: ui.NewState(false),
@@ -227,7 +226,7 @@ func AttachMenu(c *ui.Ctx, semantic theme.Theme, label string, build func(*Menu)
 			slot.inClick = false
 			slot.ignoreClick = false
 			slot.overlayToggled = false
-			if cfg.presentation == SystemMenus && surf != nil && build != nil {
+			if cfg.presentation == SystemMenus && c != nil && build != nil {
 				slot.open.Set(false)
 				var m Menu
 				build(&m)
@@ -275,7 +274,6 @@ func AttachMenu(c *ui.Ctx, semantic theme.Theme, label string, build func(*Menu)
 func AttachContextMenu(c *ui.Ctx, semantic theme.Theme, label string, build func(*Menu), renderTarget func(c *ui.Ctx, h ui.Handle), opts ...ContextMenuOpts) {
 	cfg := ui.Read(c, menuStyleKey)
 	scale := UIFontSize(c)
-	surf := c.Surface()
 	slot := ui.Use(c, func() *contextMenuSlot {
 		return &contextMenuSlot{
 			open: ui.NewState(false),
@@ -293,7 +291,7 @@ func AttachContextMenu(c *ui.Ctx, semantic theme.Theme, label string, build func
 		}
 		nonFocusable := len(opts) > 0 && opts[0].Focusable != nil && !*opts[0].Focusable
 		var onNativeOpen func(x, y float32) bool
-		if cfg.presentation == SystemMenus && surf != nil && build != nil {
+		if cfg.presentation == SystemMenus && c != nil && build != nil {
 			onNativeOpen = func(x, y float32) bool {
 				var m Menu
 				build(&m)

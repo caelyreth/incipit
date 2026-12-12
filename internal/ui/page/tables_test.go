@@ -10,6 +10,7 @@ import (
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/ui"
 )
 
 // tablePage is a page with a paragraph over a table of rows by columns,
@@ -298,13 +299,13 @@ func TestWideTableDragSelectionPastEdgeScrollsAcross(t *testing.T) {
 	xRight := el.column + u.x + u.box.X + u.box.W - 30
 	xPastLeft := el.column + u.x + u.box.X - 60
 
-	sendPointer(el, input.PointerDown, 0, xRight, yCell, 1, 0, tt.Now())
-	sendPointer(el, input.PointerMove, 0, xPastLeft, yCell, 0, 0, tt.Now())
+	sendPointer(el, ui.EventPointerDown, 0, xRight, yCell, 1, 0, tt.Now())
+	sendPointer(el, ui.EventPointerMove, 0, xPastLeft, yCell, 0, 0, tt.Now())
 	tt.Frame()
 	for range 80 {
 		tt.Advance(25 * time.Millisecond)
 	}
-	sendPointer(el, input.PointerUp, 0, xPastLeft, yCell, 0, 0, tt.Now())
+	sendPointer(el, ui.EventPointerUp, 0, xPastLeft, yCell, 0, 0, tt.Now())
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()

@@ -168,7 +168,7 @@ func TestSwitchThumbGeometryAndKeyboardSpring(t *testing.T) {
 	tv.Settle()
 	// Locate the track and float thumb nodes from TreeSnapshot.
 	snapThumb := func() (track, thumb ui.DevNodeInfo, ok bool) {
-		nodes := tv.View.Dev().TreeSnapshot()
+		nodes := tv.View().Dev().TreeSnapshot()
 		for i := range nodes {
 			nd := nodes[i]
 			if len(nd.Border) > 0 && nd.Border[0] > 0 && nd.Radius[0] > 0 && nd.ChildCount == 1 {
@@ -215,7 +215,7 @@ func TestSwitchThumbGeometryAndKeyboardSpring(t *testing.T) {
 		t.Fatal("failed to locate switch track and thumb after keyboard toggle")
 	}
 	// Verify via pixel snapshot that L1 BindTranslateX slid the thumb to the right end of the track.
-	img := tv.Snapshot()
+	img := tv.Screenshot()
 	midY := int(math.Round(track1.Bounds.Y + track1.Bounds.H*0.5))
 	leftX := int(math.Round(track1.Bounds.X + topGap + thumb0.Bounds.W*0.5))
 	rightX := int(math.Round(track1.Bounds.X + track1.Bounds.W - topGap - thumb0.Bounds.W*0.5))
@@ -268,13 +268,13 @@ func TestButtonShortcutPreserveFocusAndMenuButtonAX(t *testing.T) {
 	}
 
 	saveBtn := tv.MustFindByRole(t, input.RoleButton, "Save")
-	findAX := func(id uint64) (input.AccessNode, bool) {
-		for _, an := range tv.Harness.Surface.AccessTree().Nodes {
+	findAX := func(id uint64) (uitest.AccessNode, bool) {
+		for _, an := range tv.AccessTree().Nodes {
 			if an.ID == id {
 				return an, true
 			}
 		}
-		return input.AccessNode{}, false
+		return uitest.AccessNode{}, false
 	}
 	saveAX, ok := findAX(saveBtn.ID)
 	if !ok || saveAX.KeyShortcuts == "" || saveAX.KeyShortcuts == "s" {

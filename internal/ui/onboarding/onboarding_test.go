@@ -44,12 +44,13 @@ func newOnboardingTester(t *testing.T, build func(*ui.Ctx), still bool) *onboard
 	if err != nil {
 		t.Fatalf("uitest.NewTestView: %v", err)
 	}
-	tv.Harness.SetAccessibility(true)
-	tv.SetEnv(input.Env{
-		Focused:     true,
-		Active:      true,
-		Preferences: input.Preferences{ReduceMotion: still},
-	}, input.EnvFocused|input.EnvActive|input.EnvPreferences)
+	tv.SetAccessibility(true)
+	on := true
+	tv.OverrideEnv(uitest.EnvOverride{
+		Focused:      &on,
+		Active:       &on,
+		ReduceMotion: &still,
+	})
 	t.Cleanup(tv.Close)
 	return &onboardingTester{tv: tv, rev: rev}
 }
@@ -186,7 +187,7 @@ func (ot *onboardingTester) Key(mods input.Modifiers, key input.Key) {
 
 func (ot *onboardingTester) Image() image.Image {
 	_ = geom.RectF{}
-	return ot.tv.Snapshot()
+	return ot.tv.Screenshot()
 }
 
 // walkthrough is a walkthrough over a fake host, which records what it is
@@ -411,7 +412,7 @@ func TestBackAnimationTriggersAfterIdle(t *testing.T) {
 		t.Fatalf("expected pageWelcome after Back, got %s", w.at.name())
 	}
 	// Click already stepped the first frame of the Back transition, anchoring s.turned.
-	frameNow := time.Unix(0, 0).Add(w.tester.tv.View.Now())
+	frameNow := time.Unix(0, 0).Add(w.tester.tv.View().Now())
 	if !w.turned.Equal(frameNow) {
 		t.Fatalf("expected s.turned (%v) to anchor to current frame time (%v)", w.turned, frameNow)
 	}
@@ -423,7 +424,7 @@ func TestBackAnimationTriggersAfterIdle(t *testing.T) {
 	}
 	// After a short advance, the animation progresses smoothly rather than finishing immediately.
 	w.tester.Advance(200 * time.Millisecond)
-	laterNow := time.Unix(0, 0).Add(w.tester.tv.View.Now())
+	laterNow := time.Unix(0, 0).Add(w.tester.tv.View().Now())
 	if got := w.inkAfter(laterNow, 120*time.Millisecond, 1100*time.Millisecond, true); got <= 0 || got >= 1 {
 		t.Fatalf("expected inkAfter after 200ms to be mid-transition in (0,1), got %v", got)
 	}

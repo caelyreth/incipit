@@ -158,7 +158,7 @@ func (d deco) same(o deco) bool {
 }
 
 // invisible paints nothing; a zero color would take the layout's default.
-var invisible = ui.Color{R: 1}
+var invisible = ui.PremulRGBA(1, 0, 0, 0)
 
 // surfaceHint is a virtual hint drawn beside a surface's marker without
 // holding stops or taking text room.
@@ -262,15 +262,15 @@ type unitLayout struct {
 	// where text stands beside it (present.UnitRef.Gaps); box is what it
 	// draws, in the unit, and the text it holds (a figure's caption) is its
 	// surfaces, under the box.
-	gaps  [2]*stopAt
-	box   text.Rect
-	drawn text.Rect
-	frame float32
-	math  *mathLayout
+	gaps   [2]*stopAt
+	box    text.Rect
+	drawn  text.Rect
+	frame  float32
+	math   *mathLayout
 	figure *profile.Shape
 	crop   float32
-	table *table.Layout
-	view  text.Rect
+	table  *table.Layout
+	view   text.Rect
 	// across is how far a text unit on a panel, as a code block, whose
 	// lines are not wrapped, runs past what its panel shows: as far as it
 	// scrolls across (code_scroll.go).

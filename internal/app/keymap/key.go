@@ -4,6 +4,7 @@ import (
 	"runtime"
 
 	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/ui"
 )
 
 // Platform selects the native meaning of the primary modifier and platform
@@ -113,8 +114,8 @@ func Native(chord Chord, platform Platform) (input.Modifiers, input.Key, bool) {
 // order. The layout's logical key is authoritative; the ANSI physical key is
 // considered only when the layout reports none and a shortcut modifier is
 // held, so typing on non-US layouts is not disturbed.
-func EventChords(event input.SurfaceEvent, platform Platform) []Chord {
-	if event.Kind != input.KeyPressed {
+func EventChords(event ui.InputEvent, platform Platform) []Chord {
+	if event.Kind != ui.EventKeyDown {
 		return nil
 	}
 	modifiers := NormalizeModifiers(event.Mods, platform)
@@ -135,7 +136,7 @@ func EventChords(event input.SurfaceEvent, platform Platform) []Chord {
 }
 
 // ResolveEvent returns the command a key-down event runs.
-func ResolveEvent(keymap *Keymap, event input.SurfaceEvent, platform Platform) (CommandID, bool) {
+func ResolveEvent(keymap *Keymap, event ui.InputEvent, platform Platform) (CommandID, bool) {
 	for _, chord := range EventChords(event, platform) {
 		if command, ok := keymap.CommandFor(chord); ok {
 			return command, true

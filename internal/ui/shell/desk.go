@@ -86,8 +86,8 @@ type deskState struct {
 	// window, and pointed whether it moved since; claim is a column to give
 	// the keyboard to as it is built (desk_front.go).
 	at, held, holding string
-	pointer     components.PtF
-	nextPointer components.PtF
+	pointer           components.PtF
+	nextPointer       components.PtF
 	pointerOver       bool
 	pointed           bool
 	claim             string
@@ -161,7 +161,7 @@ func (s *State) deskView(c *ui.Ctx, semantic theme.Theme, layout theme.Layout, s
 				// they are drawn, and their changing draws again only the cut,
 				// never what it holds.
 				content = content.Radius(frame.corner).Clip(ui.ClipRounded)
-				if frame.edge.A > 0 {
+				if frame.edge.Premul()[3] > 0 {
 					content = content.Border(ui.Border{Width: frame.width, Color: frame.edge})
 				}
 			}
@@ -213,7 +213,7 @@ func (s *State) deskDrops(c *ui.Ctx, semantic theme.Theme, area ui.Handle, scale
 		k := s.Settings.UIFontSize / theme.DefaultUIFontSize
 		width, ring := 2/max(scale, 0.01), semantic.Accent.Foreground.ScaleAlpha(lit)
 		ui.Box(c).Float().Fill().PassThrough().
-			Radius(laneRadius*k/max(scale, 0.01)).
+			Radius(laneRadius * k / max(scale, 0.01)).
 			Border(ui.Border{Width: width, Color: ring})
 	}
 }
@@ -474,9 +474,9 @@ func (s *State) column(c *ui.Ctx, of deskColumn, w, settled, origin float32, ani
 	col := ui.Col(c).Ref(colRef).W(ui.Px(w)).Shrink(0).H(ui.Pct(1)).
 		OnHover(s.hoverSetter(colHovered))
 	if animate {
-		col = col.FLIP(shellFLIPKey("desk-col-"+key), components.Glide(components.MotionPanel))
+		col = col.LayoutTransition(ui.LayoutTransitionOpts{Key: shellFLIPKey("desk-col-" + key), Position: true, Spring: components.Glide(components.MotionPanel)})
 	} else {
-		col = col.FLIP(shellFLIPKey("desk-col-"+key), ui.SpringSpec{Instant: true})
+		col = col.LayoutTransition(ui.LayoutTransitionOpts{Key: shellFLIPKey("desk-col-" + key), Position: true, Spring: ui.SpringSpec{Instant: true}})
 	}
 	col.OnLayout(func(b, _ geom.RectF) {
 		if s.desk.colBounds == nil {
@@ -566,7 +566,7 @@ func (s *State) statistics(c *ui.Ctx, semantic theme.Theme, layout theme.Layout,
 	}
 	scale := s.Settings.UIFontSize
 	button := ui.Row(c).Float().InsetRight(gutter).InsetBottom(0).
-		H(ui.Px(layout.Status * scale / theme.DefaultUIFontSize)).
+		H(ui.Px(layout.Status*scale/theme.DefaultUIFontSize)).
 		Align(ui.AlignCenter, ui.AlignCenter).PreserveFocus().Cursor(input.CursorPointer).
 		Access(ui.Access{Role: input.RoleButton, Label: s.Statistics, Actions: input.ActionPress}).
 		OnClick(func(*ui.InputEvent) { s.ShowInfo(s.ActivePage) })

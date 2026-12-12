@@ -28,7 +28,6 @@ import (
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/svg"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/ui"
@@ -47,7 +46,6 @@ type ImageData struct {
 type Drawing struct {
 	Width, Height float32
 	Recorder      *Recorder
-	Cache         *gpu.ImageCache
 	TextSystem    *text.System
 	LookupImage   func(gpu.ImageHandle) (*ImageData, bool)
 }
@@ -59,18 +57,6 @@ func (dr *Drawing) resolveImage(h gpu.ImageHandle) (*ImageData, bool) {
 	if dr.LookupImage != nil {
 		if img, ok := dr.LookupImage(h); ok && img != nil && img.W > 0 && img.H > 0 {
 			return img, true
-		}
-	}
-	if dr.Cache != nil {
-		if entry, ok := dr.Cache.Get(h.ID, 0); ok && entry.Width > 0 && entry.Height > 0 && len(entry.Pix) > 0 {
-			id := uint64(h.ID)<<32 | entry.Generation
-			return &ImageData{
-				ID:     id,
-				W:      entry.Width,
-				H:      entry.Height,
-				Stride: entry.Stride,
-				Pix:    entry.Pix,
-			}, true
 		}
 	}
 	return nil, false
@@ -270,7 +256,7 @@ func bounds(op RecordOp) (rectF, bool) {
 		if op.Path.Empty() {
 			return r, false
 		}
-		gb := op.Path.Bounds
+		gb := op.Path.Bounds()
 		pad := op.StrokeWidth
 		r = rectF{
 			X: float32(gb.X) - pad,
@@ -315,7 +301,7 @@ func bounds(op RecordOp) (rectF, bool) {
 	default:
 		return r, false
 	}
-	if t := op.State.Transform; t != scene.IdentityTransform() {
+	if t := op.State.Transform; t != geom.Identity() {
 		xs := [4]float32{r.X, r.X + r.W, r.X, r.X + r.W}
 		ys := [4]float32{r.Y, r.Y, r.Y + r.H, r.Y + r.H}
 		minX, minY, maxX, maxY := float32(math.Inf(1)), float32(math.Inf(1)), float32(math.Inf(-1)), float32(math.Inf(-1))
@@ -482,6 +468,11 @@ func (c *content) restore() {
 	c.b.WriteString("Q\n")
 }
 
+func colorAlpha(col ui.Color) float32 {
+	_, _, _, a := col.RGBA()
+	return a
+}
+
 func colorChannels(col ui.Color) (r, g, b, a uint8) {
 	clamp := func(v float32) uint8 {
 		if v <= 0 {
@@ -492,14 +483,8 @@ func colorChannels(col ui.Color) (r, g, b, a uint8) {
 		}
 		return uint8(v*255 + 0.5)
 	}
-	ur, ug, ub := col.R, col.G, col.B
-	if col.A > 1e-6 && col.A < 1 {
-		inv := 1 / col.A
-		ur, ug, ub = col.R*inv, col.G*inv, col.B*inv
-	} else if col.A <= 1e-6 {
-		ur, ug, ub = 0, 0, 0
-	}
-	return clamp(ur), clamp(ug), clamp(ub), clamp(col.A)
+	ur, ug, ub, ua := col.RGBA()
+	return clamp(ur), clamp(ug), clamp(ub), clamp(ua)
 }
 
 // color sets the fill and stroke color and the opacity of what follows.
@@ -542,7 +527,7 @@ func (d *document) page(parts []part) {
 	paper := d.layout.options.Page
 	c := &content{alpha: 255, images: map[string]int{}}
 	fonts := map[string]bool{}
-	if ground := d.layout.options.Ground; ground.A > 0 && !isWhite(ground) {
+	if ground := d.layout.options.Ground; colorAlpha(ground) > 0 && !isWhite(ground) {
 		c.save()
 		c.color(d, ground)
 		c.f("0 0 %s %s re f\n", num(paper.Width), num(paper.Height))
@@ -557,7 +542,7 @@ func (d *document) page(parts []part) {
 		depth := len(c.stack)
 		for _, op := range p.shown() {
 			hasClip := op.State.Clip.HasClip
-			hasXform := op.State.Transform != scene.IdentityTransform()
+			hasXform := op.State.Transform != geom.Identity()
 			if hasClip || hasXform {
 				c.save()
 				if hasClip {
@@ -640,8 +625,8 @@ func sortedKeys[V any](m map[string]V) []string {
 	return keys
 }
 
-func (c *content) transform(t scene.Transform2D) {
-	if t != scene.IdentityTransform() {
+func (c *content) transform(t geom.Transform2D) {
+	if t != geom.Identity() {
 		c.f("%s %s %s %s %s %s cm\n", fine(t[0]), fine(t[1]), fine(t[2]), fine(t[3]), num(t[4]), num(t[5]))
 	}
 }
@@ -676,7 +661,7 @@ func abs(v float32) float32 {
 }
 
 func (d *document) drawFill(c *content, op RecordOp) {
-	if op.Color.A <= 0 {
+	if colorAlpha(op.Color) <= 0 {
 		return
 	}
 	c.color(d, op.Color)
@@ -686,7 +671,7 @@ func (d *document) drawFill(c *content, op RecordOp) {
 }
 
 func (d *document) drawBorder(c *content, op RecordOp) {
-	if op.Color.A <= 0 || op.BorderWidth <= 0 {
+	if colorAlpha(op.Color) <= 0 || op.BorderWidth <= 0 {
 		return
 	}
 	c.color(d, op.Color)
@@ -704,9 +689,10 @@ func (d *document) drawBorder(c *content, op RecordOp) {
 	c.b.WriteString("f*\n")
 }
 
-func writePathCmds(c *content, cmds []svg.PathCmd) {
+func writePathCmds(c *content, p svg.Path) {
 	var at, from [2]float32
-	for _, cmd := range cmds {
+	for i := range p.Len() {
+		cmd := p.At(i)
 		switch cmd.Op {
 		case svg.PathMove:
 			c.f("%s %s m\n", num(cmd.X0), num(cmd.Y0))
@@ -761,11 +747,11 @@ func writeGlyphSegs(c *content, segs []text.PathSeg) {
 }
 
 func (d *document) drawPath(c *content, op RecordOp) {
-	if op.Color.A <= 0 || op.Path.Empty() {
+	if colorAlpha(op.Color) <= 0 || op.Path.Empty() {
 		return
 	}
 	c.color(d, op.Color)
-	writePathCmds(c, op.Path.Cmds)
+	writePathCmds(c, op.Path)
 	switch {
 	case op.Kind == OpStrokePath && op.StrokeWidth > 0:
 		c.f("%s w 1 J 1 j S\n", num(op.StrokeWidth))
@@ -800,7 +786,7 @@ func (d *document) drawText(c *content, op RecordOp, scale float32, fonts map[st
 			cl := line.GlyphCluster(g)
 			txt := glyphText(lay, line, g)
 			col := glyphColor(op, cl)
-			if col.A <= 0 {
+			if colorAlpha(col) <= 0 {
 				continue
 			}
 			name, code := d.glyph(g.Font, g.ID, g.Advance, txt)

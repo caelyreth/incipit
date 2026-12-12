@@ -3,7 +3,7 @@ package components
 import (
 	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/ekesti/etch/kit/nav"
-	"github.com/ekesti/etch/rt/motion"
+	"github.com/ekesti/etch/motion"
 	"github.com/ekesti/etch/ui"
 )
 
@@ -59,7 +59,7 @@ func (s Segmented) View(c *ui.Ctx, semantic theme.Theme) ui.Handle {
 					Radius(metrics.Radius).
 					Bg(semantic.Surface.Inset)
 
-				parts.Indicator.
+				parts.Indicator().
 					Radius(metrics.InnerRadius).
 					Bg(semantic.Surface.Inverse)
 
@@ -70,7 +70,7 @@ func (s Segmented) View(c *ui.Ctx, semantic theme.Theme) ui.Handle {
 						MinW(ui.Px(0)).
 						PadXY(theme.Space08.DIPs(scale), 0).
 						Radius(metrics.InnerRadius).
-						Border(ui.Border{Width: 1, Color: ui.Transparent}).
+						Border(ui.Border{Width: 1, Color: ui.Transparent()}).
 						Align(ui.AlignCenter, ui.AlignCenter)
 
 					textColor := semantic.Text.Muted

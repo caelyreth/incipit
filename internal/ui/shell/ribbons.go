@@ -13,7 +13,7 @@ import (
 	"github.com/caelyreth/incipit/locales"
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/text"
-	rtmotion "github.com/ekesti/etch/rt/motion"
+	rtmotion "github.com/ekesti/etch/motion"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -609,7 +609,7 @@ func (s *State) ribbon(c *ui.Ctx, semantic theme.Theme, key string, p ribbonPlac
 			BindScale(ps.Progress.Remap(c, 0, 1, 0.93, 1)).
 			BindOpacity(ps.Progress.Mul(c, shown))
 		if moves {
-			outer.FLIP(shellFLIPKey("ribbon-"+key), components.Settle(components.MotionScene))
+			outer.LayoutTransition(ui.LayoutTransitionOpts{Key: shellFLIPKey("ribbon-" + key), Position: true, Spring: components.Settle(components.MotionScene)})
 		}
 		if !visible || shown < 0.5 {
 			outer.PassThrough().Disabled(true)
@@ -618,13 +618,13 @@ func (s *State) ribbon(c *ui.Ctx, semantic theme.Theme, key string, p ribbonPlac
 		outer.Body(func() {
 			btn := ui.Row(c).Fill().
 				Pad(ui.Edge{Left: ribbonStart * k, Right: map[bool]float32{true: ribbonEnd * k, false: ribbonStart * k}[l.closes]}).
-				Gap(6*k).Align(ui.AlignStart, ui.AlignCenter).Radius(h/2).PreserveFocus().Cursor(input.CursorPointer).
+				Gap(6*k).Align(ui.AlignStart, ui.AlignCenter).Radius(h / 2).PreserveFocus().Cursor(input.CursorPointer).
 				Access(ui.Access{Role: input.RoleButton, Label: l.label, Actions: input.ActionPress})
 			if !visible || shown < 0.5 {
 				btn.PassThrough().Disabled(true)
 			}
-			if l.fill.A > 0 {
-				btn.Bg(l.fill).Interactive(ui.Style{}.Bg(l.fill.WithAlpha(min(1, l.fill.A+0.1))), components.HoverSpring(animate))
+			if fillA := l.fill.Premul()[3]; fillA > 0 {
+				btn.Bg(l.fill).Interactive(ui.Style{}.Bg(l.fill.WithAlpha(min(1, fillA+0.1))), components.HoverSpring(animate))
 			} else {
 				btn.Bg(semantic.GhostElement.Background).Interactive(ui.Style{}.Bg(semantic.GhostElement.Hover), components.HoverSpring(animate))
 			}
@@ -677,7 +677,7 @@ func (s *State) ribbon(c *ui.Ctx, semantic theme.Theme, key string, p ribbonPlac
 				if l.icon != "" {
 					components.Icon(c, l.icon.SVG(), 14*k, l.ink)
 				}
-				components.BaselineRow(c).W(ui.Flex(1)).MinW(ui.Px(0)).Gap(6*k).Body(func() {
+				components.BaselineRow(c).W(ui.Flex(1)).MinW(ui.Px(0)).Gap(6 * k).Body(func() {
 					components.Label(c, l.label, theme.TextSmall, l.text).MaxLines(1).Shrink(0).W(ui.Flex(1))
 					if l.count != "" {
 						components.TabularLabel(c, l.count, theme.TextXSmall, semantic.Text.Muted).MaxLines(1).Shrink(0)

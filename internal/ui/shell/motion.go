@@ -2,7 +2,7 @@ package shell
 
 import (
 	"github.com/caelyreth/incipit/internal/ui/components"
-	rtmotion "github.com/ekesti/etch/rt/motion"
+	rtmotion "github.com/ekesti/etch/motion"
 	"github.com/ekesti/etch/ui"
 )
 

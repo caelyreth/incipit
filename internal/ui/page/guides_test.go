@@ -194,7 +194,7 @@ func TestCodeFenceTabShowsGuideAtFirstLineAndEntersCode(t *testing.T) {
 	if nest := shown["lists.nest"]; nest != nil && nest.offered {
 		t.Fatalf("code fence lists.nest guide should not be offered: %+v", nest)
 	}
-	tabEv := &ui.InputEvent{Kind: input.KeyPressed, Key: input.KeyTab}
+	tabEv := &ui.InputEvent{Kind: ui.EventKeyDown, Key: input.KeyTab}
 	in, ok := el.keyIntent(tabEv)
 	if !ok {
 		t.Fatal("Tab produced no intent")
@@ -216,7 +216,7 @@ func TestCodeFenceTabShowsGuideAtFirstLineAndEntersCode(t *testing.T) {
 	}
 
 	// Once on the first code line, Tab indents as usual.
-	in, ok = el.keyIntent(&ui.InputEvent{Kind: input.KeyPressed, Key: input.KeyTab})
+	in, ok = el.keyIntent(&ui.InputEvent{Kind: ui.EventKeyDown, Key: input.KeyTab})
 	if !ok {
 		t.Fatal("Tab in code produced no intent")
 	}

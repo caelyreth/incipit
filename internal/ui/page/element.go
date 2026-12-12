@@ -16,7 +16,6 @@ import (
 	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/caelyreth/incipit/locales"
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/sys/transfer"
@@ -201,7 +200,7 @@ type Element struct {
 	dropAt *doc.Caret
 
 	textSystem   *text.System
-	images       *gpu.ImageCache
+	images       ImageStore
 	scale        float32
 	rev          *ui.State[uint64]
 	nowFn        func() time.Time
@@ -428,9 +427,7 @@ func (el *Element) View(c *ui.Ctx) {
 		el.textSystem = sys
 		ed.SetTextSystem(sys)
 	}
-	if res := c.Resources(); res.Images != nil {
-		el.images = res.Images
-	}
+	el.images = c
 	el.scale = c.Scale()
 	nowFn := func() time.Time { return time.Unix(0, 0).Add(c.Now()) }
 	el.nowFn = nowFn
@@ -588,16 +585,8 @@ func (el *Element) View(c *ui.Ctx) {
 					},
 					OnScroll: func(ev *ui.InputEvent) {
 						at := el.eventTimeFor(ev)
-						sev := input.SurfaceEvent{
-							Kind:        input.PointerScroll,
-							DX:          float64(ev.DX),
-							DY:          float64(ev.DY),
-							Mods:        ev.Mods,
-							Precise:     ev.Precise,
-							Momentum:    ev.Momentum,
-							ScrollPhase: ev.ScrollPhase,
-							Timestamp:   ev.Timestamp,
-						}
+						sev := *ev
+						sev.Kind = ui.EventPointerScroll
 						dx := ev.DX
 						if ev.Mods&input.ModShift != 0 && dx == 0 {
 							dx = ev.DY
@@ -869,13 +858,13 @@ func (el *Element) caretShape(cm caretMetric) text.Rect {
 func (el *Element) handle(ev *ui.InputEvent) bool {
 	ed := el.Editor
 	at := el.eventTimeFor(ev)
-	if ev.Kind == input.PointerDown || ev.Kind == input.KeyPressed {
+	if ev.Kind == ui.EventPointerDown || ev.Kind == ui.EventKeyDown {
 		el.menuOffers, el.menuChosen = false, false
 	}
 	switch ev.Kind {
-	case input.PointerLookUp:
+	case ui.EventPointerLookUp:
 		return el.lookUpAt(ev.LocalX, ev.LocalY)
-	case input.PointerDown:
+	case ui.EventPointerDown:
 		el.pointer = components.PtF{X: ev.LocalX, Y: ev.LocalY}
 		x, y := el.toPage(ev.LocalX, ev.LocalY)
 		if ev.Button == input.ButtonSecondary {
@@ -890,7 +879,7 @@ func (el *Element) handle(ev *ui.InputEvent) bool {
 		}
 		el.Focus()
 		return true
-	case input.PointerMove:
+	case ui.EventPointerMove:
 		el.pointer = components.PtF{X: ev.LocalX, Y: ev.LocalY}
 		x, y := el.toPage(ev.LocalX, ev.LocalY)
 		if el.drag != nil {
@@ -900,21 +889,13 @@ func (el *Element) handle(ev *ui.InputEvent) bool {
 		was := el.near
 		el.near = el.nearAt(x, y)
 		return was != 0 || el.near != 0
-	case input.PointerUp:
+	case ui.EventPointerUp:
 		return el.letGo(false, at)
-	case input.PointerCancel:
+	case ui.EventPointerCancel:
 		return el.letGo(true, at)
-	case input.PointerScroll:
-		sev := input.SurfaceEvent{
-			Kind:        input.PointerScroll,
-			DX:          float64(ev.DX),
-			DY:          float64(ev.DY),
-			Mods:        ev.Mods,
-			Precise:     ev.Precise,
-			Momentum:    ev.Momentum,
-			ScrollPhase: ev.ScrollPhase,
-			Timestamp:   ev.Timestamp,
-		}
+	case ui.EventPointerScroll:
+		sev := *ev
+		sev.Kind = ui.EventPointerScroll
 		dx := ev.DX
 		if ev.Mods&input.ModShift != 0 && dx == 0 {
 			dx = ev.DY
@@ -930,9 +911,9 @@ func (el *Element) handle(ev *ui.InputEvent) bool {
 		}
 		el.scrollBy(sev, at)
 		return true
-	case input.TextInput:
+	case ui.EventTextInput:
 		return el.toolText(ev.Text)
-	case input.KeyPressed:
+	case ui.EventKeyDown:
 		el.tools.took = false
 		if ev.Key == input.KeyEscape && el.letGo(true, at) {
 			return true
@@ -954,7 +935,7 @@ func (el *Element) handle(ev *ui.InputEvent) bool {
 			return true
 		}
 		return false
-	case input.SurfaceCommand:
+	case ui.EventCommand:
 		return el.command(ev.Text, at)
 	}
 	return false

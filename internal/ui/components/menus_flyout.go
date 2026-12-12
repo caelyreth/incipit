@@ -243,7 +243,7 @@ func renderIncipitMenuItem(c *ui.Ctx, h ui.Handle, it overlay.MenuItem, st overl
 								Label:   sw.label,
 								States:  swStates,
 								Actions: swActions,
-								OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+								OnAction: func(kind input.AccessActionKind, _ input.AccessActionEvent) bool {
 									if kind == input.AccessPress && !disabled {
 										activateSwatch()
 										return true
@@ -413,16 +413,13 @@ func menuDisclosurePath(r geom.RectF, rtl bool) svg.Path {
 }
 
 func relativeLuminance(c ui.Color) float64 {
-	inv := float32(1)
-	if c.A > 1e-6 && c.A < 1 {
-		inv = 1 / c.A
-	}
+	r, g, b, _ := c.RGBA()
 	ch := func(v float32) float64 {
-		s := float64(max(0, min(1, v*inv)))
+		s := float64(max(0, min(1, v)))
 		if s <= 0.04045 {
 			return s / 12.92
 		}
 		return math.Pow((s+0.055)/1.055, 2.4)
 	}
-	return 0.2126*ch(c.R) + 0.7152*ch(c.G) + 0.0722*ch(c.B)
+	return 0.2126*ch(r) + 0.7152*ch(g) + 0.0722*ch(b)
 }

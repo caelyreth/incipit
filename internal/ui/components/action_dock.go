@@ -149,10 +149,7 @@ func (d ActionDock) View(c *ui.Ctx, semantic theme.Theme) ui.Handle {
 		st.prev = nextPrev
 		st.initialized = true
 
-		dock = nav.Toolbar(c, nav.ToolbarOpts{
-			Label:       d.Label,
-			Orientation: focus.Horizontal,
-		}, func(tb *nav.ToolbarScope) {
+		dock = nav.Toolbar(c, func(tb *nav.ToolbarScope) {
 			ui.Provide(c, toolbarScopeKey, tb, func() {
 				for idx, g := range d.Groups {
 					index, group := idx, g
@@ -234,11 +231,14 @@ func (d ActionDock) View(c *ui.Ctx, semantic theme.Theme) ui.Handle {
 					})
 				}
 			})
+		}, nav.ToolbarOpts{
+			Label:       d.Label,
+			Orientation: focus.Horizontal,
 		}).
 			Align(ui.AlignStart, ui.AlignCenter).
 			Clip(ui.ClipRounded).
 			PadAll(pad).
-			Radius(metrics.DockRadius-(room-pad)).
+			Radius(metrics.DockRadius - (room - pad)).
 			Border(ui.Border{Width: keeps, Color: semantic.Border.Variant.ScaleAlpha(keeps)}).
 			Bg(semantic.Surface.Panel).
 			LayoutTransition(ui.LayoutTransitionOpts{Position: d.Move, Size: true, Spring: dockSpring}).

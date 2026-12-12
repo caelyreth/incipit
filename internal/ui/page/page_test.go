@@ -210,7 +210,7 @@ func TestBreakStacksUnits(t *testing.T) {
 		t.Fatalf("second unit overlaps the first: %v %v", pl.units[0].y, pl.units[1].y)
 	}
 	// Up from the second line goes to the first.
-	up, _ := el.keyIntent(&ui.InputEvent{Kind: input.KeyPressed, Key: input.KeyUp})
+	up, _ := el.keyIntent(&ui.InputEvent{Kind: ui.EventKeyDown, Key: input.KeyUp})
 	el.run(up, time.Unix(200, 0))
 	el.relayout()
 	head := el.Editor.Selection().Head
@@ -324,13 +324,13 @@ func TestEscapeDismissesAndUpReachesThePageStart(t *testing.T) {
 	el := newElement(t)
 	typeText(el, "one two")
 	el.Editor.Do(vocab.SelectScope{}, time.Unix(500, 0))
-	esc, _ := el.keyIntent(&ui.InputEvent{Kind: input.KeyPressed, Key: input.KeyEscape})
+	esc, _ := el.keyIntent(&ui.InputEvent{Kind: ui.EventKeyDown, Key: input.KeyEscape})
 	el.run(esc, time.Unix(501, 0))
 	if !el.Editor.Selection().IsCollapsed() {
 		t.Fatal("Escape kept the selection")
 	}
 	el.relayout()
-	up, _ := el.keyIntent(&ui.InputEvent{Kind: input.KeyPressed, Key: input.KeyUp, Mods: input.ModShift})
+	up, _ := el.keyIntent(&ui.InputEvent{Kind: ui.EventKeyDown, Key: input.KeyUp, Mods: input.ModShift})
 	el.run(up, time.Unix(502, 0))
 	if sel := el.Editor.Selection(); sel.Head.Pos.Offset != 0 || sel.IsCollapsed() {
 		t.Fatalf("shift-up from the first line selected to %v", sel.Head)

@@ -213,25 +213,11 @@ func boolFloat(b bool) float32 {
 	return 0
 }
 
-func surfaceEventFromInput(ev *ui.InputEvent) input.SurfaceEvent {
+func surfaceEventFromInput(ev *ui.InputEvent) ui.InputEvent {
 	if ev == nil {
-		return input.SurfaceEvent{}
+		return ui.InputEvent{}
 	}
-	return input.SurfaceEvent{
-		Kind:        ev.Kind,
-		X:           float64(ev.WindowX),
-		Y:           float64(ev.WindowY),
-		DX:          float64(ev.DX),
-		DY:          float64(ev.DY),
-		Button:      ev.Button,
-		Clicks:      ev.Clicks,
-		Mods:        ev.Mods,
-		Key:         ev.Key,
-		Precise:     ev.Precise,
-		Momentum:    ev.Momentum,
-		ScrollPhase: ev.ScrollPhase,
-		Timestamp:   ev.Timestamp,
-	}
+	return *ev
 }
 
 func strokeRoundedRect(p components.VectorPainter, r geom.RectF, radius, width float32, color ui.Color) {

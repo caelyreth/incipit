@@ -22,7 +22,7 @@ var (
 // DashedOutline strokes a dashed outline width wide just inside r, its
 // corners rounded by radius.
 func DashedOutline(p VectorPainter, r geom.RectF, radius, width float32, color ui.Color) {
-	if p == nil || width <= 0 || color.A <= 0 {
+	if p == nil || width <= 0 || color.Premul()[3] <= 0 {
 		return
 	}
 	inset := width / 2

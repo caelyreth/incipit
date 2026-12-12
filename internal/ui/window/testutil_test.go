@@ -44,7 +44,6 @@ type windowTester struct {
 	lastY float64
 	vpW   float64
 	vpH   float64
-	env   input.Env
 }
 
 func newWindowTester(t testing.TB, build func(*ui.Ctx), w, h int) *windowTester {
@@ -54,7 +53,6 @@ func newWindowTester(t testing.TB, build func(*ui.Ctx), w, h int) *windowTester 
 		rev: rev,
 		vpW: float64(w),
 		vpH: float64(h),
-		env: input.Env{Focused: true, Active: true},
 	}
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		_ = rev.Get(c)
@@ -70,8 +68,9 @@ func newWindowTester(t testing.TB, build func(*ui.Ctx), w, h int) *windowTester 
 		t.Fatalf("uitest.NewTestView: %v", err)
 	}
 	wt.tv = tv
-	tv.SetEnv(wt.env, input.EnvFocused|input.EnvActive)
-	tv.Harness.SetAccessibility(true)
+	on := true
+	tv.OverrideEnv(uitest.EnvOverride{Focused: &on, Active: &on})
+	tv.SetAccessibility(true)
 	t.Cleanup(wt.Close)
 	return wt
 }
@@ -112,9 +111,8 @@ func (wt *windowTester) SetSize(w, h int) {
 	wt.tv.Resize(w, h, 1)
 }
 
-func (wt *windowTester) SetTitleBar(tb input.TitleBar) {
-	wt.env.TitleBar = tb
-	wt.tv.SetEnv(wt.env, input.EnvTitleBar)
+func (wt *windowTester) SetTitleBar(tb ui.TitleBar) {
+	wt.tv.OverrideEnv(uitest.EnvOverride{TitleBar: &tb})
 }
 
 func (wt *windowTester) Move(x, y float32) {
@@ -128,9 +126,9 @@ func (wt *windowTester) ClickAt(x, y float32, mods ...input.Modifiers) {
 		m |= mod
 	}
 	wt.lastX, wt.lastY = float64(x), float64(y)
-	wt.tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: float64(x), Y: float64(y), Mods: m, Timestamp: wt.ts})
-	wt.tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: float64(x), Y: float64(y), Button: 0, Clicks: 1, Mods: m, Timestamp: wt.ts})
-	wt.tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: float64(x), Y: float64(y), Button: 0, Clicks: 1, Mods: m, Timestamp: wt.ts})
+	wt.tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: float64(x), Y: float64(y), Mods: m, Timestamp: wt.ts})
+	wt.tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: float64(x), Y: float64(y), Button: 0, Clicks: 1, Mods: m, Timestamp: wt.ts})
+	wt.tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: float64(x), Y: float64(y), Button: 0, Clicks: 1, Mods: m, Timestamp: wt.ts})
 	wt.tv.StepFrame(16 * time.Millisecond)
 	wt.ts += 16 * time.Millisecond
 }
@@ -225,7 +223,7 @@ func (wt *windowTester) Texts() []string {
 		add(n.Text)
 		add(n.Label)
 	}
-	for _, info := range wt.tv.View.Dev().TreeSnapshot() {
+	for _, info := range wt.tv.View().Dev().TreeSnapshot() {
 		add(info.Text)
 		add(info.Label)
 	}
@@ -287,16 +285,16 @@ func (wt *windowTester) AccessByRole(role input.AccessRole, label string) (testA
 }
 
 func (wt *windowTester) Image() image.Image {
-	return wt.tv.Snapshot()
+	return wt.tv.Screenshot()
 }
 
 func (wt *windowTester) TextInputActive() (bool, input.TextInputPurpose) {
-	st := wt.tv.Harness.TextInputState()
+	st := wt.tv.Harness().TextInputState()
 	return st.Active, st.Purpose
 }
 
 func (wt *windowTester) TextCaret() (testRect, bool) {
-	st := wt.tv.Harness.TextInputState()
+	st := wt.tv.Harness().TextInputState()
 	if !st.Active || st.Caret.H <= 0 {
 		return testRect{}, false
 	}

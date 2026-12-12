@@ -3,7 +3,6 @@ package components
 import (
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/svg"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/ui"
@@ -32,7 +31,7 @@ type VectorPainter interface {
 	DrawImage(dst geom.RectF, img gpu.ImageHandle, uv geom.RectF, tint ui.Color, radius float32)
 	PushTranslate(dx, dy float32)
 	PushScale(sx, sy float32)
-	PushTransform(m scene.Transform2D)
+	PushTransform(m geom.Transform2D)
 	PopTransform()
 	PushClip(r geom.RectF)
 	PushRoundedClip(r geom.RectF, radii [4]float32)

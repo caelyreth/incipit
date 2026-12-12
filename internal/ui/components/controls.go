@@ -6,7 +6,7 @@ import (
 	"github.com/ekesti/etch/gfx/svg"
 	"github.com/ekesti/etch/kit/control"
 	"github.com/ekesti/etch/kit/overlay"
-	rtmotion "github.com/ekesti/etch/rt/motion"
+	rtmotion "github.com/ekesti/etch/motion"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -45,7 +45,7 @@ type Swatch struct {
 func (s Swatch) View(c *ui.Ctx, semantic theme.Theme) ui.Handle {
 	scale := UIFontSize(c)
 	size := 22 * scale / theme.DefaultUIFontSize
-	ring := ui.Transparent
+	ring := ui.Transparent()
 	if s.Selected {
 		ring = semantic.Text.Heading
 	}

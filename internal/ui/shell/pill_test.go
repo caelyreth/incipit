@@ -8,7 +8,6 @@ import (
 	"github.com/caelyreth/incipit/internal/ui/components"
 	"github.com/caelyreth/incipit/locales"
 	"github.com/ekesti/etch/sys/input"
-	syslocale "github.com/ekesti/etch/sys/locale"
 )
 
 // Words written search: the field shows the sheets found, and Return opens
@@ -498,12 +497,9 @@ func TestClearStandsBesideTheCount(t *testing.T) {
 // it, and neither a number, a unit nor Clear is ever cut. The window made
 // wide again, it comes back.
 func TestTheStatsAreNeverCutInANarrowWindow(t *testing.T) {
-	t.Cleanup(func() { _ = syslocale.SetDevOverride("") })
 	for _, lang := range []string{"en", "ja", "zh-Hans", "zh-Hant"} {
 		t.Run(lang, func(t *testing.T) {
-			if err := syslocale.SetDevOverride(lang); err != nil {
-				t.Fatal(err)
-			}
+			t.Setenv("ETCH_LOCALE", lang)
 			count, sheets, clearWord := components.Thousands(15), locales.UnitSheets(15), locales.ClearWord()
 			words, wordUnit := components.Thousands(2604), locales.UnitWords(2604)
 			state, library, tester := onField(t, 1260, 950)

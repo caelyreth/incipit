@@ -123,23 +123,23 @@ func brandStampSoftwareFrag(in gpu.CustomFragInput) [4]float32 {
 }
 
 type brandTextureKey struct {
-	tex *gpu.TextureRegistry
-	w   int
+	c *ui.Ctx
+	w int
 }
 
 var (
-	brandMaterials sync.Map // *gpu.MaterialRegistry -> gpu.MaterialHandle
+	brandMaterials sync.Map // *ui.Ctx -> gpu.MaterialHandle
 	brandTextures  sync.Map // brandTextureKey -> gpu.TextureHandle
 )
 
-func brandMaterialFor(mats *gpu.MaterialRegistry) (gpu.MaterialHandle, bool) {
-	if mats == nil {
+func brandMaterialFor(c *ui.Ctx) (gpu.MaterialHandle, bool) {
+	if c == nil {
 		return gpu.MaterialHandle{}, false
 	}
-	if h, ok := brandMaterials.Load(mats); ok {
+	if h, ok := brandMaterials.Load(c); ok {
 		return h.(gpu.MaterialHandle), true
 	}
-	mat, ok := mats.Register(gpu.MaterialDesc{
+	mat, ok := c.RegisterMaterial(gpu.MaterialDesc{
 		Name:            "incipit-brand-stamp",
 		ExpectsTextures: 1,
 		BlendMode:       gpu.MaterialBlendPremul,
@@ -149,21 +149,21 @@ func brandMaterialFor(mats *gpu.MaterialRegistry) (gpu.MaterialHandle, bool) {
 	if !ok {
 		return gpu.MaterialHandle{}, false
 	}
-	actual, _ := brandMaterials.LoadOrStore(mats, mat)
+	actual, _ := brandMaterials.LoadOrStore(c, mat)
 	return actual.(gpu.MaterialHandle), true
 }
 
-func brandMaskTextureFor(texs *gpu.TextureRegistry, art brandArt, w int) (gpu.TextureHandle, bool) {
-	if texs == nil || w <= 0 || art.w <= 0 {
+func brandMaskTextureFor(c *ui.Ctx, art brandArt, w int) (gpu.TextureHandle, bool) {
+	if c == nil || w <= 0 || art.w <= 0 {
 		return gpu.TextureHandle{}, false
 	}
-	key := brandTextureKey{tex: texs, w: w}
+	key := brandTextureKey{c: c, w: w}
 	if h, ok := brandTextures.Load(key); ok {
 		return h.(gpu.TextureHandle), true
 	}
 	hPx := max(1, int(math.Ceil(float64(art.h*float32(w)/art.w))))
 	pix := rasterizeBrandMask(art, w, hPx)
-	tex, ok := texs.Register(gpu.ExternalTextureDesc{
+	tex, ok := c.RegisterTexture(gpu.ExternalTextureDesc{
 		Kind:          gpu.ExternalHandleSoftwareBuffer,
 		Width:         w,
 		Height:        hPx,
@@ -191,27 +191,23 @@ func (b *BrandMark) View(c *ui.Ctx, width, height float32, ink ui.Color, drawn f
 	}
 	s := min(width/art.w, height/art.h)
 	drawW, drawH := art.w*s, art.h*s
-	var res gpu.Resources
-	if c != nil {
-		res = c.Resources()
-	}
-	mat, matOK := brandMaterialFor(res.Materials)
+	mat, matOK := brandMaterialFor(c)
 	scale := float32(1)
 	if c != nil && c.Scale() > 0 {
 		scale = c.Scale()
 	}
 	stepW := brandStep * max(1, int(math.Ceil(float64(drawW*scale)/brandStep)))
-	tex, texOK := brandMaskTextureFor(res.Textures, art, stepW)
+	tex, texOK := brandMaskTextureFor(c, art, stepW)
 
 	if matOK && texOK {
 		return ui.Box(c).Size(ui.Px(width), ui.Px(height)).Align(ui.AlignCenter, ui.AlignCenter).Body(func() {
 			ui.Shader(c, mat, ui.ShaderOpts{
-				Width:  drawW,
-				Height: drawH,
-				Tint:   ink,
-				U0:     [4]float32{min(drawn, 1), 0, 0, 0},
-				Tex0:   tex,
-				Alt:    "Incipit",
+				Width:    drawW,
+				Height:   drawH,
+				Tint:     ink,
+				Uniforms: [3][4]float32{{min(drawn, 1), 0, 0, 0}},
+				Tex0:     tex,
+				Alt:      "Incipit",
 			})
 		})
 	}

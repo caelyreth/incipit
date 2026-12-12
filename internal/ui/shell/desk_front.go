@@ -2,7 +2,6 @@ package shell
 
 import (
 	"github.com/caelyreth/incipit/internal/ui/components"
-	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
 
@@ -32,7 +31,7 @@ func (s *State) followPointer(c *ui.Ctx, desk ui.Handle) {
 	desk.Input(ui.Input{
 		PassThrough: true,
 		OnCapture: func(ev *ui.InputEvent) {
-			if ev.Kind == input.PointerMove {
+			if ev.Kind == ui.EventPointerMove {
 				at := components.PtF{X: ev.WindowX, Y: ev.WindowY}
 				if at != s.desk.nextPointer {
 					s.desk.nextPointer = at

@@ -156,7 +156,7 @@ func run(src, dst string, full bool) error {
 	}
 	defer tv.Close()
 	tv.StepFrame(16 * time.Millisecond)
-	img := tv.Snapshot()
+	img := tv.Screenshot()
 	if img == nil {
 		return fmt.Errorf("render returned empty snapshot")
 	}

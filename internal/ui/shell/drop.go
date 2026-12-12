@@ -280,9 +280,9 @@ func (s *State) dropHighlight(c *ui.Ctx, semantic theme.Theme, target ui.Handle,
 		amount = followHandle(c, target, "drop", amount, components.MotionQuick, animate)
 	}
 	if can > 0.001 {
-		hint := components.Blend(ui.Transparent, semantic.Accent.Hint, can)
+		hint := components.Blend(ui.Transparent(), semantic.Accent.Hint, can)
 		target.Bg(components.Blend(hint, semantic.Accent.Tint, amount))
-		target.Border(ui.Border{Width: 1, Color: components.Blend(ui.Transparent, semantic.Accent.Foreground, amount)})
+		target.Border(ui.Border{Width: 1, Color: components.Blend(ui.Transparent(), semantic.Accent.Foreground, amount)})
 	}
 }
 

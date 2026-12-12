@@ -5,15 +5,13 @@ import (
 
 	"github.com/caelyreth/incipit/internal/app/keymap"
 	"github.com/caelyreth/incipit/internal/app/phrases"
-	syslocale "github.com/ekesti/etch/sys/locale"
 	"github.com/ekesti/etch/sys/menu"
 )
 
 // TestTheMenuBarSpeaksALanguageChosenWhileRunning verifies that switching the
 // active locale updates all command labels in the rebuilt application menu bar.
 func TestTheMenuBarSpeaksALanguageChosenWhileRunning(t *testing.T) {
-	_ = syslocale.SetDevOverride("en")
-	t.Cleanup(func() { _ = syslocale.SetDevOverride("") })
+	t.Setenv("ETCH_LOCALE", "en")
 
 	app, err := NewAppState()
 	if err != nil {
@@ -25,9 +23,7 @@ func TestTheMenuBarSpeaksALanguageChosenWhileRunning(t *testing.T) {
 		english[string(c.ID)] = c.Label()
 	}
 
-	if err := syslocale.SetDevOverride("ja"); err != nil {
-		t.Fatal(err)
-	}
+	t.Setenv("ETCH_LOCALE", "ja")
 	m := app.MainMenu()
 	app.syncMenu()
 	checked := 0

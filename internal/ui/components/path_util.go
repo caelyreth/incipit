@@ -113,15 +113,15 @@ func trimPath(cmds []svg.PathCmd, end float32) []svg.PathCmd {
 
 // strokeStyled paints cmds with arbitrary cap, join, and dash styles.
 func strokeStyled(p VectorPainter, cmds []svg.PathCmd, st svg.StrokeStyle, col ui.Color) {
-	if p == nil || len(cmds) == 0 || st.Width <= 0 || col.A <= 0 {
+	if p == nil || len(cmds) == 0 || st.Width <= 0 || col.Premul()[3] <= 0 {
 		return
 	}
+	path := svg.WrapPath(cmds)
 	if !svg.NeedsStrokeExpansion(st) {
-		p.StrokePath(svg.WrapPath(cmds), st, col)
+		p.StrokePath(path, st, col)
 		return
 	}
-	expanded := svg.ExpandStroke(cmds, st)
-	if len(expanded) > 0 {
-		p.FillPath(svg.WrapPath(expanded), svg.FillNonZero, col)
+	if expanded := path.ExpandStroke(st); !expanded.Empty() {
+		p.FillPath(expanded, svg.FillNonZero, col)
 	}
 }

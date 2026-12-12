@@ -127,7 +127,7 @@ func (s *State) miniCloseButton(
 				slot.pressed = false
 				ev.ReleaseCapture()
 				ev.StopPropagation()
-				if wasPressed && math.Hypot(float64(ev.WindowX-slot.downX), float64(ev.WindowY-slot.downY)) <= input.TouchSlop {
+				if wasPressed && math.Hypot(float64(ev.WindowX-slot.downX), float64(ev.WindowY-slot.downY)) <= 8 {
 					slot.fired = true
 					if onClick != nil {
 						onClick()

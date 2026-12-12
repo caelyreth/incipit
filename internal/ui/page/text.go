@@ -34,7 +34,7 @@ func rectF(r text.Rect) geom.RectF {
 }
 
 func fillRect(p components.VectorPainter, r text.Rect, col ui.Color, radius float32) {
-	if col.A <= 0 || r.W <= 0 || r.H <= 0 {
+	if col.Premul()[3] <= 0 || r.W <= 0 || r.H <= 0 {
 		return
 	}
 	if radius > 0 {
@@ -45,7 +45,7 @@ func fillRect(p components.VectorPainter, r text.Rect, col ui.Color, radius floa
 }
 
 func strokeRect(p components.VectorPainter, r text.Rect, col ui.Color, radius, width float32) {
-	if col.A <= 0 || width <= 0 {
+	if col.Premul()[3] <= 0 || width <= 0 {
 		return
 	}
 	p.Border(rectF(r), [4]float32{radius, radius, radius, radius}, width, col)
@@ -70,7 +70,7 @@ func paintIcon(p components.VectorPainter, doc *svg.Doc, r text.Rect, tint ui.Co
 }
 
 func strokePolyline(p components.VectorPainter, pts [][2]float32, width float32, col ui.Color) {
-	if len(pts) < 2 || col.A <= 0 || width <= 0 {
+	if len(pts) < 2 || col.Premul()[3] <= 0 || width <= 0 {
 		return
 	}
 	var pb svg.PathBuilder
@@ -161,12 +161,16 @@ func shapeRichText(sys *text.System, spans []textSpan, base text.Style, shape ta
 		runePos += rc
 		u16Pos += uc
 		if sp.Text != "" || len(spans) == 1 {
+			fs := text.StyleNormal
+			if sp.Italic {
+				fs = text.StyleItalic
+			}
 			tspans = append(tspans, text.Span{
 				End:           runePos,
 				Family:        sp.Family,
 				Size:          sp.Size,
 				Weight:        sp.Weight,
-				Italic:        sp.Italic,
+				FontStyle:     fs,
 				ObjectWidth:   sp.ObjectWidth,
 				ObjectHeight:  sp.ObjectHeight,
 				ObjectDescent: sp.ObjectDescent,
@@ -185,7 +189,7 @@ func shapeRichText(sys *text.System, spans []textSpan, base text.Style, shape ta
 		Balance:      shape.Balance,
 	}
 	if len(tspans) > 0 && runePos > 0 {
-		params.Spans = text.EncodeSpans(tspans)
+		params.Spans = tspans
 	}
 	laid := sys.Layout(params)
 	tl := &textLayout{
@@ -393,7 +397,7 @@ func longestLineTL(l *textLayout) float32 {
 // shared with decorations and input geometry. The text system draws the
 // line as one run at any fractional origin.
 func paintText(p components.VectorPainter, layout *textLayout, x, y float32, ink ui.Color) {
-	if p == nil || layout == nil || ink.A <= 0 {
+	if p == nil || layout == nil || ink.Premul()[3] <= 0 {
 		return
 	}
 	p.DrawText(x, y, layout.ensure(), ink)

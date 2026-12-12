@@ -11,9 +11,9 @@ import (
 	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 	"github.com/caelyreth/incipit/internal/ui/theme"
-	"math"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/ui"
+	"math"
 )
 
 // headingScale is each heading level's size over the body's.
@@ -126,15 +126,9 @@ func family(r present.FontRole, m Metrics) string {
 }
 
 func pack(c ui.Color) uint32 {
-	r, g, b := c.R, c.G, c.B
-	if c.A > 1e-6 && c.A < 1 {
-		inv := 1 / c.A
-		r, g, b = r*inv, g*inv, b*inv
-	} else if c.A <= 1e-6 {
-		r, g, b = 0, 0, 0
-	}
+	r, g, b, a := c.RGBA()
 	u8 := func(v float32) uint32 { return uint32(math.Round(float64(min(max(v, 0), 1) * 255))) }
-	return u8(r)<<24 | u8(g)<<16 | u8(b)<<8 | u8(c.A)
+	return u8(r)<<24 | u8(g)<<16 | u8(b)<<8 | u8(a)
 }
 
 func unpack(v uint32) ui.Color {

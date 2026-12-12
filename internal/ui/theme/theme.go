@@ -296,12 +296,13 @@ func uiColor(c themes.Color) ui.Color {
 
 // Over composites premultiplied src over premultiplied dst.
 func Over(src, dst ui.Color) ui.Color {
-	invA := 1 - src.A
+	s, d := src.Premul(), dst.Premul()
+	invA := 1 - s[3]
 	return ui.PremulRGBA(
-		src.R+dst.R*invA,
-		src.G+dst.G*invA,
-		src.B+dst.B*invA,
-		src.A+dst.A*invA,
+		s[0]+d[0]*invA,
+		s[1]+d[1]*invA,
+		s[2]+d[2]*invA,
+		s[3]+d[3]*invA,
 	)
 }
 
@@ -376,7 +377,7 @@ func (s Settings) Semantic() Theme {
 			Selected:   Over(ink.WithAlpha(StatePressed), inset),
 		},
 		GhostElement: ElementColors{
-			Background: ui.Transparent,
+			Background: ui.Transparent(),
 			Hover:      ink.WithAlpha(StateHover),
 			Selected:   ink.WithAlpha(StatePressed),
 		},
@@ -468,7 +469,7 @@ func Provide(c *ui.Ctx, settings Settings, semantic Theme, body func()) {
 				Family: UIFontFamily,
 				Size:   norm.UIFontSize,
 			}, func() {
-				ui.Provide(c, ui.EnvFg, semantic.Text.Default, body)
+				ui.Provide(c, ui.EnvFg(), semantic.Text.Default, body)
 			})
 		})
 	})
@@ -477,14 +478,10 @@ func Provide(c *ui.Ctx, settings Settings, semantic Theme, body func()) {
 // DarkFor reports whether a possibly-interpolated semantic theme's background
 // relative luminance is below perceptual mid-gray.
 func DarkFor(semantic Theme) bool {
-	p := semantic.Surface.Background
-	inv := float32(1)
-	if p.A > 1e-6 && p.A < 1 {
-		inv = 1 / p.A
-	}
-	r := uint8(math.Round(float64(clamp(p.R*inv, 0, 1) * 255)))
-	g := uint8(math.Round(float64(clamp(p.G*inv, 0, 1) * 255)))
-	b := uint8(math.Round(float64(clamp(p.B*inv, 0, 1) * 255)))
+	pr, pg, pb, _ := semantic.Surface.Background.RGBA()
+	r := uint8(math.Round(float64(clamp(pr, 0, 1) * 255)))
+	g := uint8(math.Round(float64(clamp(pg, 0, 1) * 255)))
+	b := uint8(math.Round(float64(clamp(pb, 0, 1) * 255)))
 	return themes.RGB(r, g, b).RelativeLuminance() < 0.184
 }
 

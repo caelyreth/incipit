@@ -59,14 +59,14 @@ func (s Switch) View(c *ui.Ctx, semantic theme.Theme) ui.Handle {
 				h = h.Opacity(DisabledOpacity)
 			}
 			trackFocused := trackRef.IsFocusVisible()
-			trackBorder := ui.Transparent
+			trackBorder := ui.Transparent()
 			if trackFocused {
 				trackBorder = semantic.Border.Focused
 			}
 			h.Body(func() {
 				ui.Box(c).
 					Size(ui.Px(width), ui.Px(height)).
-					Radius(height/2).
+					Radius(height / 2).
 					Border(ui.Border{Width: border, Color: trackBorder}).
 					Bg(trackCol).
 					Body(func() {

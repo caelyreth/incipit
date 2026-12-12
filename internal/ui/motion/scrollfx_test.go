@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 	"github.com/ekesti/etch/ui/uitest"
 )
@@ -132,8 +131,8 @@ func TestOverscrollOnlyTakesInputBeyondAnEdge(t *testing.T) {
 	state.Y = 40
 	var over Overscroll
 	over.Step(at(0), true)
-	direct := func(dy float64) input.SurfaceEvent {
-		return input.SurfaceEvent{Kind: input.PointerScroll, DY: dy, Precise: true}
+	direct := func(dy float32) ui.InputEvent {
+		return ui.InputEvent{Kind: ui.EventPointerScroll, DY: dy, Precise: true}
 	}
 	if over.Handle(direct(20), &state, Vertical, 64, DefaultProfile) {
 		t.Fatal("scroll with room was taken from the container")
@@ -170,7 +169,7 @@ func TestAGestureWithoutTimesHoldsTheEdge(t *testing.T) {
 	over.Step(at(0), true)
 	previous := float32(0)
 	for n := 1; n <= 20; n++ {
-		over.Handle(input.SurfaceEvent{Kind: input.PointerScroll, DY: 6, Precise: true}, &state, Vertical, 64, DefaultProfile)
+		over.Handle(ui.InputEvent{Kind: ui.EventPointerScroll, DY: 6, Precise: true}, &state, Vertical, 64, DefaultProfile)
 		_, y, _ := over.Step(at(n), true)
 		if y > previous {
 			t.Fatalf("frame %d sprang back under the fingers: %v after %v", n, y, previous)
@@ -186,7 +185,7 @@ func TestWheelNotchesSwingWithoutJumping(t *testing.T) {
 	state.MaxY, state.Y = 100, 100
 	var over Overscroll
 	over.Step(at(0), true)
-	notch := input.SurfaceEvent{Kind: input.PointerScroll, DY: 40}
+	notch := ui.InputEvent{Kind: ui.EventPointerScroll, DY: 40}
 	if !over.Handle(notch, &state, Vertical, 64, DefaultProfile) {
 		t.Fatal("a notch at the end was not taken")
 	}
@@ -222,7 +221,7 @@ func TestPreciseScrollSplitsAtTheEdge(t *testing.T) {
 	state.Y = 90
 	state.MaxY = 100
 	var over Overscroll
-	event := input.SurfaceEvent{Kind: input.PointerScroll, DY: 20, Precise: true}
+	event := ui.InputEvent{Kind: ui.EventPointerScroll, DY: 20, Precise: true}
 	if !over.Handle(event, &state, Vertical, 64, DefaultProfile) {
 		t.Fatal("precise overshoot was not taken")
 	}
@@ -241,7 +240,7 @@ func TestMomentumPushesOncePerGesture(t *testing.T) {
 	var over Overscroll
 	over.Step(at(0), true)
 	// Inertia at 30 DIPs a frame comes in at about 1900 DIPs a second.
-	momentum := input.SurfaceEvent{Kind: input.PointerScroll, DY: 30, Precise: true, Momentum: true, Timestamp: ts(0)}
+	momentum := ui.InputEvent{Kind: ui.EventPointerScroll, DY: 30, Precise: true, Momentum: true, Timestamp: ts(0)}
 	over.Handle(momentum, &state, Vertical, 64, DefaultProfile)
 	deepest := float32(0)
 	for n := 1; n <= 60; n++ {
@@ -258,7 +257,7 @@ func TestMomentumPushesOncePerGesture(t *testing.T) {
 	}
 	// A new gesture, though it starts inside the content, pushes again.
 	state.Y = 60
-	over.Handle(input.SurfaceEvent{Kind: input.PointerScroll, DY: 10, Precise: true}, &state, Vertical, 64, DefaultProfile)
+	over.Handle(ui.InputEvent{Kind: ui.EventPointerScroll, DY: 10, Precise: true}, &state, Vertical, 64, DefaultProfile)
 	state.Y = 100
 	momentum.Timestamp = ts(61)
 	over.Handle(momentum, &state, Vertical, 64, DefaultProfile)
@@ -273,11 +272,11 @@ func TestMomentumReleasesAHeldEdge(t *testing.T) {
 	state.MaxY, state.Y = 100, 100
 	var over Overscroll
 	over.Step(at(0), true)
-	over.Handle(input.SurfaceEvent{Kind: input.PointerScroll, DY: 20, Precise: true}, &state, Vertical, 64, DefaultProfile)
+	over.Handle(ui.InputEvent{Kind: ui.EventPointerScroll, DY: 20, Precise: true}, &state, Vertical, 64, DefaultProfile)
 	if !over.y.held {
 		t.Fatal("direct gesture did not hold the edge")
 	}
-	over.Handle(input.SurfaceEvent{Kind: input.PointerScroll, DY: 4, Precise: true, Momentum: true}, &state, Vertical, 64, DefaultProfile)
+	over.Handle(ui.InputEvent{Kind: ui.EventPointerScroll, DY: 4, Precise: true, Momentum: true}, &state, Vertical, 64, DefaultProfile)
 	if over.y.held {
 		t.Fatal("momentum kept the edge pinned after the gesture ended")
 	}
@@ -403,7 +402,7 @@ func TestOverscrollApplyRebuildsSubscribedScopeOnly(t *testing.T) {
 	}
 
 	var state ScrollState
-	if !over.Handle(input.SurfaceEvent{Kind: input.PointerScroll, DY: -40, Precise: true, Momentum: true, Timestamp: 16 * time.Millisecond}, &state, Vertical, 64, DefaultProfile) {
+	if !over.Handle(ui.InputEvent{Kind: ui.EventPointerScroll, DY: -40, Precise: true, Momentum: true, Timestamp: 16 * time.Millisecond}, &state, Vertical, 64, DefaultProfile) {
 		t.Fatal("expected Handle to accept overscroll input")
 	}
 	if !tv.FramePending() {
@@ -426,7 +425,7 @@ func TestOverscrollApplyRebuildsSubscribedScopeOnly(t *testing.T) {
 	}
 
 	// Verify Reset from another goroutine safely wakes only the subscribed scope.
-	over.Handle(input.SurfaceEvent{Kind: input.PointerScroll, DY: -30, Precise: true, Timestamp: 2 * time.Second}, &state, Vertical, 64, DefaultProfile)
+	over.Handle(ui.InputEvent{Kind: ui.EventPointerScroll, DY: -30, Precise: true, Timestamp: 2 * time.Second}, &state, Vertical, 64, DefaultProfile)
 	tv.StepFrame(frame)
 	beforeRoot, beforeScope := rootBuilds, scopeBuilds
 	var wg sync.WaitGroup

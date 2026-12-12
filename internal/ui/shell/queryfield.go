@@ -328,7 +328,7 @@ func (s *State) suggestions(c *ui.Ctx, semantic theme.Theme, in *queryInput, slo
 					Radius(metrics.PanelRadius - pad).Bg(semantic.GhostElement.Hover).ZOrder(-1).
 					PassThrough()
 				if animate {
-					hl.FLIP(shellFLIPKey("qf-hl-"+prefix), components.Settle(components.MotionNormal))
+					hl.LayoutTransition(ui.LayoutTransitionOpts{Key: shellFLIPKey("qf-hl-" + prefix), Position: true, Spring: components.Settle(components.MotionNormal)})
 				}
 				for _, item := range items {
 					item := item

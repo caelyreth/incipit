@@ -7,10 +7,10 @@ import (
 	"github.com/caelyreth/incipit/internal/ui/components"
 	"github.com/caelyreth/incipit/internal/ui/motion"
 	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/ui"
 )
 
-func (el *Element) wheelAcross(x, y float32, ev input.SurfaceEvent, dx float32, at time.Time) bool {
+func (el *Element) wheelAcross(x, y float32, ev ui.InputEvent, dx float32, at time.Time) bool {
 	pl := el.Editor.layout
 	if pl == nil {
 		return false
@@ -260,7 +260,7 @@ func (el *Element) stepViewport(now time.Time, animate bool) bool {
 // caret a moment, and pulls elastic past an edge. A notch of a mouse wheel
 // joins the wheel's glide instead of jumping the page the whole notch at
 // once; a touchpad's precise gesture moves it as it comes.
-func (el *Element) scrollBy(ev input.SurfaceEvent, now time.Time) {
+func (el *Element) scrollBy(ev ui.InputEvent, now time.Time) {
 	el.glide.Cancel()
 	el.scrollUnit = 0
 	el.held = now.Add(manualHold)

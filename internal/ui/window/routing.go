@@ -56,8 +56,8 @@ var hostHandlers = map[keymap.CommandID]hostHandler{
 	keymap.Motion: func(a *AppState) {
 		a.setPresentation(appsettings.PresentationMotion, !a.Product.Presentation.Motion)
 	},
-	keymap.Field:        func(a *AppState) { a.Shell.ToggleField() },
-	keymap.Commands:     func(a *AppState) { a.Shell.SearchCommands() },
+	keymap.Field:     func(a *AppState) { a.Shell.ToggleField() },
+	keymap.Commands:  func(a *AppState) { a.Shell.SearchCommands() },
 	keymap.Settings:  func(a *AppState) { a.Shell.ShowSettings() },
 	keymap.Shortcuts: func(a *AppState) { a.Shell.ShowShortcuts() },
 
@@ -183,7 +183,7 @@ func (a *AppState) windowShortcuts() []globalShortcut {
 // it is not heard twice; an editing command is the page's, which hears
 // its key itself.
 func (a *AppState) pressedCommands(c *ui.Ctx, ev *ui.InputEvent) bool {
-	if ev == nil || ev.Kind != input.KeyPressed || ev.Repeat {
+	if ev == nil || ev.Kind != ui.EventKeyDown || ev.Repeat {
 		return false
 	}
 	mods := ev.Mods & (input.ModCtrl | input.ModAlt | input.ModShift | input.ModSuper)

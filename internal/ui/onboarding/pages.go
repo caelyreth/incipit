@@ -157,7 +157,7 @@ func (s *State) choiceRow(c *ui.Ctx, m metrics, label string, order int, animate
 // whether a notebook is there already, with the way to choose another.
 func (s *State) notebook(c *ui.Ctx, semantic theme.Theme, m metrics, animate bool) {
 	holds := s.Host.Holds != nil && s.Host.Holds(s.root)
-	folder := ui.Col(c).W(ui.Pct(1)).MinW(ui.Px(0)).PadXY(28*m.k, 24*m.k).Gap(10*m.k).
+	folder := ui.Col(c).W(ui.Pct(1)).MinW(ui.Px(0)).PadXY(28*m.k, 24*m.k).Gap(10 * m.k).
 		Radius(m.radius).Bg(semantic.Surface.Page).Border(ui.Border{Width: 1, Color: semantic.Border.Variant})
 	folder.Body(func() {
 		ui.Row(c).W(ui.Pct(1)).MinW(ui.Px(0)).Gap(10*m.k).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
@@ -179,7 +179,7 @@ func (s *State) notebook(c *ui.Ctx, semantic theme.Theme, m metrics, animate boo
 			status, color = locales.OnboardingNotebookFound(), semantic.Status.Success.Foreground
 		}
 		components.Label(c, status, theme.TextSmall, color).W(ui.Pct(1)).MinW(ui.Px(0))
-		ui.Wrap(c).W(ui.Pct(1)).MinW(ui.Px(0)).Gap(10*m.k).Pad(ui.Edge{Top: 10 * m.k}).Body(func() {
+		ui.Wrap(c).W(ui.Pct(1)).MinW(ui.Px(0)).Gap(10 * m.k).Pad(ui.Edge{Top: 10 * m.k}).Body(func() {
 			components.Button{Key: "choose-folder", Label: locales.ChooseFolderEllipsis(), Style: components.OutlinedButton,
 				Animate: animate, Action: s.askFolder}.View(c, semantic)
 			if s.root != s.defaultRoot {
@@ -398,7 +398,7 @@ func (s *State) summary() [][2]string {
 // done sums up what was chosen, each line checked, and opens the notebook.
 func (s *State) done(c *ui.Ctx, semantic theme.Theme, m metrics, animate bool, now time.Time) {
 	if s.failure != "" {
-		ui.Col(c).W(ui.Pct(1)).MinW(ui.Px(0)).Gap(4*m.k).PadAll(12*m.k).Radius(m.radius).Bg(semantic.Status.Danger.Background).
+		ui.Col(c).W(ui.Pct(1)).MinW(ui.Px(0)).Gap(4 * m.k).PadAll(12 * m.k).Radius(m.radius).Bg(semantic.Status.Danger.Background).
 			Border(ui.Border{Width: 1, Color: semantic.Status.Danger.Border}).Access(ui.Access{Role: input.RoleStatus}).Body(func() {
 			ui.Text(c, locales.OnboardingNotebookFailed(), text.Style{
 				Family:     theme.UIFontFamily,
@@ -449,11 +449,11 @@ func (s *State) foot(c *ui.Ctx, semantic theme.Theme, m metrics, animate bool, s
 			el.Scale(0.86 + 0.14*shown)
 		}
 		if animate {
-			return el.FLIP(onboardingFLIPKey(key), footTransition(animate))
+			return el.LayoutTransition(ui.LayoutTransitionOpts{Key: onboardingFLIPKey(key), Position: true, Spring: footTransition(animate)})
 		}
 		return el
 	}
-	row := ui.Row(c).W(ui.Pct(1)).Align(ui.AlignStart, ui.AlignCenter).Gap(16*m.k).Pad(ui.Edge{Top: 20 * m.k})
+	row := ui.Row(c).W(ui.Pct(1)).Align(ui.AlignStart, ui.AlignCenter).Gap(16 * m.k).Pad(ui.Edge{Top: 20 * m.k})
 	if shown < 1 {
 		row.Opacity(shown)
 	}

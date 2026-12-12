@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/caelyreth/incipit/internal/ui/theme"
-	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 	"github.com/ekesti/etch/ui/uitest"
 )
@@ -48,25 +47,23 @@ func TestMotionEnabledCombinesWindowAndDesktopPolicy(t *testing.T) {
 	if !got {
 		t.Fatal("active window with motion enabled did not animate")
 	}
-	tv.SetEnv(input.Env{Active: false}, input.EnvActive)
-	tv.StepFrame(16 * time.Millisecond)
+	f, tr := false, true
+	tv.OverrideEnv(uitest.EnvOverride{Active: &f})
 	if !got {
 		t.Fatal("unfocused visible window stopped animating")
 	}
-	tv.SetEnv(input.Env{Active: true, Occluded: true}, input.EnvActive|input.EnvOccluded)
-	tv.StepFrame(16 * time.Millisecond)
+	tv.OverrideEnv(uitest.EnvOverride{Active: &tr, Occluded: &tr})
 	if got {
 		t.Fatal("hidden window animated")
 	}
-	tv.SetEnv(input.Env{Occluded: false}, input.EnvOccluded)
+	tv.OverrideEnv(uitest.EnvOverride{Occluded: &f})
 	enabled.Set(false)
 	tv.StepFrame(16 * time.Millisecond)
 	if got {
 		t.Fatal("disabled motion animated")
 	}
 	enabled.Set(true)
-	tv.SetEnv(input.Env{Preferences: input.Preferences{ReduceMotion: true}}, input.EnvPreferences)
-	tv.StepFrame(16 * time.Millisecond)
+	tv.OverrideEnv(uitest.EnvOverride{ReduceMotion: &tr})
 	if got {
 		t.Fatal("reduced motion animated")
 	}
@@ -98,7 +95,7 @@ func TestFoldOpensClosesAndReopensSmoothly(t *testing.T) {
 	tv.StepFrame(16 * time.Millisecond)
 	tv.StepFrame(32 * time.Millisecond)
 	var foldH float64
-	for _, n := range tv.View.Dev().TreeSnapshot() {
+	for _, n := range tv.View().Dev().TreeSnapshot() {
 		if n.Bounds.W == 240 && n.Bounds.H > 0 && n.Bounds.H < 100 {
 			foldH = n.Bounds.H
 			break

@@ -146,11 +146,5 @@ func (s *State) bump() {
 func (s *State) Bump() { s.bump() }
 
 func mixColor(a, b ui.Color, t float32) ui.Color {
-	t = max(0, min(t, 1))
-	return ui.RGBA(
-		a.R+(b.R-a.R)*t,
-		a.G+(b.G-a.G)*t,
-		a.B+(b.B-a.B)*t,
-		a.A+(b.A-a.A)*t,
-	)
+	return a.Mix(b, max(0, min(t, 1)))
 }

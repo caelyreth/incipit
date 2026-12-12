@@ -39,7 +39,7 @@ func (f fieldSettings) Away() { f.a.Settings.StopRecording() }
 // KeyName spells the chord pressed as the Keymap spells the actions' keys,
 // the $key values (settings.KeyNames).
 func (f fieldSettings) KeyName(mods input.Modifiers, key input.Key) (string, bool) {
-	chords := keymap.EventChords(input.SurfaceEvent{Kind: input.KeyPressed, Key: key, Mods: mods}, keymap.PlatformCurrent)
+	chords := keymap.EventChords(ui.InputEvent{Kind: ui.EventKeyDown, Key: key, Mods: mods}, keymap.PlatformCurrent)
 	if len(chords) == 0 {
 		return "", false
 	}

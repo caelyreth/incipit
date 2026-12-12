@@ -39,7 +39,7 @@ func (b block) view(s *State, c *ui.Ctx, semantic theme.Theme, box ui.Handle, fr
 				components.CreateArea{Key: "create", Label: locales.NewSheetArea(), Text: locales.NewSheetAreaText(), Animate: animate, Action: func() {
 					s.Library.NewSheet(g.ID, Last)
 					s.ShowDesk()
-				}}.View(c, semantic).H(ui.Px(r.h)).FLIP(shellFLIPKey("create-"+g.ID), listSpring(animate))
+				}}.View(c, semantic).H(ui.Px(r.h)).LayoutTransition(ui.LayoutTransitionOpts{Key: shellFLIPKey("create-" + g.ID), Position: true, Spring: listSpring(animate)})
 			default:
 				s.moreRow(c, semantic, b, sh.more, fr, m, animate)
 			}
@@ -75,7 +75,7 @@ func (b block) name() string {
 // blockHead is a block's head: its group's icon, the groups it is in from
 // the one the query is in, its name and count, pressed to go into it.
 func (s *State) blockHead(c *ui.Ctx, semantic theme.Theme, b block, fr stageFrame, m blockMetrics, animate bool) {
-	ui.Row(c).H(ui.Px(m.head)).W(ui.Pct(1)).Align(ui.AlignStart, ui.AlignCenter).Gap(4*m.k).Shrink(0).Body(func() {
+	ui.Row(c).H(ui.Px(m.head)).W(ui.Pct(1)).Align(ui.AlignStart, ui.AlignCenter).Gap(4 * m.k).Shrink(0).Body(func() {
 		g := b.group
 		icon, ink := components.IconTrash, semantic.Icon.Muted
 		if g != nil {
@@ -84,7 +84,7 @@ func (s *State) blockHead(c *ui.Ctx, semantic theme.Theme, b block, fr stageFram
 		}
 		buildHead := func(c *ui.Ctx, head ui.Handle) {
 			head = head.W(ui.Pct(1)).H(ui.Pct(1)).PadXY(8*m.k, 0).Gap(8*m.k).
-				Align(ui.AlignStart, ui.AlignCenter).Radius(8*m.k).PreserveFocus().
+				Align(ui.AlignStart, ui.AlignCenter).Radius(8 * m.k).PreserveFocus().
 				Access(ui.Access{Role: input.RoleButton, Label: b.name(), Actions: input.ActionPress})
 			if g == nil {
 				head = head.Bg(semantic.GhostElement.Background).
@@ -117,7 +117,7 @@ func (s *State) blockHead(c *ui.Ctx, semantic theme.Theme, b block, fr stageFram
 					s.renameInput(c, semantic, *g)
 					return
 				}
-				components.BaselineRow(c).W(ui.Flex(1)).MinW(ui.Px(0)).Gap(8*m.k).Body(func() {
+				components.BaselineRow(c).W(ui.Flex(1)).MinW(ui.Px(0)).Gap(8 * m.k).Body(func() {
 					ui.Row(c).W(ui.Flex(1)).MinW(ui.Px(0)).Gap(4*m.k).Align(ui.AlignStart, ui.AlignBaseline).Body(func() {
 						if len(b.path) > 0 {
 							components.Label(c, strings.Join(b.path, " › ")+" ›", theme.TextDefault, semantic.Text.Muted).MinW(ui.Px(0)).MaxLines(1)
@@ -254,7 +254,7 @@ func (s *State) groupRow(c *ui.Ctx, semantic theme.Theme, g GroupItem, fr stageF
 		components.AttachContextMenu(c, semantic, g.Title(), s.rowMenu(id, s.groupMenu(semantic, g, false)), func(c *ui.Ctx, wrap ui.Handle) {
 			rowWrap := wrap.W(ui.Pct(1)).H(ui.Px(m.groupRow))
 			if animate {
-				rowWrap = rowWrap.FLIP(shellFLIPKey("group-"+g.ID), listSpring(animate))
+				rowWrap = rowWrap.LayoutTransition(ui.LayoutTransitionOpts{Key: shellFLIPKey("group-" + g.ID), Position: true, Spring: listSpring(animate)})
 			}
 			rowWrap.Body(func() {
 				btn := ui.Row(c).Fill().PadXY(rowPad(m.scale), 0).
@@ -280,7 +280,7 @@ func (s *State) groupRow(c *ui.Ctx, semantic theme.Theme, g GroupItem, fr stageF
 				ink := groupInk(semantic, g, semantic.Icon.Muted)
 				btn.Body(func() {
 					components.Icon(c, groupIcon(g).SVG(), 14*m.k, ink).Shrink(0)
-					components.BaselineRow(c).W(ui.Flex(1)).MinW(ui.Px(0)).Gap(8*m.k).Body(func() {
+					components.BaselineRow(c).W(ui.Flex(1)).MinW(ui.Px(0)).Gap(8 * m.k).Body(func() {
 						components.Label(c, g.Title(), theme.TextSmall, semantic.Text.Default).W(ui.Flex(1)).MinW(ui.Px(0)).MaxLines(1)
 						components.TabularLabel(c, thousands(g.Count), theme.TextXSmall, semantic.Text.Muted).MaxLines(1).Shrink(0)
 					})
@@ -313,117 +313,117 @@ func (s *State) entryRow(c *ui.Ctx, semantic theme.Theme, e entry, trashed bool,
 		components.AttachContextMenu(c, semantic, sheetTitle(sh), s.rowMenu(id, s.sheetMenu(sh.ID, sh.Pinned, trashed)), func(c *ui.Ctx, wrap ui.Handle) {
 			entryWrap := wrap.W(ui.Pct(1)).H(ui.Px(h)).Shrink(0).Align(ui.AlignStart, ui.AlignStart)
 			if animate {
-				entryWrap = entryWrap.FLIP(shellFLIPKey("entry-"+sh.ID), listSpring(animate))
+				entryWrap = entryWrap.LayoutTransition(ui.LayoutTransitionOpts{Key: shellFLIPKey("entry-" + sh.ID), Position: true, Spring: listSpring(animate)})
 			}
 			entryWrap.Body(func() {
 				btn := ui.Row(c).W(ui.Pct(1)).H(ui.Px(h)).Shrink(0).PadAll(pad).
-				Align(ui.AlignStart, ui.AlignStart).Radius(theme.DefaultControls.Scaled(m.scale).Radius).
-				PreserveFocus().Cursor(input.CursorPointer).
-				Access(ui.Access{
-					Role:    input.RoleButton,
-					Label:   sheetTitle(sh),
-					States:  accStates,
-					Actions: input.ActionPress,
-				})
-			s.rowFill(c, semantic, btn, id, animate)
-			// Dragged, a sheet that is a card of its own goes as the card, on the
-			// card's ground, what it leaves standing dimmed in its place; a row of
-			// a group's card is a chip of its title alone.
-			dragged := !trashed && s.dragFrom(c, btn, sheetDrag{id: sh.ID})
-			// Selected with the one dragged, it goes too, and dims as it does.
-			if d, ok := s.field.drag.(sheetDrag); ok && !dragged && d.id != sh.ID && slices.Contains(s.carried(d), sh.ID) {
-				btn = btn.Opacity(0.4)
-			}
-			switch {
-			case dragged && single:
-				btn = btn.Bg(semantic.Surface.Page).Border(ui.Border{Width: 1, Color: semantic.Border.Variant}).Radius(12 * m.k)
-			case dragged:
-				// Its title line tall, the rest of its place kept below it, so
-				// nothing around it moves.
-				chip := components.Around(theme.TextSmall.LineHeight(m.scale), pad)
-				btn = btn.H(ui.Px(chip)).Bg(semantic.Surface.Elevated).Border(ui.Border{Width: components.Rim, Color: semantic.Border.Default})
-			}
-			if !confirming {
-				btn = btn.OnClick(func(ev *ui.InputEvent) {
-					if !s.pickRow(id, ev.Mods) {
-						s.activate(id, ev.Mods&input.ModAlt != 0)
-					}
-				}).OnKeyDown(func(ev *ui.InputEvent) {
-					if ev.Key == input.KeyEnter && (ev.Mods&shortcutModMask) == 0 {
-						s.activate(id, false)
-						ev.StopPropagation()
-					}
-				})
-			}
-			lines := 2
-			if single {
-				lines = 4
-			}
-			title := semantic.Text.Default
-			if front || s.isPicked(id) {
-				title = semantic.Text.Heading
-			}
-			btn.Body(func() {
-				if dragged {
-					dragCount(c, semantic, len(s.carried(sheetDrag{id: sh.ID})), m)
+					Align(ui.AlignStart, ui.AlignStart).Radius(theme.DefaultControls.Scaled(m.scale).Radius).
+					PreserveFocus().Cursor(input.CursorPointer).
+					Access(ui.Access{
+						Role:    input.RoleButton,
+						Label:   sheetTitle(sh),
+						States:  accStates,
+						Actions: input.ActionPress,
+					})
+				s.rowFill(c, semantic, btn, id, animate)
+				// Dragged, a sheet that is a card of its own goes as the card, on the
+				// card's ground, what it leaves standing dimmed in its place; a row of
+				// a group's card is a chip of its title alone.
+				dragged := !trashed && s.dragFrom(c, btn, sheetDrag{id: sh.ID})
+				// Selected with the one dragged, it goes too, and dims as it does.
+				if d, ok := s.field.drag.(sheetDrag); ok && !dragged && d.id != sh.ID && slices.Contains(s.carried(d), sh.ID) {
+					btn = btn.Opacity(0.4)
 				}
-				at := s.deskPlace(sh.ID)
-				if at > 0 {
-					openMark(c, semantic, h, m)
+				switch {
+				case dragged && single:
+					btn = btn.Bg(semantic.Surface.Page).Border(ui.Border{Width: 1, Color: semantic.Border.Variant}).Radius(12 * m.k)
+				case dragged:
+					// Its title line tall, the rest of its place kept below it, so
+					// nothing around it moves.
+					chip := components.Around(theme.TextSmall.LineHeight(m.scale), pad)
+					btn = btn.H(ui.Px(chip)).Bg(semantic.Surface.Elevated).Border(ui.Border{Width: components.Rim, Color: semantic.Border.Default})
 				}
-				if at > 0 || sh.Pinned || sh.Tasks.All() > 0 {
-					ui.Row(c).Float().InsetRight(pad).InsetBottom(pad).Gap(4*m.k).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
-						taskRing(c, semantic, sh.Tasks, m)
-						if sh.Pinned {
-							pinBadge(c, semantic, m)
+				if !confirming {
+					btn = btn.OnClick(func(ev *ui.InputEvent) {
+						if !s.pickRow(id, ev.Mods) {
+							s.activate(id, ev.Mods&input.ModAlt != 0)
 						}
-						if at > 0 {
-							badge(c, semantic, "open-badge", locales.OpenOnDesk(fmt.Sprint(at)), theme.Halo,
-								components.IconDesk, fmt.Sprint(at), m)
+					}).OnKeyDown(func(ev *ui.InputEvent) {
+						if ev.Key == input.KeyEnter && (ev.Mods&shortcutModMask) == 0 {
+							s.activate(id, false)
+							ev.StopPropagation()
 						}
 					})
 				}
-				ui.Col(c).W(ui.Flex(1)).MinW(ui.Px(0)).Gap(gap).Body(func() {
-					if confirming {
-						ui.Row(c).W(ui.Pct(1)).Align(ui.AlignStart, ui.AlignCenter).Gap(pad).Body(func() {
-							components.CenteredLabel(c, sheetTitle(sh), theme.TextSmall, title).W(ui.Flex(1)).MinW(ui.Px(0))
-							s.confirmButton(c, semantic, deleteKey(id), "", locales.Delete(), animate, func() { s.Library.DeleteSheet(sh.ID) })
-						})
-					} else {
-						components.BaselineRow(c).W(ui.Pct(1)).Gap(pad).Body(func() {
-							components.Label(c, sheetTitle(sh), theme.TextSmall, title).W(ui.Flex(1)).MinW(ui.Px(0)).MaxLines(1)
-							if !sh.Updated.IsZero() {
-								components.TabularLabel(c, when(sh.Updated, frameNow(c)), theme.TextXSmall, semantic.Text.Muted).
-									MaxLines(1).Shrink(0)
+				lines := 2
+				if single {
+					lines = 4
+				}
+				title := semantic.Text.Default
+				if front || s.isPicked(id) {
+					title = semantic.Text.Heading
+				}
+				btn.Body(func() {
+					if dragged {
+						dragCount(c, semantic, len(s.carried(sheetDrag{id: sh.ID})), m)
+					}
+					at := s.deskPlace(sh.ID)
+					if at > 0 {
+						openMark(c, semantic, h, m)
+					}
+					if at > 0 || sh.Pinned || sh.Tasks.All() > 0 {
+						ui.Row(c).Float().InsetRight(pad).InsetBottom(pad).Gap(4*m.k).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
+							taskRing(c, semantic, sh.Tasks, m)
+							if sh.Pinned {
+								pinBadge(c, semantic, m)
+							}
+							if at > 0 {
+								badge(c, semantic, "open-badge", locales.OpenOnDesk(fmt.Sprint(at)), theme.Halo,
+									components.IconDesk, fmt.Sprint(at), m)
 							}
 						})
 					}
-					// A chip is its title alone; a card goes whole.
-					if dragged && !single {
-						return
-					}
-					if body := entryBody(e); body != "" || sh.Picture != "" {
-						ui.Row(c).W(ui.Pct(1)).Gap(pad).Align(ui.AlignStart, ui.AlignStart).Body(func() {
-							if body != "" {
-								components.Label(c, body, theme.TextXSmall, semantic.Text.Muted).W(ui.Flex(1)).MinW(ui.Px(0)).MaxLines(lines)
-							} else {
-								ui.Box(c).W(ui.Flex(1))
-							}
-							if sh.Picture != "" {
-								s.thumbnail(c, semantic, sh.Picture, thumbSide(m, lines), m)
-							}
-						})
-					}
-					s.rowTags(c, semantic, sh.Tags, m)
-					foot := words(sh.Words)
-					if e.in != "" {
-						foot = e.in + " · " + foot
-					}
-					components.TabularLabel(c, foot, theme.TextXSmall, semantic.Text.Muted).MaxLines(1).Opacity(0.7)
+					ui.Col(c).W(ui.Flex(1)).MinW(ui.Px(0)).Gap(gap).Body(func() {
+						if confirming {
+							ui.Row(c).W(ui.Pct(1)).Align(ui.AlignStart, ui.AlignCenter).Gap(pad).Body(func() {
+								components.CenteredLabel(c, sheetTitle(sh), theme.TextSmall, title).W(ui.Flex(1)).MinW(ui.Px(0))
+								s.confirmButton(c, semantic, deleteKey(id), "", locales.Delete(), animate, func() { s.Library.DeleteSheet(sh.ID) })
+							})
+						} else {
+							components.BaselineRow(c).W(ui.Pct(1)).Gap(pad).Body(func() {
+								components.Label(c, sheetTitle(sh), theme.TextSmall, title).W(ui.Flex(1)).MinW(ui.Px(0)).MaxLines(1)
+								if !sh.Updated.IsZero() {
+									components.TabularLabel(c, when(sh.Updated, frameNow(c)), theme.TextXSmall, semantic.Text.Muted).
+										MaxLines(1).Shrink(0)
+								}
+							})
+						}
+						// A chip is its title alone; a card goes whole.
+						if dragged && !single {
+							return
+						}
+						if body := entryBody(e); body != "" || sh.Picture != "" {
+							ui.Row(c).W(ui.Pct(1)).Gap(pad).Align(ui.AlignStart, ui.AlignStart).Body(func() {
+								if body != "" {
+									components.Label(c, body, theme.TextXSmall, semantic.Text.Muted).W(ui.Flex(1)).MinW(ui.Px(0)).MaxLines(lines)
+								} else {
+									ui.Box(c).W(ui.Flex(1))
+								}
+								if sh.Picture != "" {
+									s.thumbnail(c, semantic, sh.Picture, thumbSide(m, lines), m)
+								}
+							})
+						}
+						s.rowTags(c, semantic, sh.Tags, m)
+						foot := words(sh.Words)
+						if e.in != "" {
+							foot = e.in + " · " + foot
+						}
+						components.TabularLabel(c, foot, theme.TextXSmall, semantic.Text.Muted).MaxLines(1).Opacity(0.7)
+					})
 				})
 			})
-		})
-	}, passiveContextMenuOpts())
+		}, passiveContextMenuOpts())
 	})
 }
 
@@ -457,11 +457,9 @@ func (s *State) thumbnail(c *ui.Ctx, semantic theme.Theme, media string, side fl
 	frame.Body(func() {
 		switch {
 		case bitmap != nil:
-			if res := c.Resources(); res.Images != nil {
-				if img, ok := bitmap.HandleFor(res.Images); ok {
-					inner := components.Within(side, 0)
-					ui.Image(c, img, ui.ImageOpts{Fit: ui.ImageFitCover, Width: inner, Height: inner})
-				}
+			if img, ok := bitmap.HandleFor(c); ok {
+				inner := components.Within(side, 0)
+				ui.Image(c, img, ui.ImageOpts{Fit: ui.ImageFitCover, Width: inner, Height: inner})
 			}
 		case !shows:
 			components.Icon(c, components.IconImageOff.SVG(), side*0.4, semantic.Text.Muted)
@@ -545,7 +543,7 @@ func (s *State) moreRow(c *ui.Ctx, semantic theme.Theme, b block, more int, fr s
 		PreserveFocus().Cursor(input.CursorPointer).
 		Access(ui.Access{Role: input.RoleButton, Label: label, Actions: input.ActionPress})
 	if animate {
-		btn = btn.FLIP(shellFLIPKey(moreID), listSpring(animate))
+		btn = btn.LayoutTransition(ui.LayoutTransitionOpts{Key: shellFLIPKey(moreID), Position: true, Spring: listSpring(animate)})
 	}
 	if b.group != nil {
 		g := *b.group

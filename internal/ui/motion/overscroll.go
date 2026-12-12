@@ -64,13 +64,13 @@ func (o *Overscroll) bump() {
 // travel at once. Pulling back from a stretched edge returns to the
 // content whatever passes through the edge.
 func (o *Overscroll) Handle(
-	event input.SurfaceEvent,
+	event ui.InputEvent,
 	state *ScrollState,
 	axis Axis,
 	limit float32,
 	profile Profile,
 ) bool {
-	if o == nil || state == nil || event.Kind != input.PointerScroll {
+	if o == nil || state == nil || event.Kind != ui.EventPointerScroll {
 		return false
 	}
 	dx, dy := float32(event.DX), float32(event.DY)

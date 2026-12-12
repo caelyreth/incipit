@@ -193,7 +193,7 @@ func TestTheReadingHeightStaysAcrossSizes(t *testing.T) {
 				app.Shell.Settings.UIFontSize = size
 				app.Product.Presentation.Typewriter = false
 				tester := newWindowTester(t, app.View, 1440, 900)
-				tester.SetTitleBar(input.TitleBar{Height: 40, Left: 76})
+				tester.SetTitleBar(ui.TitleBar{Height: 40, Left: 76})
 				tester.Frame()
 				app.Shell.ShowDesk()
 				el := app.pageElement()

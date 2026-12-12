@@ -256,13 +256,13 @@ func (t *SelectionTrack) paint(p VectorPainter, rect geom.RectF, style Selection
 	box.Y += rect.Y
 	radii := [4]float32{style.Radius, style.Radius, style.Radius, style.Radius}
 	p.FillRoundedRect(box, radii, style.Fill.ScaleAlpha(alpha))
-	if style.Border.A > 0 {
+	if style.Border.Premul()[3] > 0 {
 		p.Border(box, radii, 1, style.Border.ScaleAlpha(alpha))
 	}
 }
 
 func (t *SelectionTrack) paintMarker(p VectorPainter, rect geom.RectF, style SelectionStyle) {
-	if style.Marker.A == 0 {
+	if style.Marker.Premul()[3] == 0 {
 		return
 	}
 	now := t.frameNow()

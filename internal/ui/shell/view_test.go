@@ -63,7 +63,7 @@ func TestShellMotionHonorsReduceMotion(t *testing.T) {
 	t.Parallel()
 	state := openState()
 	tester := newShellTester(t, state.View, 1260, 850)
-	tester.SetPreferences(input.Preferences{ReduceMotion: true})
+	tester.SetPreferences(ui.EnvPreferences{ReduceMotion: true})
 	tester.Frame()
 	state.ShowField()
 	tester.Frame()
@@ -402,7 +402,7 @@ func TestViewSwitchThumbAlignsWithChoices(t *testing.T) {
 
 	inspect := func(wantList bool) {
 		t.Helper()
-		nodes := tester.tv.View.Dev().TreeSnapshot()
+		nodes := tester.tv.View().Dev().TreeSnapshot()
 		var group ui.DevNodeInfo
 		var fieldBtn, listBtn, thumb ui.DevNodeInfo
 		var foundGroup, foundField, foundList, foundThumb bool

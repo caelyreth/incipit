@@ -106,12 +106,12 @@ func TestShowcaseStageCaretAdvancesWithClock(t *testing.T) {
 	}, 420, 160)
 
 	tester.Frame()
-	firstImg := tester.tv.Snapshot()
+	firstImg := tester.tv.Screenshot()
 	changed := false
 	for range 25 {
 		tester.Advance(40 * time.Millisecond)
 		tester.Frame()
-		curImg := tester.tv.Snapshot()
+		curImg := tester.tv.Screenshot()
 		if !bytes.Equal(firstImg.Pix, curImg.Pix) {
 			changed = true
 			break

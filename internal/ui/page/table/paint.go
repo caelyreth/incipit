@@ -102,7 +102,7 @@ func paintArea(h Host, p components.VectorPainter, u *Unit, a tableArea, ox, oy 
 	}
 	alpha := a.alpha
 	draw := func() {
-		fillRect(p, box, components.Blend(ui.Transparent, th.Accent.Tint, hover).WithAlpha(alpha), metrics.Radius)
+		fillRect(p, box, components.Blend(ui.Transparent(), th.Accent.Tint, hover).WithAlpha(alpha), metrics.Radius)
 		components.DashedOutline(p, rectF(box), metrics.Radius, 1, components.Blend(th.Border.Default, th.Accent.Foreground, hover).WithAlpha(alpha))
 		ink := components.Blend(th.Text.Muted, th.Accent.Foreground, hover)
 		icon := 16 * scale

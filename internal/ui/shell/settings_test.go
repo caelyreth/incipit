@@ -708,7 +708,7 @@ func abs64(v float64) float64 {
 func TestSettingsCategoryHoverIsIsolatedPerCard(t *testing.T) {
 	t.Parallel()
 	_, _, tester := settingsState(t)
-	tester.tv.View.Dev().SetDiagnostics(true)
+	tester.tv.View().Dev().SetDiagnostics(true)
 	if err := tester.Click("Show settings"); err != nil {
 		t.Fatal(err)
 	}
@@ -732,7 +732,7 @@ func TestSettingsCategoryHoverIsIsolatedPerCard(t *testing.T) {
 
 	hoveredByLabel := map[string]bool{}
 	scopeByLabel := map[string]uint32{}
-	for _, nd := range tester.tv.View.Dev().TreeSnapshot() {
+	for _, nd := range tester.tv.View().Dev().TreeSnapshot() {
 		if nd.Role != input.RoleButton {
 			continue
 		}

@@ -349,11 +349,11 @@ func (el *Element) tagPickerView(c *ui.Ctx, focused bool) {
 						H(ui.Px(row)).W(ui.Pct(1)).Shrink(0).
 						PadXY(inset, 0).Align(ui.AlignSpaceBetween, ui.AlignCenter).
 						Gap(theme.Space06.DIPs(scale)).
-						Bg(ui.Transparent).
+						Bg(ui.Transparent()).
 						Access(ui.Access{Role: input.RoleListItem, Label: label, States: states, Actions: input.ActionPress})
 				})
 				if animate {
-					btn = btn.FLIP(tagFLIPKey(key), slide)
+					btn = btn.LayoutTransition(ui.LayoutTransitionOpts{Key: tagFLIPKey(key), Position: true, Spring: slide})
 				}
 				btn.Body(func() {
 					components.TagChip(c, "#"+tr.name, theme.TextSmall, chipPad, width, semantic.Tag.Background, semantic.Tag.Foreground)

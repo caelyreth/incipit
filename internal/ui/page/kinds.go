@@ -11,7 +11,7 @@ import (
 	"github.com/caelyreth/incipit/internal/ui/page/table"
 	"github.com/caelyreth/incipit/locales"
 	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/ui"
 )
 
 // Each kind of object the page draws is one renderer, looked up by its
@@ -60,7 +60,7 @@ type objectKind interface {
 	chrome(el *Element, p components.VectorPainter, u *unitLayout, ox, oy float32) bool
 	// wheel scrolls it by dx across at the page point x, y, by hand, and
 	// reports whether it took the wheel.
-	wheel(el *Element, u *unitLayout, x, y float32, ev input.SurfaceEvent, dx float32, at time.Time) bool
+	wheel(el *Element, u *unitLayout, x, y float32, ev ui.InputEvent, dx float32, at time.Time) bool
 	// canPan reports whether u can scroll further across in dir.
 	canPan(el *Element, u *unitLayout, dir float32) bool
 	// pan shifts u's horizontal scroll directly by dx and reports whether
@@ -99,7 +99,7 @@ func (baseKind) settle(*Element, *unitLayout, bool) bool             { return fa
 func (baseKind) chrome(*Element, components.VectorPainter, *unitLayout, float32, float32) bool {
 	return false
 }
-func (baseKind) wheel(*Element, *unitLayout, float32, float32, input.SurfaceEvent, float32, time.Time) bool {
+func (baseKind) wheel(*Element, *unitLayout, float32, float32, ui.InputEvent, float32, time.Time) bool {
 	return false
 }
 func (baseKind) canPan(*Element, *unitLayout, float32) bool                  { return false }
@@ -146,7 +146,9 @@ func (stackKind) lay(lc *layoutCache, u *unitLayout, p *present.Presentation, co
 	lc.layStack(u, p, comp, th, m, width, false)
 	u.box = text.Rect{W: width, H: u.h}
 }
-func (stackKind) paint(*Element, components.VectorPainter, *unitLayout, float32, float32) float32 { return 0 }
+func (stackKind) paint(*Element, components.VectorPainter, *unitLayout, float32, float32) float32 {
+	return 0
+}
 
 // ruleKind draws an object with no text as a rule across its column.
 type ruleKind struct{ baseKind }
@@ -249,5 +251,7 @@ func (formulaKind) lay(lc *layoutCache, sg seg, style present.Style, m Metrics) 
 	}
 	return sg, sp
 }
-func (formulaKind) paint(el *Element, p components.VectorPainter, sg seg, o text.Rect) { el.paintInline(p, sg, o) }
-func (formulaKind) step(el *Element, sg seg)                            { el.stepMath(sg.node.ID(), sg.math, sg.open) }
+func (formulaKind) paint(el *Element, p components.VectorPainter, sg seg, o text.Rect) {
+	el.paintInline(p, sg, o)
+}
+func (formulaKind) step(el *Element, sg seg) { el.stepMath(sg.node.ID(), sg.math, sg.open) }

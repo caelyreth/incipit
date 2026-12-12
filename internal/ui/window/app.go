@@ -23,8 +23,10 @@ import (
 )
 
 func Run() error {
-	if os.Getenv(storage.HomeVariable) == "" && !sysshell.RequestSingleInstanceLock() {
-		return nil
+	if os.Getenv(storage.HomeVariable) == "" {
+		if ok, err := sysshell.RequestSingleInstanceLock(); err == nil && !ok {
+			return nil
+		}
 	}
 	useSystemSpelling()
 	appFolders(runtime.GOOS)
@@ -242,7 +244,7 @@ func (a *AppState) showMain() {
 		w.Focus()
 		return
 	}
-	view := ui.NewView(nil, a.View, ui.ViewOptions{})
+	view := ui.New(a.View)
 	window := etch.NewWindow(etch.WindowOptions{
 		Title:                "Incipit",
 		Width:                1260,
@@ -353,11 +355,7 @@ func MustRun() {
 }
 
 func colorHex(c ui.Color) string {
-	r, g, b := c.R, c.G, c.B
-	if c.A > 0 && c.A < 1 {
-		inv := 1 / c.A
-		r, g, b = r*inv, g*inv, b*inv
-	}
+	r, g, b, _ := c.RGBA()
 	return fmt.Sprintf("#%02x%02x%02x",
 		uint8(max(0, min(255, int(r*255+0.5)))),
 		uint8(max(0, min(255, int(g*255+0.5)))),

@@ -4,7 +4,6 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/ekesti/etch/gfx/atlas"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/ui"
 )
@@ -105,7 +104,7 @@ func glyphColor(op RecordOp, cl int) ui.Color {
 }
 
 // readGlyph rasterizes a color glyph (such as an emoji) at print resolution
-// directly via Etch's text.System atlas pool.
+// directly via Etch's text.System without modifying the GPU atlas.
 func readGlyph(sys *text.System, font *text.Font, id uint32, n uint64) glyphPicture {
 	if sys == nil || font == nil {
 		return glyphPicture{}
@@ -115,32 +114,8 @@ func readGlyph(sys *text.System, font *text.Font, id uint32, n uint64) glyphPict
 		return glyphPicture{}
 	}
 	scale := max(float32(1), glyphPixels/size)
-	gi := sys.Glyph(font, id, scale, 0, 0, false)
-	if !gi.OK || !gi.Colored || gi.W == 0 || gi.H == 0 {
-		return glyphPicture{}
-	}
-	pool := sys.Pool()
-	if pool == nil || pool.Color == nil {
-		return glyphPicture{}
-	}
-	w, h := int(gi.W), int(gi.H)
-	var pix []byte
-	pool.WithRLock(func() {
-		pg := pool.Color.Page(atlas.PageID(gi.Page))
-		if pg == nil || pg.BPP != 4 || len(pg.Pix) == 0 {
-			return
-		}
-		if int(gi.X)+w > pg.W || int(gi.Y)+h > pg.H {
-			return
-		}
-		pix = make([]byte, w*h*4)
-		srcStride := pg.W * 4
-		for y := 0; y < h; y++ {
-			srcOff := (int(gi.Y)+y)*srcStride + int(gi.X)*4
-			copy(pix[y*w*4:(y+1)*w*4], pg.Pix[srcOff:srcOff+w*4])
-		}
-	})
-	if len(pix) == 0 {
+	left, top, w, h, pix, ok := sys.ColorGlyphBitmap(font, id, scale)
+	if !ok || w <= 0 || h <= 0 || len(pix) == 0 {
 		return glyphPicture{}
 	}
 	return glyphPicture{
@@ -152,8 +127,8 @@ func readGlyph(sys *text.System, font *text.Font, id uint32, n uint64) glyphPict
 			Pix:    pix,
 		},
 		box: rectF{
-			X: gi.Left / scale,
-			Y: gi.Top / scale,
+			X: float32(left) / scale,
+			Y: float32(top) / scale,
 			W: float32(w) / scale,
 			H: float32(h) / scale,
 		},

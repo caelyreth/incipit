@@ -180,7 +180,7 @@ func noticeToastCard(
 		Pad(ui.PadTRBL(theme.Space12.DIPs(scale), theme.Space08.DIPs(scale), theme.Space12.DIPs(scale), theme.Space12.DIPs(scale))).
 		Access(ui.Access{Role: input.RoleAlert, Label: shown.Title})
 	if animate {
-		root = root.FLIP(windowFLIPKey(fmt.Sprintf("notice-%s-%d", entry.id, entry.seq)), toastSpring)
+		root = root.LayoutTransition(ui.LayoutTransitionOpts{Key: windowFLIPKey(fmt.Sprintf("notice-%s-%d", entry.id, entry.seq)), Position: true, Spring: toastSpring})
 	}
 
 	if animate {

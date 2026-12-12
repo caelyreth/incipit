@@ -67,7 +67,7 @@ func (t *SelectionTrack) Covers(row ui.Handle) float32 {
 
 // Beneath fills row in color under the picked rows' fill.
 func (t *SelectionTrack) Beneath(row ui.Handle, color ui.Color) {
-	if t == nil || color.A == 0 {
+	if t == nil || color.Premul()[3] == 0 {
 		return
 	}
 	t.observe(row)

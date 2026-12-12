@@ -3,7 +3,6 @@ package pdf
 import (
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/svg"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/ui"
@@ -27,7 +26,7 @@ type ClipState struct {
 }
 
 type RecordState struct {
-	Transform scene.Transform2D
+	Transform geom.Transform2D
 	Clip      ClipState
 	Opacity   float32
 }
@@ -53,8 +52,8 @@ type RecordOp struct {
 // components.VectorPainter directly.
 type Recorder struct {
 	ops   []RecordOp
-	xf    scene.Transform2D
-	xfStk []scene.Transform2D
+	xf    geom.Transform2D
+	xfStk []geom.Transform2D
 	clip  ClipState
 	clStk []ClipState
 	op    float32
@@ -64,7 +63,7 @@ type Recorder struct {
 // NewRecorder returns an initialized PDF vector Recorder.
 func NewRecorder() *Recorder {
 	return &Recorder{
-		xf: scene.IdentityTransform(),
+		xf: geom.Identity(),
 		op: 1,
 	}
 }
@@ -106,9 +105,9 @@ func (r *Recorder) applyOpacity(col ui.Color) ui.Color {
 		return col
 	}
 	if r.op <= 0 {
-		return ui.Transparent
+		return ui.Transparent()
 	}
-	return col.WithAlpha(col.A * r.op)
+	return col.ScaleAlpha(r.op)
 }
 
 func (r *Recorder) FillRect(rect geom.RectF, col ui.Color) {
@@ -116,11 +115,11 @@ func (r *Recorder) FillRect(rect geom.RectF, col ui.Color) {
 }
 
 func (r *Recorder) FillRoundedRect(rect geom.RectF, radii [4]float32, col ui.Color) {
-	if r == nil || rect.W <= 0 || rect.H <= 0 || col.A <= 0 {
+	if r == nil || rect.W <= 0 || rect.H <= 0 || colorAlpha(col) <= 0 {
 		return
 	}
 	c := r.applyOpacity(col)
-	if c.A <= 0 {
+	if colorAlpha(c) <= 0 {
 		return
 	}
 	r.ops = append(r.ops, RecordOp{
@@ -140,11 +139,11 @@ func (r *Recorder) FillBrush(rect geom.RectF, radii [4]float32, br ui.Brush) {
 }
 
 func (r *Recorder) Border(rect geom.RectF, radii [4]float32, width float32, col ui.Color) {
-	if r == nil || rect.W <= 0 || rect.H <= 0 || width <= 0 || col.A <= 0 {
+	if r == nil || rect.W <= 0 || rect.H <= 0 || width <= 0 || colorAlpha(col) <= 0 {
 		return
 	}
 	c := r.applyOpacity(col)
-	if c.A <= 0 {
+	if colorAlpha(c) <= 0 {
 		return
 	}
 	r.ops = append(r.ops, RecordOp{
@@ -165,21 +164,21 @@ func (r *Recorder) Shadow(rect geom.RectF, radii [4]float32, sh ui.Shadow) {
 }
 
 func (r *Recorder) Line(p0, p1 [2]float32, width float32, col ui.Color) {
-	if r == nil || width <= 0 || col.A <= 0 {
+	if r == nil || width <= 0 || colorAlpha(col) <= 0 {
 		return
 	}
 	var pb svg.PathBuilder
 	pb.MoveTo(p0[0], p0[1])
 	pb.LineTo(p1[0], p1[1])
-	r.StrokePath(svg.WrapPath(pb.Commands()), svg.StrokeStyle{Width: width}, col)
+	r.StrokePath(pb.Build(), svg.StrokeStyle{Width: width}, col)
 }
 
 func (r *Recorder) FillPath(p svg.Path, rule svg.FillRule, col ui.Color) {
-	if r == nil || p.Empty() || col.A <= 0 {
+	if r == nil || p.Empty() || colorAlpha(col) <= 0 {
 		return
 	}
 	c := r.applyOpacity(col)
-	if c.A <= 0 {
+	if colorAlpha(c) <= 0 {
 		return
 	}
 	r.ops = append(r.ops, RecordOp{
@@ -192,11 +191,11 @@ func (r *Recorder) FillPath(p svg.Path, rule svg.FillRule, col ui.Color) {
 }
 
 func (r *Recorder) StrokePath(p svg.Path, st svg.StrokeStyle, col ui.Color) {
-	if r == nil || p.Empty() || st.Width <= 0 || col.A <= 0 {
+	if r == nil || p.Empty() || st.Width <= 0 || colorAlpha(col) <= 0 {
 		return
 	}
 	c := r.applyOpacity(col)
-	if c.A <= 0 {
+	if colorAlpha(c) <= 0 {
 		return
 	}
 	r.ops = append(r.ops, RecordOp{
@@ -234,33 +233,13 @@ func (r *Recorder) DrawTextColored(x, y float32, layout *text.Layout, defaultCol
 	})
 }
 
-type svgRecorderAdapter struct{ r *Recorder }
-
-func (s *svgRecorderAdapter) PushTransform(m scene.Transform2D)             { s.r.PushTransform(m) }
-func (s *svgRecorderAdapter) PopTransform()                               { s.r.PopTransform() }
-func (s *svgRecorderAdapter) PushClipRect(r geom.RectF, radii [4]float32) { s.r.PushRoundedClip(r, radii) }
-func (s *svgRecorderAdapter) PopClip()                                    { s.r.PopClip() }
-func (s *svgRecorderAdapter) PushOpacity(opacity float32)                 { s.r.PushOpacity(opacity) }
-func (s *svgRecorderAdapter) PopOpacity()                                 { s.r.PopOpacity() }
-func (s *svgRecorderAdapter) FillPath(p svg.Path, rule svg.FillRule, paint svg.Paint) {
-	c := paintColor(paint)
-	s.r.FillPath(p, rule, c)
-}
-func (s *svgRecorderAdapter) StrokePath(p svg.Path, stroke svg.StrokeStyle, paint svg.Paint) {
-	c := paintColor(paint)
-	s.r.StrokePath(p, stroke, c)
-}
-func (s *svgRecorderAdapter) DrawText(x, y float32, layout *text.Layout, paint svg.Paint) {
-	s.r.DrawText(x, y, layout, paintColor(paint))
-}
-
 func paintColor(p svg.Paint) ui.Color {
 	if p.Kind == svg.PaintLinearGradient || p.Kind == svg.PaintRadialGradient {
-		if len(p.Stops) > 0 {
-			c := p.Stops[0].Color
+		if p.StopCount() > 0 {
+			c := p.StopAt(0).Color
 			return ui.PremulRGBA(c[0], c[1], c[2], c[3])
 		}
-		return ui.Transparent
+		return ui.Transparent()
 	}
 	c := p.Color
 	return ui.PremulRGBA(c[0], c[1], c[2], c[3])
@@ -274,7 +253,28 @@ func (r *Recorder) DrawSVG(doc *svg.Doc, dst geom.RectF, opts ...svg.DrawOptions
 	if len(opts) > 0 {
 		o = opts[0]
 	}
-	doc.Emit(&svgRecorderAdapter{r: r}, dst, o)
+	doc.Emit(dst, o, func(op *svg.Op) {
+		switch op.Kind {
+		case svg.OpPushTransform:
+			r.PushTransform(op.Transform)
+		case svg.OpPopTransform:
+			r.PopTransform()
+		case svg.OpPushClip:
+			r.PushRoundedClip(op.Rect, op.Radii)
+		case svg.OpPopClip:
+			r.PopClip()
+		case svg.OpPushOpacity:
+			r.PushOpacity(op.Opacity)
+		case svg.OpPopOpacity:
+			r.PopOpacity()
+		case svg.OpFillPath:
+			r.FillPath(op.Path, op.FillRule, paintColor(op.Paint))
+		case svg.OpStrokePath:
+			r.StrokePath(op.Path, op.Stroke, paintColor(op.Paint))
+		case svg.OpDrawText:
+			r.DrawText(op.TextX, op.TextY, op.TextLayout, paintColor(op.Paint))
+		}
+	})
 }
 
 func (r *Recorder) DrawImage(dst geom.RectF, img gpu.ImageHandle, uv geom.RectF, tint ui.Color, radius float32) {
@@ -285,7 +285,7 @@ func (r *Recorder) DrawImage(dst geom.RectF, img gpu.ImageHandle, uv geom.RectF,
 		tint = ui.RGBA(1, 1, 1, 1)
 	}
 	c := r.applyOpacity(tint)
-	if c.A <= 0 {
+	if colorAlpha(c) <= 0 {
 		return
 	}
 	r.ops = append(r.ops, RecordOp{
@@ -300,19 +300,19 @@ func (r *Recorder) DrawImage(dst geom.RectF, img gpu.ImageHandle, uv geom.RectF,
 }
 
 func (r *Recorder) PushTranslate(dx, dy float32) {
-	r.PushTransform(scene.TranslateTransform(dx, dy))
+	r.PushTransform(geom.Translate(dx, dy))
 }
 
 func (r *Recorder) PushScale(sx, sy float32) {
-	r.PushTransform(scene.Transform2D{sx, 0, 0, sy, 0, 0})
+	r.PushTransform(geom.Scale(sx, sy))
 }
 
-func (r *Recorder) PushTransform(m scene.Transform2D) {
+func (r *Recorder) PushTransform(m geom.Transform2D) {
 	if r == nil {
 		return
 	}
 	r.xfStk = append(r.xfStk, r.xf)
-	r.xf = scene.MulTransform(r.xf, m)
+	r.xf = r.xf.Mul(m)
 }
 
 func (r *Recorder) PopTransform() {

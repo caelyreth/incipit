@@ -83,7 +83,7 @@ func (st *settingsTester) ClickAt(x, y float32) {
 }
 
 func (st *settingsTester) Key(mods input.Modifiers, key input.Key) {
-	ev := input.SurfaceEvent{Kind: input.KeyPressed, Key: key, Mods: mods}
+	ev := uitest.Event{Kind: uitest.KeyPressed, Key: key, Mods: mods}
 	st.tv.SendEvent(ev)
 }
 
@@ -92,7 +92,7 @@ func (st *settingsTester) Type(s string) {
 }
 
 func (st *settingsTester) Command(cmd string) {
-	st.tv.SendEvent(input.SurfaceEvent{Kind: input.SurfaceCommand, Text: cmd})
+	st.tv.SendEvent(uitest.Event{Kind: uitest.SurfaceCommand, Text: cmd})
 }
 
 func (st *settingsTester) Find(label string) (geom.RectF, bool) {
@@ -156,7 +156,7 @@ func (st *settingsTester) Texts() []string {
 		add(n.Text)
 		add(n.Label)
 	}
-	for _, info := range st.tv.View.Dev().TreeSnapshot() {
+	for _, info := range st.tv.View().Dev().TreeSnapshot() {
 		add(info.Text)
 		add(info.Label)
 	}
@@ -172,7 +172,7 @@ func (st *settingsTester) Focused(label string) bool {
 }
 
 func (st *settingsTester) Image() image.Image {
-	return st.tv.Snapshot()
+	return st.tv.Screenshot()
 }
 
 // cards draws the sections the query finds, of the categories given or of

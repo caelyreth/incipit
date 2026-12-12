@@ -25,8 +25,8 @@ func TestTransitionCarriesAChangeAndSettles(t *testing.T) {
 	if !moving || sameColors(mid, starfield.Semantic()) || sameColors(mid, daybreak.Semantic()) {
 		t.Fatal("partway through a change shows neither end")
 	}
-	from, to := starfield.Semantic().Surface.Background.R, daybreak.Semantic().Surface.Background.R
-	if got := mid.Surface.Background.R; got <= from || got >= to {
+	from, to := starfield.Semantic().Surface.Background.Premul()[0], daybreak.Semantic().Surface.Background.Premul()[0]
+	if got := mid.Surface.Background.Premul()[0]; got <= from || got >= to {
 		t.Fatalf("background red partway = %v, want between %v and %v", got, from, to)
 	}
 	if settled, moving := colors.At(daybreak, start.Add(3*ThemeTransition)); moving ||
@@ -60,9 +60,9 @@ func TestReversingAChangeKeepsItsMomentum(t *testing.T) {
 	// Still brightening just after the flip, toward Daybreak, before
 	// turning back.
 	later, _ := colors.At(starfield, flip.Add(8*time.Millisecond))
-	if later.Surface.Background.R <= before.Surface.Background.R {
+	if later.Surface.Background.Premul()[0] <= before.Surface.Background.Premul()[0] {
 		t.Fatalf("the reversal snapped direction: %v then %v",
-			before.Surface.Background.R, later.Surface.Background.R)
+			before.Surface.Background.Premul()[0], later.Surface.Background.Premul()[0])
 	}
 	if settled, moving := colors.At(starfield, flip.Add(3*ThemeTransition)); moving ||
 		!sameColors(settled, starfield.Semantic()) {

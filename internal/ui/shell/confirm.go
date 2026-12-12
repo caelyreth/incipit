@@ -100,65 +100,65 @@ func (s *State) confirmButton(
 	}
 	ui.Key(c, key, func() {
 		button := ui.Row(c).
-		H(ui.Px(components.CompactButton.Height(scale))).PadXY(theme.Space08.DIPs(scale), 0).
-		Align(ui.AlignCenter, ui.AlignCenter).Justify(ui.AlignCenter).
-		Radius(metrics.Radius).Shrink(0).Cursor(input.CursorPointer).
-		Access(ui.Access{
-			Role:    input.RoleButton,
-			Label:   text,
-			Actions: input.ActionPress,
-		}).
-		OnKeyDown(func(ev *ui.InputEvent) {
-			if armed && matchesShortcut(ev, 0, input.KeyEscape) {
-				s.disarm()
-				ev.StopPropagation()
-			}
-		}).
-		OnBlur(func() {
-			if s.armedKey == key {
-				s.disarm()
-			}
-		}).
-		OnClick(func(*ui.InputEvent) {
-			if s.armedKey == key {
-				s.disarm()
-				if action != nil {
-					action()
+			H(ui.Px(components.CompactButton.Height(scale))).PadXY(theme.Space08.DIPs(scale), 0).
+			Align(ui.AlignCenter, ui.AlignCenter).Justify(ui.AlignCenter).
+			Radius(metrics.Radius).Shrink(0).Cursor(input.CursorPointer).
+			Access(ui.Access{
+				Role:    input.RoleButton,
+				Label:   text,
+				Actions: input.ActionPress,
+			}).
+			OnKeyDown(func(ev *ui.InputEvent) {
+				if armed && matchesShortcut(ev, 0, input.KeyEscape) {
+					s.disarm()
+					ev.StopPropagation()
 				}
-				return
-			}
-			s.arm(key)
+			}).
+			OnBlur(func() {
+				if s.armedKey == key {
+					s.disarm()
+				}
+			}).
+			OnClick(func(*ui.InputEvent) {
+				if s.armedKey == key {
+					s.disarm()
+					if action != nil {
+						action()
+					}
+					return
+				}
+				s.arm(key)
+			})
+		amount, dangerInk := dangerTone(c, button, semantic, armed, false, animate,
+			semantic.GhostElement.Background, ui.Transparent())
+		// Both labels stand in one cell, so the button is as wide as the longer
+		// from the first and keeps its width as it turns: the turn crosses the
+		// labels in place, and nothing beside it moves.
+		ink := components.Blend(semantic.Text.Default, dangerInk, amount)
+		button.Body(func() {
+			ui.Grid(c).GridCols(ui.TrackAuto()).Body(func() {
+				for _, face := range [...]struct {
+					text    string
+					opacity float32
+					// The label going leaves before the one coming arrives, each
+					// shifting a little, so the two are never read over each other.
+					shift float32
+				}{
+					{label, 1 - min(1, amount/0.5), -amount},
+					{armedLabel, max(0, amount-0.5) / 0.5, 1 - amount},
+				} {
+					if face.text == "" {
+						continue
+					}
+					shown := components.CenteredLabel(c, face.text, theme.TextSmall, ink).
+						GridPlacement(1, 1, 1, 1).Opacity(face.opacity).
+						TranslateY(face.shift * 4 * scale / theme.DefaultUIFontSize)
+					if face.opacity < 0.01 {
+						shown.PassThrough()
+					}
+				}
+			})
 		})
-	amount, dangerInk := dangerTone(c, button, semantic, armed, false, animate,
-		semantic.GhostElement.Background, ui.Transparent)
-	// Both labels stand in one cell, so the button is as wide as the longer
-	// from the first and keeps its width as it turns: the turn crosses the
-	// labels in place, and nothing beside it moves.
-	ink := components.Blend(semantic.Text.Default, dangerInk, amount)
-	button.Body(func() {
-		ui.Grid(c).GridCols(ui.TrackAuto()).Body(func() {
-			for _, face := range [...]struct {
-				text    string
-				opacity float32
-				// The label going leaves before the one coming arrives, each
-				// shifting a little, so the two are never read over each other.
-				shift float32
-			}{
-				{label, 1 - min(1, amount/0.5), -amount},
-				{armedLabel, max(0, amount-0.5) / 0.5, 1 - amount},
-			} {
-				if face.text == "" {
-					continue
-				}
-				shown := components.CenteredLabel(c, face.text, theme.TextSmall, ink).
-					GridPlacement(1, 1, 1, 1).Opacity(face.opacity).
-					TranslateY(face.shift * 4 * scale / theme.DefaultUIFontSize)
-				if face.opacity < 0.01 {
-					shown.PassThrough()
-				}
-			}
-		})
-	})
 	})
 }
 

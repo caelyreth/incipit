@@ -4,7 +4,7 @@ import (
 	"math"
 	"time"
 
-	rtmotion "github.com/ekesti/etch/rt/motion"
+	rtmotion "github.com/ekesti/etch/motion"
 	"github.com/ekesti/etch/ui"
 )
 
@@ -209,23 +209,12 @@ func Jump[K comparable](c *ui.Ctx, key K, value float32) {
 // matching Incipit's hover/press color layer blends.
 func Blend(base, overlay ui.Color, amount float32) ui.Color {
 	amount = max(0, min(amount, 1))
-	unpremul := func(c ui.Color) (r, g, b, a float32) {
-		a = c.A
-		if a <= 1e-6 {
-			return 0, 0, 0, 0
-		}
-		if a >= 1 {
-			return max(0, min(1, c.R)), max(0, min(1, c.G)), max(0, min(1, c.B)), 1
-		}
-		inv := 1 / a
-		return max(0, min(1, c.R*inv)), max(0, min(1, c.G*inv)), max(0, min(1, c.B*inv)), a
-	}
-	br, bg, bb, ba := unpremul(base)
-	or, og, ob, oa := unpremul(overlay)
+	br, bg, bb, ba := base.RGBA()
+	or, og, ob, oa := overlay.RGBA()
 	overlayAlpha := oa * amount
 	outAlpha := overlayAlpha + ba*(1-overlayAlpha)
 	if outAlpha <= 0 {
-		return ui.Transparent
+		return ui.Transparent()
 	}
 	mix := func(a, b float32) float32 {
 		return max(0, min(1, (b*overlayAlpha+a*ba*(1-overlayAlpha))/outAlpha))

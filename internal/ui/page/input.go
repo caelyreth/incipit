@@ -7,7 +7,6 @@ import (
 	"github.com/caelyreth/incipit/internal/app/keymap"
 	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
-	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/sys/transfer"
 	"github.com/ekesti/etch/ui"
 )
@@ -62,15 +61,8 @@ func (el *Element) keyIntent(ev *ui.InputEvent) (vocab.Intent, bool) {
 		}
 		return nil, false
 	}
-	sev := input.SurfaceEvent{
-		Kind:        input.KeyPressed,
-		Key:         ev.Key,
-		PhysicalKey: ev.PhysicalKey,
-		Code:        ev.Code,
-		Mods:        ev.Mods,
-		Repeat:      ev.Repeat,
-		Text:        ev.Text,
-	}
+	sev := *ev
+	sev.Kind = ui.EventKeyDown
 	for _, chord := range keymap.EventChords(sev, keymap.PlatformCurrent) {
 		if in, ok := intent(chord); ok {
 			return in, true

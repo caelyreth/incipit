@@ -41,7 +41,7 @@ func (s *State) View(c *ui.Ctx) {
 					return
 				}
 				switch ev.Kind {
-				case input.PointerDown, input.PointerUp:
+				case ui.EventPointerDown, ui.EventPointerUp:
 					s.markDirty()
 				}
 			},
@@ -66,7 +66,7 @@ func (s *State) View(c *ui.Ctx) {
 	at := s.viewAt(c, root, w, animate)
 	root.Body(func() {
 		overlay.ProvideTooltipGroup(c, focus.HoverDelayOpts{OpenDelay: theme.TooltipDelay}, func() {
-			ui.Provide(c, ui.EnvFg, semantic.Text.Default, func() {
+			ui.Provide(c, ui.EnvFg(), semantic.Text.Default, func() {
 				components.Menus(c, semantic, s.Settings.DrawnMenus, func() {
 					hidden := at >= 0.999
 					room := fieldRoom{w - 2*s.laneRoom(), h, s.Settings.UIFontSize}

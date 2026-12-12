@@ -12,6 +12,7 @@ import (
 	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/ui"
 )
 
 // tableKind adapts internal/ui/page/table to internal/ui/page's objectKind contract.
@@ -68,7 +69,7 @@ func (tableKind) settle(el *Element, u *unitLayout, frame bool) bool {
 	return moving
 }
 
-func (tableKind) wheel(el *Element, u *unitLayout, x, y float32, ev input.SurfaceEvent, dx float32, at time.Time) bool {
+func (tableKind) wheel(el *Element, u *unitLayout, x, y float32, ev ui.InputEvent, dx float32, at time.Time) bool {
 	var k table.Kind
 	if !k.Wheel(el.tableHost(), el.tableUnit(u), x, y, ev, dx, at) {
 		return false
@@ -166,8 +167,8 @@ func (h tableHost) HotKey() table.ControlKey {
 	return toTableControlKey(h.el.hotKey)
 }
 func (h tableHost) Pointer() components.PtF { return h.el.pointer }
-func (h tableHost) PointerIn() bool    { return h.el.pointerIn }
-func (h tableHost) Viewport() text.Rect { return h.el.viewport }
+func (h tableHost) PointerIn() bool         { return h.el.pointerIn }
+func (h tableHost) Viewport() text.Rect     { return h.el.viewport }
 func (h tableHost) ToPage(x, y float32) (float32, float32) {
 	return h.el.toPage(x, y)
 }
@@ -351,7 +352,7 @@ type tableDragAdapter struct{ d table.Drag }
 func (a tableDragAdapter) key() controlKey                    { return fromTableControlKey(a.d.Key()) }
 func (a tableDragAdapter) move(x, y float32, at time.Time)    { a.d.Move(x, y, at) }
 func (a tableDragAdapter) finish(canceled bool, at time.Time) { a.d.Finish(canceled, at) }
-func (a tableDragAdapter) cursor() input.Cursor { return a.d.Cursor() }
+func (a tableDragAdapter) cursor() input.Cursor               { return a.d.Cursor() }
 func (a tableDragAdapter) ask(asks map[doc.ID]objectIn) {
 	if id, tin, ok := a.d.Ask(); ok {
 		in := askOf(asks, id)

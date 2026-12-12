@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/ui"
 )
 
 func TestNormalizeModifiersUsesPlatformPrimary(t *testing.T) {
@@ -57,11 +58,11 @@ func TestResolveEventPrefersLogicalAndFallsBackToPhysical(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	logical := input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyA, PhysicalKey: input.KeyS, Mods: input.ModSuper}
+	logical := ui.InputEvent{Kind: ui.EventKeyDown, Key: input.KeyA, PhysicalKey: input.KeyS, Mods: input.ModSuper}
 	if got, ok := ResolveEvent(keymap, logical, PlatformDarwin); !ok || got != NewPage {
 		t.Fatalf("logical lookup = %q,%v", got, ok)
 	}
-	physical := input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyUnknown, PhysicalKey: input.KeyS, Mods: input.ModSuper}
+	physical := ui.InputEvent{Kind: ui.EventKeyDown, Key: input.KeyUnknown, PhysicalKey: input.KeyS, Mods: input.ModSuper}
 	if got, ok := ResolveEvent(keymap, physical, PlatformDarwin); !ok || got != ClosePage {
 		t.Fatalf("physical lookup = %q,%v", got, ok)
 	}
@@ -79,10 +80,10 @@ func TestResolveEventPrefersLogicalAndFallsBackToPhysical(t *testing.T) {
 
 func TestNonKeyEventsProduceNoChords(t *testing.T) {
 	t.Parallel()
-	for _, kind := range []input.SurfaceEventKind{
-		input.KeyReleased, input.TextInput, input.TextComposition, input.PointerDown,
+	for _, kind := range []ui.EventKind{
+		ui.EventKeyUp, ui.EventTextInput, ui.EventPointerDown,
 	} {
-		event := input.SurfaceEvent{Kind: kind, Key: input.KeyRight}
+		event := ui.InputEvent{Kind: kind, Key: input.KeyRight}
 		if chords := EventChords(event, PlatformDarwin); len(chords) != 0 {
 			t.Fatalf("%v produced chords: %#v", kind, chords)
 		}

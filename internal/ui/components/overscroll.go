@@ -5,7 +5,6 @@ import (
 
 	"github.com/caelyreth/incipit/internal/ui/motion"
 	"github.com/caelyreth/incipit/internal/ui/theme"
-	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
 
@@ -65,7 +64,7 @@ func (s OverscrollStyle) Scroll(
 	wheel *motion.Wheel,
 	elastic *motion.Elastic,
 	position, delta, low, high, viewport, uiFontSize float32,
-	event input.SurfaceEvent,
+	event ui.InputEvent,
 ) float32 {
 	return s.ScrollAt(wheel, elastic, position, delta, low, high, viewport, uiFontSize, event, motion.EventTime(event.Timestamp))
 }
@@ -76,7 +75,7 @@ func (s OverscrollStyle) ScrollAt(
 	wheel *motion.Wheel,
 	elastic *motion.Elastic,
 	position, delta, low, high, viewport, uiFontSize float32,
-	event input.SurfaceEvent,
+	event ui.InputEvent,
 	now time.Time,
 ) float32 {
 	evTime := now
@@ -113,7 +112,7 @@ func (s OverscrollStyle) Step(
 // Handle takes edge input for one scroll surface with this style.
 func (s OverscrollStyle) Handle(
 	over *motion.Overscroll,
-	event input.SurfaceEvent,
+	event ui.InputEvent,
 	state *motion.ScrollState,
 	axis motion.Axis,
 	viewport, uiFontSize float32,
@@ -146,16 +145,8 @@ func BindOverscroll(
 ) ui.Handle {
 	return scroll.Input(ui.Input{
 		OnScroll: func(ev *ui.InputEvent) {
-			raw := input.SurfaceEvent{
-				Kind:        input.PointerScroll,
-				Timestamp:   ev.Timestamp,
-				Mods:        ev.Mods,
-				DX:          float64(ev.DX),
-				DY:          float64(ev.DY),
-				Precise:     ev.Precise,
-				Momentum:    ev.Momentum,
-				ScrollPhase: ev.ScrollPhase,
-			}
+			raw := *ev
+			raw.Kind = ui.EventPointerScroll
 			if style.Handle(over, raw, state, axis, viewport, uiFontSize) {
 				ev.PreventDefault()
 			}

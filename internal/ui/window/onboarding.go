@@ -162,7 +162,7 @@ func welcome(defaultRoot, userData string, lost *onboarding.Lost, opened func(*A
 	systheme.SetSource(themeSource(first))
 	settings := theme.DefaultSettings()
 	settings.Appearance = theme.Appearance(first)
-	view = ui.NewView(nil, state.View, ui.ViewOptions{})
+	view = ui.New(state.View)
 	window = etch.NewWindow(etch.WindowOptions{
 		Title:                locales.OnboardingTitle(),
 		Width:                onboardingWidth,

@@ -8,7 +8,6 @@ import (
 	"github.com/caelyreth/incipit/internal/ui/motion"
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
 
@@ -172,7 +171,7 @@ func (Kind) Settle(h Host, u *Unit, frame bool) bool {
 // Wheel scrolls a table wider than its room across by dx, by hand, with
 // the pointer over it: a notch of a mouse wheel glides it across, a
 // touchpad's precise gesture moves it as it comes.
-func (Kind) Wheel(h Host, u *Unit, x, y float32, ev input.SurfaceEvent, dx float32, at time.Time) bool {
+func (Kind) Wheel(h Host, u *Unit, x, y float32, ev ui.InputEvent, dx float32, at time.Time) bool {
 	t := u.Table
 	if t == nil || t.overflow <= 0 || y < u.Y || y >= u.Bottom() || x < u.X+u.Box.X || x >= u.X+u.Box.X+u.Box.W {
 		return false

@@ -39,7 +39,6 @@ type shellTester struct {
 	lastY float64
 	vpW   float64
 	vpH   float64
-	env   input.Env
 }
 
 func newShellTester(t testing.TB, build func(*ui.Ctx), w, h int) *shellTester {
@@ -49,7 +48,6 @@ func newShellTester(t testing.TB, build func(*ui.Ctx), w, h int) *shellTester {
 		rev: rev,
 		vpW: float64(w),
 		vpH: float64(h),
-		env: input.Env{Focused: true, Active: true},
 	}
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		_ = rev.Get(c)
@@ -65,8 +63,9 @@ func newShellTester(t testing.TB, build func(*ui.Ctx), w, h int) *shellTester {
 		t.Fatalf("uitest.NewTestView: %v", err)
 	}
 	st.tv = tv
-	tv.SetEnv(st.env, input.EnvFocused|input.EnvActive)
-	tv.Harness.SetAccessibility(true)
+	on := true
+	tv.OverrideEnv(uitest.EnvOverride{Focused: &on, Active: &on})
+	tv.SetAccessibility(true)
 	t.Cleanup(func() {
 		if st.tv != nil {
 			for _, w := range st.tv.DevWarnings() {
@@ -122,18 +121,22 @@ func (st *shellTester) SetSize(w, h int) {
 }
 
 func (st *shellTester) SetFocused(focused bool) {
-	st.env.Focused = focused
-	st.tv.SetEnv(st.env, input.EnvFocused)
+	st.tv.OverrideEnv(uitest.EnvOverride{Focused: &focused})
 }
 
-func (st *shellTester) SetTitleBar(tb input.TitleBar) {
-	st.env.TitleBar = tb
-	st.tv.SetEnv(st.env, input.EnvTitleBar)
+func (st *shellTester) SetTitleBar(tb ui.TitleBar) {
+	st.tv.OverrideEnv(uitest.EnvOverride{TitleBar: &tb})
 }
 
-func (st *shellTester) SetPreferences(prefs input.Preferences) {
-	st.env.Preferences = prefs
-	st.tv.SetEnv(st.env, input.EnvPreferences)
+func (st *shellTester) SetPreferences(prefs ui.EnvPreferences) {
+	rm := prefs.ReduceMotion
+	hc := prefs.HighContrast
+	ts := prefs.TextScale
+	ov := uitest.EnvOverride{ReduceMotion: &rm, HighContrast: &hc}
+	if ts > 0 {
+		ov.TextScale = &ts
+	}
+	st.tv.OverrideEnv(ov)
 }
 
 func (st *shellTester) Move(x, y float32) {
@@ -143,14 +146,14 @@ func (st *shellTester) Move(x, y float32) {
 
 func (st *shellTester) Press(x, y float32) {
 	st.lastX, st.lastY = float64(x), float64(y)
-	st.tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: float64(x), Y: float64(y), Timestamp: st.ts})
-	st.tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: float64(x), Y: float64(y), Button: 0, Clicks: 1, Timestamp: st.ts})
+	st.tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: float64(x), Y: float64(y), Timestamp: st.ts})
+	st.tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: float64(x), Y: float64(y), Button: 0, Clicks: 1, Timestamp: st.ts})
 }
 
 func (st *shellTester) Release(x, y float32) {
 	st.lastX, st.lastY = float64(x), float64(y)
-	st.tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: float64(x), Y: float64(y), Buttons: 1, Timestamp: st.ts})
-	st.tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: float64(x), Y: float64(y), Button: 0, Clicks: 1, Timestamp: st.ts})
+	st.tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: float64(x), Y: float64(y), Buttons: 1, Timestamp: st.ts})
+	st.tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: float64(x), Y: float64(y), Button: 0, Clicks: 1, Timestamp: st.ts})
 }
 
 func (st *shellTester) ClickAt(x, y float32, mods ...input.Modifiers) {
@@ -159,9 +162,9 @@ func (st *shellTester) ClickAt(x, y float32, mods ...input.Modifiers) {
 		m |= mod
 	}
 	st.lastX, st.lastY = float64(x), float64(y)
-	st.tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: float64(x), Y: float64(y), Mods: m, Timestamp: st.ts})
-	st.tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: float64(x), Y: float64(y), Button: 0, Clicks: 1, Mods: m, Timestamp: st.ts})
-	st.tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: float64(x), Y: float64(y), Button: 0, Clicks: 1, Mods: m, Timestamp: st.ts})
+	st.tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: float64(x), Y: float64(y), Mods: m, Timestamp: st.ts})
+	st.tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: float64(x), Y: float64(y), Button: 0, Clicks: 1, Mods: m, Timestamp: st.ts})
+	st.tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: float64(x), Y: float64(y), Button: 0, Clicks: 1, Mods: m, Timestamp: st.ts})
 }
 
 func (st *shellTester) RightClickAt(x, y float32) {
@@ -171,16 +174,16 @@ func (st *shellTester) RightClickAt(x, y float32) {
 
 func (st *shellTester) Scroll(x, y, dx, dy float32) {
 	st.lastX, st.lastY = float64(x), float64(y)
-	st.tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: float64(x), Y: float64(y), Timestamp: st.ts})
-	st.tv.SendEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: float64(x), Y: float64(y), DX: float64(dx), DY: float64(dy), Precise: true, Timestamp: st.ts})
+	st.tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: float64(x), Y: float64(y), Timestamp: st.ts})
+	st.tv.SendEvent(uitest.Event{Kind: uitest.PointerScroll, X: float64(x), Y: float64(y), DX: float64(dx), DY: float64(dy), Precise: true, Timestamp: st.ts})
 	st.tv.StepFrame(16 * time.Millisecond)
 	st.ts += 16 * time.Millisecond
 }
 
 func (st *shellTester) Wheel(x, y, dx, dy float32) {
 	st.lastX, st.lastY = float64(x), float64(y)
-	st.tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: float64(x), Y: float64(y), Timestamp: st.ts})
-	st.tv.SendEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: float64(x), Y: float64(y), DX: float64(dx), DY: float64(dy), Precise: false, Timestamp: st.ts})
+	st.tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: float64(x), Y: float64(y), Timestamp: st.ts})
+	st.tv.SendEvent(uitest.Event{Kind: uitest.PointerScroll, X: float64(x), Y: float64(y), DX: float64(dx), DY: float64(dy), Precise: false, Timestamp: st.ts})
 }
 
 func (st *shellTester) Key(mods input.Modifiers, key input.Key) {
@@ -192,11 +195,11 @@ func (st *shellTester) Type(s string) {
 }
 
 func (st *shellTester) TypeKey(mods input.Modifiers, key input.Key, s string) {
-	st.tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: key, Mods: mods, Text: s, Timestamp: st.ts})
+	st.tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: key, Mods: mods, Text: s, Timestamp: st.ts})
 	if s != "" && mods&(input.ModCtrl|input.ModSuper|input.ModAlt) == 0 {
-		st.tv.SendEvent(input.SurfaceEvent{Kind: input.TextInput, Text: s, Timestamp: st.ts})
+		st.tv.SendEvent(uitest.Event{Kind: uitest.TextInput, Text: s, Timestamp: st.ts})
 	}
-	st.tv.SendEvent(input.SurfaceEvent{Kind: input.KeyReleased, Key: key, Mods: mods, Timestamp: st.ts})
+	st.tv.SendEvent(uitest.Event{Kind: uitest.KeyReleased, Key: key, Mods: mods, Timestamp: st.ts})
 	st.tv.StepFrame(16 * time.Millisecond)
 	st.ts += 16 * time.Millisecond
 }
@@ -303,7 +306,7 @@ func (st *shellTester) Texts() []string {
 		add(n.Text)
 		add(n.Label)
 	}
-	for _, info := range st.tv.View.Dev().TreeSnapshot() {
+	for _, info := range st.tv.View().Dev().TreeSnapshot() {
 		add(info.Text)
 		add(info.Label)
 	}
@@ -419,7 +422,7 @@ func (st *shellTester) CloseMenu() {
 }
 
 func (st *shellTester) Image() image.Image {
-	return st.tv.Snapshot()
+	return st.tv.Screenshot()
 }
 
 // openState is the shell with a sheet open, the window on the desk.
@@ -438,13 +441,12 @@ func settle(tester *shellTester) {
 	for range 120 {
 		tester.tv.StepFrame(16 * time.Millisecond)
 		tester.ts += 16 * time.Millisecond
-		audit := tester.tv.View.Dev().AuditIdle()
-		bank := tester.tv.Harness.Surface.ChannelBank()
-		hasShortTimer := audit.ActiveTimers > 0 && timerTicks < 35
+		st := tester.tv.IdleStatus()
+		hasShortTimer := st.ActiveTimers > 0 && timerTicks < 35
 		if hasShortTimer {
 			timerTicks++
 		}
-		if !tester.FramePending() && audit.ActiveChannels == 0 && bank.ActiveHoverLeases == 0 && audit.ActiveTasks == 0 && !hasShortTimer {
+		if !tester.FramePending() && st.ActiveChannels == 0 && st.ActiveHoverLeases == 0 && st.ActiveTasks == 0 && !hasShortTimer {
 			idle++
 			if idle >= 2 {
 				return

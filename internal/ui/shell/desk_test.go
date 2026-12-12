@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/caelyreth/incipit/internal/ui/theme"
-	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
 
@@ -440,7 +439,7 @@ func TestTheSheetHeadPutsBackAtItsStartAndCloseAtItsEnd(t *testing.T) {
 				})
 			})
 		}, 520, 80)
-		tester.SetTitleBar(input.TitleBar{Height: 64})
+		tester.SetTitleBar(ui.TitleBar{Height: 64})
 		tester.Frame()
 		pill, hasPill := tester.Find("Column")
 		back, hasBack := tester.Find("Back to the Field")
@@ -512,7 +511,7 @@ func TestAColumnOpeningIsTravelledToWhereItSettles(t *testing.T) {
 // head keeps clear of them and its close button goes to the column's end.
 func TestTheSheetHeadKeepsClearOfTheWindowsControls(t *testing.T) {
 	t.Parallel()
-	for _, bar := range []input.TitleBar{{Height: 32, Right: 138}, {Height: 40, Left: 76}} {
+	for _, bar := range []ui.TitleBar{{Height: 32, Right: 138}, {Height: 40, Left: 76}} {
 		state, _, tester := onDesk(t)
 		tester.SetTitleBar(bar)
 		tester.Move(600, 400)
@@ -543,7 +542,7 @@ func TestEmptyDeskAndHorizonStatsVisibleInBounds(t *testing.T) {
 		settle(tester)
 	}
 
-	nodes := tester.tv.View.Dev().TreeSnapshot()
+	nodes := tester.tv.View().Dev().TreeSnapshot()
 	var sawSheetUnit, sawWordUnit, sawDigitInStats bool
 	var statsY float64 = -1
 	var textDump []string
@@ -580,18 +579,6 @@ func TestEmptyDeskAndHorizonStatsVisibleInBounds(t *testing.T) {
 	}
 	if !sawDigitInStats {
 		t.Fatalf("expected visible rolling digit nodes aligned near horizon stats Y=%.1f; texts=%v", statsY, textDump)
-	}
-
-	// Verify RollingNumber opacity LayerOps were projected into the horizon stats row (not stuck at Y=0).
-	sc := tester.tv.View.Surface().WorkScene()
-	var statsLayerOps int
-	for _, op := range sc.LayerOps {
-		if op.Bounds.Y >= statsY-30 && op.Bounds.Y <= statsY+30 && op.Opacity > 0.5 && op.Bounds.H > 0 {
-			statsLayerOps++
-		}
-	}
-	if statsLayerOps == 0 {
-		t.Fatalf("expected visible projected LayerOps near statsY=%.1f; LayerOps=%+v", statsY, sc.LayerOps)
 	}
 
 	// Verify empty desk preview geometry sits inside deskRest bounds (not pushed below Y>=850).

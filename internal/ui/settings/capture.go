@@ -131,10 +131,8 @@ func (s *State) captureLine(c *ui.Ctx, semantic theme.Theme, line captureLine) {
 						slot.canceling = true
 						cur.Clear()
 					default:
-						raw := input.SurfaceEvent{
-							Kind: ev.Kind, Key: ev.Key, PhysicalKey: ev.PhysicalKey,
-							Code: ev.Code, Mods: ev.Mods, Repeat: ev.Repeat, Text: ev.Text,
-						}
+						raw := *ev
+						raw.Kind = ui.EventKeyDown
 						if chords := keymap.EventChords(raw, keymap.PlatformCurrent); len(chords) > 0 && cur.Chosen != nil {
 							cur.Chosen(chords[0])
 						}

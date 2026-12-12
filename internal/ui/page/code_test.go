@@ -12,7 +12,6 @@ import (
 	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 	"github.com/caelyreth/incipit/internal/ui/theme"
-	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
 
@@ -226,7 +225,7 @@ func TestADoubleClickInAFenceSelectsItsRun(t *testing.T) {
 	at := time.Unix(1000, 0)
 	doubleClick := func(x, y float32) doc.Selection {
 		for clicks := 1; clicks <= 2; clicks++ {
-			for _, kind := range []input.SurfaceEventKind{input.PointerDown, input.PointerUp} {
+			for _, kind := range []ui.EventKind{ui.EventPointerDown, ui.EventPointerUp} {
 				at = at.Add(time.Millisecond)
 				sendPointer(el, kind, 0, x, y, clicks, 0, at)
 			}
@@ -362,8 +361,8 @@ func TestDragSelectionPastCodeBlockEdgeScrollsAcross(t *testing.T) {
 	xStart := el.column + u.x + u.view.X + 220
 	xPastLeft := el.column + u.x + u.view.X - 60
 
-	sendPointer(el, input.PointerDown, 0, xStart, yLine2, 1, 0, tt.Now())
-	sendPointer(el, input.PointerMove, 0, xPastLeft, yLine2, 0, 0, tt.Now())
+	sendPointer(el, ui.EventPointerDown, 0, xStart, yLine2, 1, 0, tt.Now())
+	sendPointer(el, ui.EventPointerMove, 0, xPastLeft, yLine2, 0, 0, tt.Now())
 	tt.Frame()
 	for range 80 {
 		tt.Advance(20 * time.Millisecond)
@@ -380,7 +379,7 @@ func TestDragSelectionPastCodeBlockEdgeScrollsAcross(t *testing.T) {
 	}
 	// Dragging past the right edge while still held scrolls back right.
 	xPastRight := el.column + u.x + u.view.X + u.view.W + 60
-	sendPointer(el, input.PointerMove, 0, xPastRight, yLine2, 0, 0, tt.Now())
+	sendPointer(el, ui.EventPointerMove, 0, xPastRight, yLine2, 0, 0, tt.Now())
 	tt.Frame()
 	for range 80 {
 		tt.Advance(20 * time.Millisecond)
@@ -388,7 +387,7 @@ func TestDragSelectionPastCodeBlockEdgeScrollsAcross(t *testing.T) {
 	if got := el.codeScroll(code(), false).X; got <= 0 {
 		t.Fatalf("after dragging past right edge, code scroll = %v, want > 0", got)
 	}
-	sendPointer(el, input.PointerUp, 0, xPastRight, yLine2, 1, 0, tt.Now())
+	sendPointer(el, ui.EventPointerUp, 0, xPastRight, yLine2, 1, 0, tt.Now())
 	tt.Frame()
 	tt.Advance(time.Second)
 	if sel := el.Editor.Selection(); sel.IsCollapsed() || sel.Head.Pos.Offset <= sel.Anchor.Pos.Offset {
@@ -412,8 +411,8 @@ func TestDragOntoShorterLineRevealsHeadAcross(t *testing.T) {
 	rEnd := s.caretRect(s.u16Of(len(longLine)-5, 0))
 	clickX, clickY := el.column+ox+rEnd.X, el.Top+oy+rEnd.Y+rEnd.H/2
 	scrolledBeforeClick := sc.X
-	sendPointer(el, input.PointerDown, 0, clickX, clickY, 1, 0, tt.Now())
-	sendPointer(el, input.PointerUp, 0, clickX, clickY, 1, 0, tt.Now())
+	sendPointer(el, ui.EventPointerDown, 0, clickX, clickY, 1, 0, tt.Now())
+	sendPointer(el, ui.EventPointerUp, 0, clickX, clickY, 1, 0, tt.Now())
 	tt.Frame()
 	tt.Advance(time.Second)
 	if got := el.codeScroll(code(), false).X; got != scrolledBeforeClick {
@@ -425,9 +424,9 @@ func TestDragOntoShorterLineRevealsHeadAcross(t *testing.T) {
 	line1 := s.layout.Lines()[0]
 	yLine1 := el.Top + u.y + s.y + line1.Rect.Y + line1.Rect.H/2
 	xInView := el.column + u.x + u.view.X + 80
-	sendPointer(el, input.PointerDown, 0, xInView, clickY, 1, 0, tt.Now())
-	sendPointer(el, input.PointerMove, 0, xInView, yLine1, 0, 0, tt.Now())
-	sendPointer(el, input.PointerUp, 0, xInView, yLine1, 1, 0, tt.Now())
+	sendPointer(el, ui.EventPointerDown, 0, xInView, clickY, 1, 0, tt.Now())
+	sendPointer(el, ui.EventPointerMove, 0, xInView, yLine1, 0, 0, tt.Now())
+	sendPointer(el, ui.EventPointerUp, 0, xInView, yLine1, 1, 0, tt.Now())
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()

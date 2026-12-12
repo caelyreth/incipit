@@ -199,8 +199,8 @@ func TestIncipitFlyoutMenuPresentationAndSubmenuPad(t *testing.T) {
 	}
 
 	// Hover the "More" submenu item inside the root flyout to open child flyout.
-	root.DispatchEvent(sysinput.SurfaceEvent{
-		Kind: sysinput.PointerMove,
+	root.DispatchEvent(uitest.Event{
+		Kind: uitest.PointerMove,
 		X:    moreBounds.X + moreBounds.W/2,
 		Y:    moreBounds.Y + moreBounds.H/2,
 	})
@@ -309,7 +309,7 @@ func TestIncipitMenuContainerMaterialAndShadowModes(t *testing.T) {
 		}
 		defer tv.Close()
 		tv.StepFrame(0)
-		img := tv.Snapshot()
+		img := tv.Screenshot()
 		return img.NRGBAAt(60, 40).R, img.NRGBAAt(60, 96).R
 	}
 
@@ -403,7 +403,7 @@ func TestIncipitMenuColumnAlignmentAndPalette(t *testing.T) {
 	// All item label text nodes (Text!="") must share the exact same X
 	// when marks + icons columns are present.
 	textX := map[string]float64{}
-	for _, n := range tv.View.Dev().TreeSnapshot() {
+	for _, n := range tv.View().Dev().TreeSnapshot() {
 		if n.Text != "" {
 			textX[n.Text] = n.Bounds.X
 		}
@@ -582,7 +582,7 @@ func TestIncipitMenuNearBoundaryFullWidthAndNoShortcutOverlap(t *testing.T) {
 	}
 
 	// Verify every label and shortcut has positive width and never overlaps.
-	snap := tv.View.Dev().TreeSnapshot()
+	snap := tv.View().Dev().TreeSnapshot()
 	byText := map[string]geom.RectF{}
 	for _, n := range snap {
 		if n.Kind == "Text" && n.Label != "" {

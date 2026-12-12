@@ -23,14 +23,21 @@ import (
 	_ "golang.org/x/image/webp"
 )
 
+// ImageStore is the GPU or print image registry used to upload and release
+// decoded figure bitmaps. *ui.Ctx satisfies it directly.
+type ImageStore interface {
+	UploadImage(w, h int, rgba []byte) (gpu.ImageHandle, bool)
+	DeleteImage(h gpu.ImageHandle) bool
+}
+
 // DecodedImage holds premultiplied RGBA8 pixels for a decoded figure image and
-// tracks its GPU ImageCache handles across any ImageCaches that draw it.
+// tracks its handles across any ImageStores that draw it.
 type DecodedImage struct {
 	W, H int
 	RGBA []byte
 
 	mu      sync.Mutex
-	handles map[*gpu.ImageCache]gpu.ImageHandle
+	handles map[ImageStore]gpu.ImageHandle
 }
 
 // Size reports the decoded pixel dimensions.
@@ -41,26 +48,26 @@ func (d *DecodedImage) Size() (int, int) {
 	return d.W, d.H
 }
 
-func (d *DecodedImage) HandleFor(cache *gpu.ImageCache) (gpu.ImageHandle, bool) {
-	if d == nil || cache == nil || d.W <= 0 || d.H <= 0 || len(d.RGBA) < d.W*d.H*4 {
+func (d *DecodedImage) HandleFor(store ImageStore) (gpu.ImageHandle, bool) {
+	if d == nil || store == nil || d.W <= 0 || d.H <= 0 || len(d.RGBA) < d.W*d.H*4 {
 		return gpu.ImageHandle{}, false
 	}
 	d.mu.Lock()
-	if h, ok := d.handles[cache]; ok && cache.Has(h.ID, h.Generation) {
+	if h, ok := d.handles[store]; ok && h.Valid() {
 		d.mu.Unlock()
 		return h, true
 	}
 	d.mu.Unlock()
 
-	h, ok := cache.AllocPinned(d.W, d.H, d.W*4, gpu.FormatRGBA8Premul, d.RGBA)
+	h, ok := store.UploadImage(d.W, d.H, d.RGBA)
 	if !ok {
 		return gpu.ImageHandle{}, false
 	}
 	d.mu.Lock()
 	if d.handles == nil {
-		d.handles = map[*gpu.ImageCache]gpu.ImageHandle{}
+		d.handles = map[ImageStore]gpu.ImageHandle{}
 	}
-	d.handles[cache] = h
+	d.handles[store] = h
 	d.mu.Unlock()
 	return h, true
 }
@@ -73,9 +80,9 @@ func (d *DecodedImage) release() {
 	handles := d.handles
 	d.handles = nil
 	d.mu.Unlock()
-	for cache, h := range handles {
-		if cache != nil && h.ID != 0 {
-			cache.UnpinAndRemove(h)
+	for store, h := range handles {
+		if store != nil && h.Valid() {
+			store.DeleteImage(h)
 		}
 	}
 }

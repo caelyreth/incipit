@@ -5,10 +5,8 @@ import (
 
 	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/ui/components"
-	"unsafe"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/svg"
 	"github.com/ekesti/etch/ui"
 )
 
@@ -99,22 +97,35 @@ func TestFormulaSharesBakedPathsAndUpdatesInkColor(t *testing.T) {
 	}
 	drawA := cachedFormulaDrawing(boxA)
 	drawB := cachedFormulaDrawing(boxB)
-	seenA := make(map[*svg.PathCmd]struct{})
+	seenA := make(map[uint64]struct{})
 	for _, op := range drawA.ops {
 		if !op.rule && !op.baked.Empty() {
-			seenA[unsafe.SliceData(op.baked.Cmds)] = struct{}{}
+			seenA[op.baked.Hash()] = struct{}{}
 		}
 	}
 	shared := 0
 	for _, op := range drawB.ops {
 		if !op.rule && !op.baked.Empty() {
-			if _, ok := seenA[unsafe.SliceData(op.baked.Cmds)]; ok {
+			if _, ok := seenA[op.baked.Hash()]; ok {
 				shared++
 			}
 		}
 	}
 	if shared == 0 {
-		t.Fatalf("expected distinct formulas with matching glyph sizes to share baked path slices")
+		t.Fatalf("expected distinct formulas with matching glyph sizes to share baked paths")
+	}
+	formulaGlyphCache.Lock()
+	cached := 0
+	for _, bucket := range formulaGlyphCache.entries {
+		for _, entry := range bucket {
+			if _, ok := seenA[entry.baked.Hash()]; ok {
+				cached++
+			}
+		}
+	}
+	formulaGlyphCache.Unlock()
+	if cached < shared {
+		t.Fatalf("expected formulaGlyphCache to retain shared baked paths (cached=%d, shared=%d)", cached, shared)
 	}
 
 	renderWithInk := func(ink ui.Color) (hasRed, hasGreen int) {

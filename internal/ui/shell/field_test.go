@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/caelyreth/incipit/locales"
-	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/ui"
 )
 
 // The window opens on the field, the sheets open waiting on the desk past
@@ -421,7 +421,7 @@ func TestHomeButtonClearsFiltersAndRecentersPill(t *testing.T) {
 	library.rev++
 	state.ShowField()
 	tester := newShellTester(t, state.View, 1260, 850)
-	tester.SetTitleBar(input.TitleBar{Height: 40, Left: 76})
+	tester.SetTitleBar(ui.TitleBar{Height: 40, Left: 76})
 	settle(tester)
 
 	settings, ok := tester.Find("Show settings")
@@ -444,12 +444,12 @@ func TestHomeButtonClearsFiltersAndRecentersPill(t *testing.T) {
 
 	// With no traffic lights over the lane, as on Windows and Linux, Home
 	// stands at the lane's top, as far in as it stands from the side.
-	tester.SetTitleBar(input.TitleBar{Height: 32, Right: 138})
+	tester.SetTitleBar(ui.TitleBar{Height: 32, Right: 138})
 	settle(tester)
 	if bare, _ := tester.Find("Home"); abs(bare.Y-bare.X) > 0.5 {
 		t.Fatalf("Home button %v should stand at the lane's top, as far in as from the side.", bare)
 	}
-	tester.SetTitleBar(input.TitleBar{Height: 40, Left: 76})
+	tester.SetTitleBar(ui.TitleBar{Height: 40, Left: 76})
 	settle(tester)
 
 	pillRest, ok := tester.Find("Search")

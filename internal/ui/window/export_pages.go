@@ -8,6 +8,7 @@ import (
 	"github.com/caelyreth/incipit/internal/app/export"
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/ui/components"
+	"github.com/caelyreth/incipit/internal/ui/page"
 	"github.com/caelyreth/incipit/internal/ui/pdf"
 	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/caelyreth/incipit/locales"
@@ -33,13 +34,13 @@ const (
 	exportPageWidth = 640
 )
 
-// pageBitmap wraps a rasterized *image.RGBA page for upload into GPU ImageCaches.
+// pageBitmap wraps a rasterized *image.RGBA page for upload into GPU image stores.
 type pageBitmap struct {
 	w, h int
 	pix  []byte
 
 	mu      sync.Mutex
-	handles map[*gpu.ImageCache]gpu.ImageHandle
+	handles map[page.ImageStore]gpu.ImageHandle
 }
 
 func newPageBitmap(img *image.RGBA) *pageBitmap {
@@ -64,26 +65,26 @@ func newPageBitmap(img *image.RGBA) *pageBitmap {
 	return &pageBitmap{w: w, h: h, pix: pix}
 }
 
-func (b *pageBitmap) handleFor(cache *gpu.ImageCache) (gpu.ImageHandle, bool) {
-	if b == nil || cache == nil || b.w <= 0 || b.h <= 0 || len(b.pix) < b.w*b.h*4 {
+func (b *pageBitmap) handleFor(store page.ImageStore) (gpu.ImageHandle, bool) {
+	if b == nil || store == nil || b.w <= 0 || b.h <= 0 || len(b.pix) < b.w*b.h*4 {
 		return gpu.ImageHandle{}, false
 	}
 	b.mu.Lock()
-	if h, ok := b.handles[cache]; ok && cache.Has(h.ID, h.Generation) {
+	if h, ok := b.handles[store]; ok && h.Valid() {
 		b.mu.Unlock()
 		return h, true
 	}
 	b.mu.Unlock()
 
-	h, ok := cache.AllocPinned(b.w, b.h, b.w*4, gpu.FormatRGBA8Premul, b.pix)
+	h, ok := store.UploadImage(b.w, b.h, b.pix)
 	if !ok {
 		return gpu.ImageHandle{}, false
 	}
 	b.mu.Lock()
 	if b.handles == nil {
-		b.handles = map[*gpu.ImageCache]gpu.ImageHandle{}
+		b.handles = map[page.ImageStore]gpu.ImageHandle{}
 	}
-	b.handles[cache] = h
+	b.handles[store] = h
 	b.mu.Unlock()
 	return h, true
 }
@@ -96,9 +97,9 @@ func (b *pageBitmap) release() {
 	handles := b.handles
 	b.handles = nil
 	b.mu.Unlock()
-	for cache, h := range handles {
-		if cache != nil && h.ID != 0 {
-			cache.UnpinAndRemove(h)
+	for store, h := range handles {
+		if store != nil && h.Valid() {
+			store.DeleteImage(h)
 		}
 	}
 }
@@ -346,10 +347,8 @@ func (a *AppState) previewPages(c *ui.Ctx, semantic theme.Theme, m exportMetrics
 										return
 									}
 									if b := pages.page(i, int(float32(r.W)*p.Scale()+0.5)); b != nil {
-										if res := p.Resources(); res.Images != nil {
-											if img, ok := b.handleFor(res.Images); ok {
-												p.DrawImage(r, img, geom.RectF{W: 1, H: 1}, ui.RGBA(1, 1, 1, 1), radius)
-											}
+										if img, ok := b.handleFor(c); ok {
+											p.DrawImage(r, img, geom.RectF{W: 1, H: 1}, ui.RGBA(1, 1, 1, 1), radius)
 										}
 									}
 									if dark {

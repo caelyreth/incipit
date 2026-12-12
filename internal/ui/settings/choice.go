@@ -44,7 +44,7 @@ func (s *State) choiceView(c *ui.Ctx, semantic theme.Theme, o choiceOption) {
 				}
 				hovered := ui.Use(c, func() *bool { return new(bool) })
 				focused := ui.Use(c, func() *ui.State[bool] { return ui.NewState(false) })
-				bdrCol := ui.Transparent
+				bdrCol := ui.Transparent()
 				if focused.Get(c) {
 					bdrCol = semantic.Border.Focused
 				}
@@ -57,7 +57,7 @@ func (s *State) choiceView(c *ui.Ctx, semantic theme.Theme, o choiceOption) {
 						Label:   o.label,
 						States:  states,
 						Actions: input.ActionPress,
-						OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+						OnAction: func(kind input.AccessActionKind, _ input.AccessActionEvent) bool {
 							if kind == input.AccessPress {
 								activate()
 								return true

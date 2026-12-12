@@ -89,7 +89,7 @@ func (a *AppState) Export(id string) {
 	}
 	if a.exportPage.Width <= 0 && a.running {
 		// The region is the system's, known once the app runs.
-		a.exportPage = pdf.PaperFor(locale.Region().Locale)
+		a.exportPage = pdf.PaperFor(locale.CurrentRegion().Locale)
 	}
 	a.exporting = job
 	a.openExportWindow()
@@ -426,7 +426,7 @@ func isDir(path string) bool {
 func (a *AppState) openExportWindow() {
 	scale := a.Shell.Settings.UIFontSize / theme.DefaultUIFontSize
 	a.exporting.pictures = &page.Pictures{Read: a.readPicture, MaxSide: exportPreviewSide, Wake: a.invalidateExport}
-	view := ui.NewView(nil, a.exportView, ui.ViewOptions{})
+	view := ui.New(a.exportView)
 	window := etch.NewWindow(etch.WindowOptions{
 		Title:           locales.ExportTitle(a.exporting.name),
 		Width:           int(880 * scale),

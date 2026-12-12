@@ -123,15 +123,12 @@ func channelsOf(theme Theme) []float32 {
 	colors := colorsOf(&theme)
 	values := make([]float32, 0, 4*len(colors))
 	for _, color := range colors {
-		if color.A <= 1e-6 {
+		r, g, b, a := color.RGBA()
+		if a <= 1e-6 {
 			values = append(values, 0, 0, 0, 0)
 			continue
 		}
-		inv := float32(1)
-		if color.A < 1 {
-			inv = 1 / color.A
-		}
-		values = append(values, color.R*inv*255, color.G*inv*255, color.B*inv*255, color.A*255)
+		values = append(values, r*255, g*255, b*255, a*255)
 	}
 	return values
 }

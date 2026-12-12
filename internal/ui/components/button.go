@@ -7,7 +7,7 @@ import (
 	"github.com/ekesti/etch/gfx/svg"
 	"github.com/ekesti/etch/kit/control"
 	"github.com/ekesti/etch/kit/nav"
-	rtmotion "github.com/ekesti/etch/rt/motion"
+	rtmotion "github.com/ekesti/etch/motion"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -125,7 +125,7 @@ func buttonKeycap(semantic theme.Theme, scale float32, style ButtonStyle, select
 	unit := scale / theme.DefaultUIFontSize
 	k.Height, k.Radius, k.PadX = 18*unit, 4*unit, theme.Space04.DIPs(scale)
 	label := buttonTextColor(semantic, style, selected)
-	k.Face, k.Border, k.Ink = ui.Transparent, label.ScaleAlpha(0.28), label.ScaleAlpha(0.72)
+	k.Face, k.Border, k.Ink = ui.Transparent(), label.ScaleAlpha(0.28), label.ScaleAlpha(0.72)
 	return k
 }
 
@@ -273,7 +273,7 @@ func buttonElement(
 			}).PreserveFocus()
 		}
 		if tb != nil {
-			btn = tb.Item(c, btn, options.disabled)
+			btn = tb.Item(btn, options.disabled)
 		} else {
 			btn = btn.Focusable()
 		}
@@ -326,7 +326,7 @@ func buttonElement(
 		}
 		btn.Body(func() {
 			if options.shortcut.Key != 0 && !options.disabled && options.action != nil {
-				ui.OnShortcut(c, options.shortcut.Key, options.shortcut.Mods, options.action)
+				ui.OnWindowShortcut(c, options.shortcut.Key, options.shortcut.Mods, options.action, ui.ShortcutOpts{AllowInTextInput: true})
 			}
 			if options.children != nil {
 				options.children()
@@ -347,17 +347,17 @@ func buttonColors(
 	selected bool,
 ) (rest, hover, border ui.Color) {
 	if style == PrimaryButton || selected && style != DestructiveButton {
-		return semantic.Surface.Inverse, semantic.Text.Default, ui.Transparent
+		return semantic.Surface.Inverse, semantic.Text.Default, ui.Transparent()
 	}
 	switch style {
 	case DestructiveButton:
-		return semantic.Status.Danger.Foreground, semantic.Status.Danger.Foreground, ui.Transparent
+		return semantic.Status.Danger.Foreground, semantic.Status.Danger.Foreground, ui.Transparent()
 	case SubtleButton:
-		return semantic.GhostElement.Background, semantic.GhostElement.Hover, ui.Transparent
+		return semantic.GhostElement.Background, semantic.GhostElement.Hover, ui.Transparent()
 	case OutlinedButton:
 		return semantic.GhostElement.Background, semantic.GhostElement.Hover, semantic.Border.Variant
 	case WarningButton:
-		return semantic.GhostElement.Background, semantic.Status.Warning.Background, ui.Transparent
+		return semantic.GhostElement.Background, semantic.Status.Warning.Background, ui.Transparent()
 	default:
 		return semantic.Element.Background, semantic.Element.Hover, semantic.Border.Default
 	}

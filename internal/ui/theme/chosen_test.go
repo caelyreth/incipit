@@ -17,14 +17,11 @@ func contrast(a, b ui.Color) float64 {
 			}
 			return math.Pow((x+0.055)/1.055, 2.4)
 		}
-		if c.A <= 1e-6 {
+		r, g, b, a := c.RGBA()
+		if a <= 1e-6 {
 			return 0
 		}
-		inv := float32(1)
-		if c.A < 1 {
-			inv = 1 / c.A
-		}
-		return 0.2126*channel(c.R*inv) + 0.7152*channel(c.G*inv) + 0.0722*channel(c.B*inv)
+		return 0.2126*channel(r) + 0.7152*channel(g) + 0.0722*channel(b)
 	}
 	la, lb := luminance(a), luminance(b)
 	return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)

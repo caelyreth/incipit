@@ -92,7 +92,7 @@ func (a *AppState) exportView(c *ui.Ctx) {
 					animate := components.MotionEnabled(c, a.Shell.Appearance.Motion)
 					a.exportHeader(c, semantic, m, job)
 					ui.Row(c).W(ui.Pct(1)).H(ui.Flex(1)).MinH(ui.Px(0)).Gap(m.gap).Align(ui.AlignStart, ui.AlignStretch).Body(func() {
-						ui.Col(c).W(ui.Px(320*m.k)).H(ui.Pct(1)).Shrink(0).MinH(ui.Px(0)).Gap(m.gap).Body(func() {
+						ui.Col(c).W(ui.Px(320 * m.k)).H(ui.Pct(1)).Shrink(0).MinH(ui.Px(0)).Gap(m.gap).Body(func() {
 							a.exportFiles(c, semantic, m, job, animate)
 							a.exportOptions(c, semantic, m, job, animate)
 						})
@@ -107,7 +107,7 @@ func (a *AppState) exportView(c *ui.Ctx) {
 // exportKey answers the window's keys: Escape cancels, Return exports,
 // and the arrows move the preview through the files.
 func (a *AppState) exportKey(c *ui.Ctx, job *exportJob, ev *ui.InputEvent) bool {
-	if ev == nil || ev.Kind != input.KeyPressed {
+	if ev == nil || ev.Kind != ui.EventKeyDown {
 		return false
 	}
 	mods := ev.Mods & (input.ModCtrl | input.ModAlt | input.ModShift | input.ModSuper)
@@ -262,7 +262,7 @@ func (a *AppState) exportPlace(c *ui.Ctx, semantic theme.Theme, m exportMetrics,
 			if opened {
 				button = button.Bg(semantic.Surface.Inverse)
 			}
-			bdr := ui.Border{Width: 1.5, Color: ui.Transparent}
+			bdr := ui.Border{Width: 1.5, Color: ui.Transparent()}
 			if focused.Get(c) {
 				bdr = ui.Border{Width: 1.5, Color: semantic.Border.Focused}
 			}
@@ -326,7 +326,7 @@ func (a *AppState) exportRow(c *ui.Ctx, semantic theme.Theme, m exportMetrics, j
 		if chosen {
 			row = row.Bg(semantic.Surface.Chosen)
 		} else {
-			row = row.Bg(ui.Transparent).Interactive(ui.Style{}.Bg(semantic.Element.Hover), components.HoverSpring(animate))
+			row = row.Bg(ui.Transparent()).Interactive(ui.Style{}.Bg(semantic.Element.Hover), components.HoverSpring(animate))
 		}
 		row.Body(func() {
 			components.Icon(c, fileIcon(f).SVG(), m.icon, fileInk(semantic, f)).Shrink(0)
@@ -482,11 +482,9 @@ func previewPicture(c *ui.Ctx, semantic theme.Theme, m exportMetrics, job *expor
 			Align(ui.AlignCenter, ui.AlignCenter).Clip(ui.ClipRounded).Body(func() {
 			switch {
 			case bitmap != nil:
-				if res := c.Resources(); res.Images != nil {
-					if img, ok := bitmap.HandleFor(res.Images); ok {
-						ui.Image(c, img, ui.ImageOpts{Fit: ui.ImageFitContain}).Size(ui.Pct(1), ui.Pct(1))
-						break
-					}
+				if img, ok := bitmap.HandleFor(c); ok {
+					ui.Image(c, img, ui.ImageOpts{Fit: ui.ImageFitContain}).Size(ui.Pct(1), ui.Pct(1))
+					break
 				}
 				exportSpinner(c, semantic, 16*m.k)
 			case state == page.PictureMissing:

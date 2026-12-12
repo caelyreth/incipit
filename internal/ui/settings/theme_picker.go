@@ -411,73 +411,73 @@ func (s *State) themePickerOption(
 				states |= input.AccessSelected
 			}
 			row := ui.Row(c).
-			Focusable().PreserveFocus().Cursor(input.CursorPointer).
-			Access(ui.Access{
-				Role:    input.RoleListItem,
-				Label:   item.label,
-				States:  states,
-				Actions: input.ActionPress,
-				OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
-					if kind == input.AccessPress {
-						activate()
-						return true
-					}
-					return false
-				},
-			}).
-			W(ui.Flex(1)).MinW(ui.Px(0)).MinH(ui.Px(controls.Height)).
-			PadXY(theme.Space08.DIPs(scale), theme.Space04.DIPs(scale)).
-			Gap(theme.Space08.DIPs(scale)).Align(ui.AlignStart, ui.AlignCenter).
-			Radius(controls.Radius).
-			OnClick(func(*ui.InputEvent) { activate() })
+				Focusable().PreserveFocus().Cursor(input.CursorPointer).
+				Access(ui.Access{
+					Role:    input.RoleListItem,
+					Label:   item.label,
+					States:  states,
+					Actions: input.ActionPress,
+					OnAction: func(kind input.AccessActionKind, _ input.AccessActionEvent) bool {
+						if kind == input.AccessPress {
+							activate()
+							return true
+						}
+						return false
+					},
+				}).
+				W(ui.Flex(1)).MinW(ui.Px(0)).MinH(ui.Px(controls.Height)).
+				PadXY(theme.Space08.DIPs(scale), theme.Space04.DIPs(scale)).
+				Gap(theme.Space08.DIPs(scale)).Align(ui.AlignStart, ui.AlignCenter).
+				Radius(controls.Radius).
+				OnClick(func(*ui.InputEvent) { activate() })
 
-		switch {
-		case item.selected:
-			row = row.Bg(semantic.Element.Selected)
-		case highlighted:
-			row = row.Bg(semantic.GhostElement.Hover)
-		default:
-			row = row.Interactive(ui.Style{}.Bg(semantic.GhostElement.Hover), components.HoverSpring(animate))
-		}
-
-		row.Body(func() {
-			mark := ui.Box(c).Size(ui.Px(14*k), ui.Px(14*k)).Shrink(0).Align(ui.AlignCenter, ui.AlignCenter)
-			if item.selected {
-				mark.Body(func() {
-					components.Icon(c, components.IconCheck.SVG(), 14*k, semantic.Accent.Foreground)
-				})
+			switch {
+			case item.selected:
+				row = row.Bg(semantic.Element.Selected)
+			case highlighted:
+				row = row.Bg(semantic.GhostElement.Hover)
+			default:
+				row = row.Interactive(ui.Style{}.Bg(semantic.GhostElement.Hover), components.HoverSpring(animate))
 			}
-			themeSwatch(c, item.entry.Palette, k)
-			ui.Col(c).W(ui.Flex(1)).MinW(ui.Px(0)).Gap(1).Body(func() {
-				components.Label(c, item.label, theme.TextSmall, semantic.Text.Default).MaxLines(1).Truncate(ui.TruncateEnd)
-				if item.entry.Spec.Author != "" {
-					components.Label(c, item.entry.Spec.Author, theme.TextXSmall, semantic.Text.Muted).MaxLines(1).Truncate(ui.TruncateEnd)
+
+			row.Body(func() {
+				mark := ui.Box(c).Size(ui.Px(14*k), ui.Px(14*k)).Shrink(0).Align(ui.AlignCenter, ui.AlignCenter)
+				if item.selected {
+					mark.Body(func() {
+						components.Icon(c, components.IconCheck.SVG(), 14*k, semantic.Accent.Foreground)
+					})
+				}
+				themeSwatch(c, item.entry.Palette, k)
+				ui.Col(c).W(ui.Flex(1)).MinW(ui.Px(0)).Gap(1).Body(func() {
+					components.Label(c, item.label, theme.TextSmall, semantic.Text.Default).MaxLines(1).Truncate(ui.TruncateEnd)
+					if item.entry.Spec.Author != "" {
+						components.Label(c, item.entry.Spec.Author, theme.TextXSmall, semantic.Text.Muted).MaxLines(1).Truncate(ui.TruncateEnd)
+					}
+				})
+				if item.badge != "" {
+					components.BadgeFrame(ui.Box(c).Bg(semantic.Tag.Background), scale).
+						Align(ui.AlignCenter, ui.AlignCenter).Body(func() {
+						components.CenteredLabel(c, item.badge, theme.TextXSmall, semantic.Tag.Foreground)
+					})
 				}
 			})
-			if item.badge != "" {
-				components.BadgeFrame(ui.Box(c).Bg(semantic.Tag.Background), scale).
-					Align(ui.AlignCenter, ui.AlignCenter).Body(func() {
-					components.CenteredLabel(c, item.badge, theme.TextXSmall, semantic.Tag.Foreground)
-				})
+			if !item.entry.Builtin && s.RemoveTheme != nil {
+				id := item.entry.Spec.ID
+				components.IconButton{
+					Key:      "theme-remove-" + id,
+					Label:    locales.RemoveTheme(),
+					Icon:     components.IconTrash.SVG(),
+					IconSize: controls.InlineIcon,
+					Size:     components.CompactButton,
+					Animate:  animate,
+					Action: func() {
+						s.themePicker.open = false
+						pop.Close()
+						s.RemoveTheme(id)
+						s.bump()
+					},
+				}.View(c, semantic)
 			}
-		})
-		if !item.entry.Builtin && s.RemoveTheme != nil {
-			id := item.entry.Spec.ID
-			components.IconButton{
-				Key:      "theme-remove-" + id,
-				Label:    locales.RemoveTheme(),
-				Icon:     components.IconTrash.SVG(),
-				IconSize: controls.InlineIcon,
-				Size:     components.CompactButton,
-				Animate:  animate,
-				Action: func() {
-					s.themePicker.open = false
-					pop.Close()
-					s.RemoveTheme(id)
-					s.bump()
-				},
-			}.View(c, semantic)
-		}
 		})
 	})
 }
@@ -489,7 +489,7 @@ func themeSwatch(c *ui.Ctx, p themes.ResolvedPalette, k float32) {
 	accent := p.Families[p.DefaultAccent].Foreground
 	ui.Row(c).Shrink(0).Align(ui.AlignStart, ui.AlignCenter).Gap(3*k).
 		PadXY(5*k, 3*k).
-		Radius(5*k).
+		Radius(5 * k).
 		Bg(rgb(p.Page)).
 		Border(ui.Border{Width: components.Rim, Color: rgb(p.BorderDefault)}).Body(func() {
 		ui.Box(c).Size(ui.Px(7*k), ui.Px(7*k)).Radius(3.5 * k).Bg(rgb(p.TextPrimary))

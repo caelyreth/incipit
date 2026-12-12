@@ -15,6 +15,6 @@ func main() {
 	}
 	// A development build (`go run`, `etch dev`) carries unbuilt manifests
 	// beside it cleanly, so manifest.Checked runs automatically in dev.
-	manifest.Checked = etch.IsDev()
+	manifest.Checked = os.Getenv("ETCH_DEV") == "1" || os.Getenv("ETCH_DEV_HOST") != ""
 	window.MustRun()
 }
