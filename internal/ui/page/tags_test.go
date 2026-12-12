@@ -130,3 +130,24 @@ func TestTheChoiceFollowsTheNameUntilSteered(t *testing.T) {
 		t.Fatalf("chose %d, steered %v", el.tags.chosen, el.tags.steered)
 	}
 }
+
+func TestTagPickerViewKeyedRowsAndLayoutTransition(t *testing.T) {
+	t.Parallel()
+	el := taggedElement(t)
+	tt := newTester(t, el.View, 900, 600)
+	tt.Frame()
+	typeText(el, "#o")
+	tt.Frame()
+	if !el.tags.open() {
+		t.Fatal("expected tag picker open after typing #o")
+	}
+	// Narrow rows while picker is open so keyed LayoutTransition rows shift and render cleanly.
+	typeText(el, "c")
+	tt.Advance(16 * time.Millisecond)
+	tt.Frame()
+	tt.Advance(100 * time.Millisecond)
+	tt.Frame()
+	if !el.tags.open() || len(el.tags.rows) == 0 {
+		t.Fatalf("expected filtered tag rows, got open=%v rows=%v", el.tags.open(), el.tags.rows)
+	}
+}

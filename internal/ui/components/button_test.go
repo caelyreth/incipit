@@ -317,3 +317,52 @@ func TestButtonShortcutPreserveFocusAndMenuButtonAX(t *testing.T) {
 		t.Fatal("MenuButton item did not fire")
 	}
 }
+
+func TestUnmodifiedButtonShortcutDoesNotHijackTextInput(t *testing.T) {
+	t.Parallel()
+	settings := theme.DefaultSettings()
+	semantic := settings.Semantic()
+	val := ""
+	unmodCount := 0
+	modCount := 0
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		theme.Provide(c, settings, semantic, func() {
+			ui.Col(c).Gap(8).PadAll(12).Body(func() {
+				TextField{
+					Key: "tf", Label: "Query", Value: &val, AutoFocus: true,
+				}.View(c, semantic)
+				Button{
+					Key:      "plain",
+					Label:    "Plain",
+					Shortcut: ButtonKey{Key: input.KeyS, Cap: "S"},
+					Action:   func() { unmodCount++ },
+				}.View(c, semantic)
+				Button{
+					Key:      "modified",
+					Label:    "Modified",
+					Shortcut: ButtonKey{Mods: input.ModSuper, Key: input.KeyS, Cap: "S"},
+					Action:   func() { modCount++ },
+				}.View(c, semantic)
+			})
+		})
+	}, uitest.TestViewOptions{Width: 400, Height: 200, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tv.Close()
+
+	tv.StepFrame(16 * time.Millisecond)
+	if !tv.TextInputState().Active {
+		t.Fatal("expected TextField to have focus")
+	}
+	tv.PressKey(input.KeyS)
+	tv.StepFrame(16 * time.Millisecond)
+	if unmodCount != 0 {
+		t.Fatalf("unmodified button shortcut hijacked focused TextField: count=%d", unmodCount)
+	}
+	tv.PressKey(input.KeyS, input.ModSuper)
+	tv.StepFrame(16 * time.Millisecond)
+	if modCount != 1 {
+		t.Fatalf("modified button shortcut count=%d, want 1", modCount)
+	}
+}

@@ -117,10 +117,74 @@ func (e *MenuEntry) Danger() *MenuEntry             { e.danger = true; return e 
 func (e *MenuEntry) Swatch(col ui.Color) *MenuEntry { e.hasSwatch = true; e.swatch = col; return e }
 func (e *MenuEntry) Accelerator(a string) *MenuEntry {
 	e.accelerator = a
-	if strings.Contains(a, "+") {
-		e.nativeAccel = a
-	}
+	e.nativeAccel = parseNativeAccel(a)
 	return e
+}
+
+// parseNativeAccel preserves "+"-separated accelerators (e.g. "Ctrl+X",
+// "CmdOrCtrl+S") and converts macOS symbol notation (e.g. "⌘X", "⇧⌘Z") into
+// Etch's sys/menu accelerator grammar so EditMenuItems and symbol shortcuts
+// remain intact in native macOS menus.
+func parseNativeAccel(a string) string {
+	a = strings.TrimSpace(a)
+	if a == "" {
+		return ""
+	}
+	if strings.Contains(a, "+") {
+		return a
+	}
+	var mods []string
+	rest := a
+	for len(rest) > 0 {
+		r := []rune(rest)[0]
+		switch r {
+		case '⌘':
+			mods = append(mods, "Super")
+		case '⌃':
+			mods = append(mods, "Ctrl")
+		case '⌥':
+			mods = append(mods, "Alt")
+		case '⇧':
+			mods = append(mods, "Shift")
+		default:
+			goto keyPart
+		}
+		rest = rest[len(string(r)):]
+	}
+keyPart:
+	if len(mods) == 0 || rest == "" {
+		return ""
+	}
+	key := rest
+	var namedKey input.Key
+	switch rest {
+	case "⌫":
+		namedKey = input.KeyBackspace
+	case "⌦":
+		namedKey = input.KeyDelete
+	case "↩", "↵", "⏎":
+		namedKey = input.KeyEnter
+	case "⎋":
+		namedKey = input.KeyEscape
+	case "⇥":
+		namedKey = input.KeyTab
+	case "↑":
+		namedKey = input.KeyUp
+	case "↓":
+		namedKey = input.KeyDown
+	case "←":
+		namedKey = input.KeyLeft
+	case "→":
+		namedKey = input.KeyRight
+	case "␣":
+		namedKey = input.KeySpace
+	}
+	if namedKey != 0 {
+		if name, ok := namedKey.Name(); ok && name != "" {
+			key = name
+		}
+	}
+	return strings.Join(append(mods, key), "+")
 }
 
 func formatNativeAccel(mods input.Modifiers, key input.Key) string {
@@ -227,10 +291,10 @@ func AttachMenu(c *ui.Ctx, semantic theme.Theme, label string, build func(*Menu)
 			slot.ignoreClick = false
 			slot.overlayToggled = false
 			if cfg.presentation == SystemMenus && c != nil && build != nil {
-				slot.open.Set(false)
 				var m Menu
 				build(&m)
 				if showNativeMenu(c, &m, slot.rev, slot.triggerBounds.X, slot.triggerBounds.Y+slot.triggerBounds.H) {
+					slot.open.Set(false)
 					return
 				}
 			}

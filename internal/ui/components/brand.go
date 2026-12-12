@@ -4,6 +4,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"math"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -122,84 +123,101 @@ func brandStampSoftwareFrag(in gpu.CustomFragInput) [4]float32 {
 	return [4]float32{in.Color[0] * m, in.Color[1] * m, in.Color[2] * m, in.Color[3] * m}
 }
 
-type brandTextureKey struct {
-	c *ui.Ctx
-	w int
+// brandShaderSupported reports whether the current OS GPU backend can execute
+// BrandMark's custom MSL shader (or software reference). Linux Vulkan requires
+// precompiled SPIR-V and Windows D3D12 requires HLSL/DXIL, so non-darwin hosts
+// take the vector Paint fallback rather than registering an MSL-only material
+// that would render invisibly on GPU.
+var brandShaderSupported = func() bool {
+	return runtime.GOOS == "darwin"
 }
 
-var (
-	brandMaterials sync.Map // *ui.Ctx -> gpu.MaterialHandle
-	brandTextures  sync.Map // brandTextureKey -> gpu.TextureHandle
-)
-
-func brandMaterialFor(c *ui.Ctx) (gpu.MaterialHandle, bool) {
-	if c == nil {
-		return gpu.MaterialHandle{}, false
-	}
-	if h, ok := brandMaterials.Load(c); ok {
-		return h.(gpu.MaterialHandle), true
-	}
-	mat, ok := c.RegisterMaterial(gpu.MaterialDesc{
-		Name:            "incipit-brand-stamp",
-		ExpectsTextures: 1,
-		BlendMode:       gpu.MaterialBlendPremul,
-		MSLSource:       brandStampMSL,
-		SoftwareFrag:    brandStampSoftwareFrag,
-	})
-	if !ok {
-		return gpu.MaterialHandle{}, false
-	}
-	actual, _ := brandMaterials.LoadOrStore(c, mat)
-	return actual.(gpu.MaterialHandle), true
+type brandResources struct {
+	c     *ui.Ctx
+	mat   gpu.MaterialHandle
+	matOK bool
+	texW  int
+	tex   gpu.TextureHandle
+	texOK bool
 }
 
-func brandMaskTextureFor(c *ui.Ctx, art brandArt, w int) (gpu.TextureHandle, bool) {
-	if c == nil || w <= 0 || art.w <= 0 {
-		return gpu.TextureHandle{}, false
+func (r *brandResources) ensure(c *ui.Ctx, art brandArt, stepW int) (gpu.MaterialHandle, gpu.TextureHandle, bool) {
+	if r == nil || c == nil || stepW <= 0 || art.w <= 0 || !brandShaderSupported() {
+		return gpu.MaterialHandle{}, gpu.TextureHandle{}, false
 	}
-	key := brandTextureKey{c: c, w: w}
-	if h, ok := brandTextures.Load(key); ok {
-		return h.(gpu.TextureHandle), true
+	r.c = c
+	if !r.matOK {
+		mat, ok := c.RegisterMaterial(gpu.MaterialDesc{
+			Name:            "incipit-brand-stamp",
+			ExpectsTextures: 1,
+			BlendMode:       gpu.MaterialBlendPremul,
+			MSLSource:       brandStampMSL,
+			SoftwareFrag:    brandStampSoftwareFrag,
+		})
+		if !ok {
+			return gpu.MaterialHandle{}, gpu.TextureHandle{}, false
+		}
+		r.mat, r.matOK = mat, true
 	}
-	hPx := max(1, int(math.Ceil(float64(art.h*float32(w)/art.w))))
-	pix := rasterizeBrandMask(art, w, hPx)
-	tex, ok := c.RegisterTexture(gpu.ExternalTextureDesc{
-		Kind:          gpu.ExternalHandleSoftwareBuffer,
-		Width:         w,
-		Height:        hPx,
-		Format:        gpu.TexFormatRGBA8Premul,
-		Premultiplied: true,
-		CPUPixels:     pix,
-		CPUStride:     w * 4,
-	})
-	if !ok {
-		return gpu.TextureHandle{}, false
+	if !r.texOK || r.texW != stepW {
+		hPx := max(1, int(math.Ceil(float64(art.h*float32(stepW)/art.w))))
+		pix := rasterizeBrandMask(art, stepW, hPx)
+		tex, ok := c.RegisterTexture(gpu.ExternalTextureDesc{
+			Kind:          gpu.ExternalHandleSoftwareBuffer,
+			Width:         stepW,
+			Height:        hPx,
+			Format:        gpu.TexFormatRGBA8Premul,
+			Premultiplied: true,
+			CPUPixels:     pix,
+			CPUStride:     stepW * 4,
+		})
+		if !ok {
+			return gpu.MaterialHandle{}, gpu.TextureHandle{}, false
+		}
+		if r.texOK {
+			c.DeleteTexture(r.tex)
+		}
+		r.tex, r.texW, r.texOK = tex, stepW, true
 	}
-	actual, _ := brandTextures.LoadOrStore(key, tex)
-	return actual.(gpu.TextureHandle), true
+	return r.mat, r.tex, true
+}
+
+func (r *brandResources) Dispose() {
+	if r == nil || r.c == nil {
+		return
+	}
+	if r.texOK {
+		r.c.DeleteTexture(r.tex)
+		r.tex, r.texW, r.texOK = gpu.TextureHandle{}, 0, false
+	}
+	if r.matOK {
+		r.c.DeleteMaterial(r.mat)
+		r.mat, r.matOK = gpu.MaterialHandle{}, false
+	}
+	r.c = nil
 }
 
 // BrandMark is Incipit's ink-soak brand stamp, backed by a custom Metal +
-// Software shader over a stepped alpha coverage mask of assets.Profile.
+// Software shader on darwin (and crisp vector Paint fallback elsewhere) over
+// a stepped alpha coverage mask of assets.Profile.
 type BrandMark struct{}
 
-// View renders the mark at width x height in ink, drawn [0..1] using ui.Shader.
+// View renders the mark at width x height in ink, drawn [0..1] using ui.Shader
+// when supported or the vector Paint fallback otherwise.
 func (b *BrandMark) View(c *ui.Ctx, width, height float32, ink ui.Color, drawn float32) ui.Handle {
+	res := ui.Use(c, func() *brandResources { return &brandResources{c: c} })
 	art, err := brandArtwork()
 	if err != nil || art.w <= 0 || width <= 0 || height <= 0 || drawn <= 0 {
 		return ui.Box(c).Size(ui.Px(max(0, width)), ui.Px(max(0, height)))
 	}
 	s := min(width/art.w, height/art.h)
 	drawW, drawH := art.w*s, art.h*s
-	mat, matOK := brandMaterialFor(c)
 	scale := float32(1)
 	if c != nil && c.Scale() > 0 {
 		scale = c.Scale()
 	}
 	stepW := brandStep * max(1, int(math.Ceil(float64(drawW*scale)/brandStep)))
-	tex, texOK := brandMaskTextureFor(c, art, stepW)
-
-	if matOK && texOK {
+	if mat, tex, ok := res.ensure(c, art, stepW); ok {
 		return ui.Box(c).Size(ui.Px(width), ui.Px(height)).Align(ui.AlignCenter, ui.AlignCenter).Body(func() {
 			ui.Shader(c, mat, ui.ShaderOpts{
 				Width:    drawW,
@@ -211,7 +229,7 @@ func (b *BrandMark) View(c *ui.Ctx, width, height float32, ink ui.Color, drawn f
 			})
 		})
 	}
-	// Fallback when rendered outside an active shader runtime.
+	// Fallback when rendered outside an active shader runtime or on non-MSL backends.
 	return ui.Box(c).Size(ui.Px(width), ui.Px(height)).Draw(func(cv *ui.Canvas, box geom.RectF) {
 		b.Paint(cv, box, ink, drawn)
 	})

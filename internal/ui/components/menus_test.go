@@ -1,6 +1,8 @@
 package components
 
 import (
+	"bytes"
+	"image/png"
 	"math"
 	"testing"
 	"time"
@@ -8,6 +10,7 @@ import (
 	"github.com/caelyreth/incipit/internal/app/keymap"
 	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/svg"
 	"github.com/ekesti/etch/kit/overlay"
 	sysinput "github.com/ekesti/etch/sys/input"
 	sysmenu "github.com/ekesti/etch/sys/menu"
@@ -626,5 +629,167 @@ func TestIncipitMenuNearBoundaryFullWidthAndNoShortcutOverlap(t *testing.T) {
 		if lr.X+lr.W > sr.X-12 {
 			t.Fatalf("label %q (%+v) overlaps/crowds shortcut %q (%+v)", pair.label, lr, shortcut, sr)
 		}
+	}
+}
+
+func TestMenuEntryAcceleratorPreservesMacOSSymbols(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"⌘X", "Super+X"},
+		{"⌘C", "Super+C"},
+		{"⌘V", "Super+V"},
+		{"⌘A", "Super+A"},
+		{"⇧⌘Z", "Shift+Super+Z"},
+		{"⌥⌘I", "Alt+Super+I"},
+		{"⌃A", "Ctrl+A"},
+		{"⌘⌫", "Super+backspace"},
+		{"Ctrl+X", "Ctrl+X"},
+		{"CmdOrCtrl+S", "CmdOrCtrl+S"},
+	}
+	for _, tc := range cases {
+		var m Menu
+		m.Item("Test", nil).Accelerator(tc.in)
+		sm := m.sysMenu(nil)
+		got := sm.Items()[0].Accelerator
+		if got != tc.want {
+			t.Errorf("Accelerator(%q) -> nativeAccel=%q, want %q", tc.in, got, tc.want)
+		}
+		ov := m.overlayItems(nil)
+		if ov[0].Shortcut != tc.in {
+			t.Errorf("Accelerator(%q) -> overlay Shortcut=%q, want %q", tc.in, ov[0].Shortcut, tc.in)
+		}
+	}
+
+	var editMenu Menu
+	editMenu.EditItems(func(string) bool { return true }, func(string) {})
+	for _, it := range editMenu.sysMenu(nil).Items() {
+		if it.Accelerator == "" {
+			t.Fatalf("EditItems entry %q lost native Accelerator", it.Label)
+		}
+	}
+}
+
+func TestMenuIconFromSVGEvenOddAndClip(t *testing.T) {
+	t.Parallel()
+	// Outer 32x32 square with 16x16 inner hole using fill-rule="evenodd", clipped to left half (x<24).
+	raw := []byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+		<defs>
+			<clipPath id="left"><rect x="0" y="0" width="24" height="32"/></clipPath>
+		</defs>
+		<g clip-path="url(#left)">
+			<path fill="#000000" fill-rule="evenodd" d="M2 2 H30 V30 H2 Z M10 10 H22 V22 H10 Z"/>
+		</g>
+	</svg>`)
+	doc, err := svg.Parse(raw)
+	if err != nil {
+		t.Fatalf("svg.Parse: %v", err)
+	}
+	pngBytes, err := menuIconPNG(doc, ui.Hex(0x000000), true)
+	if err != nil {
+		t.Fatalf("menuIconPNG: %v", err)
+	}
+	img, err := png.Decode(bytes.NewReader(pngBytes))
+	if err != nil {
+		t.Fatalf("png.Decode: %v", err)
+	}
+	// Ring pixel inside clip (6, 16) must be opaque.
+	_, _, _, aRing := img.At(6, 16).RGBA()
+	if aRing < 0x8000 {
+		t.Fatalf("even-odd ring pixel (6,16) alpha = %d, want opaque", aRing)
+	}
+	// Hole center (16, 16) must be transparent under fill-rule="evenodd".
+	_, _, _, aHole := img.At(16, 16).RGBA()
+	if aHole != 0 {
+		t.Fatalf("even-odd hole center (16,16) alpha = %d, want 0", aHole)
+	}
+	// Pixel outside clip (27, 16) must be transparent.
+	_, _, _, aClipped := img.At(27, 16).RGBA()
+	if aClipped != 0 {
+		t.Fatalf("clipped-out pixel (27,16) alpha = %d, want 0", aClipped)
+	}
+}
+
+func TestNativeMenuIconCacheBounded(t *testing.T) {
+	for i := 0; i < maxNativeMenuIcons+64; i++ {
+		col := ui.RGBA(float32(i%255)/255, float32((i/255)%255)/255, 0.5, 1)
+		ic := nativeMenuIcon(IconPin.TintedMenuIcon(col))
+		if ic == nil {
+			t.Fatalf("nativeMenuIcon returned nil at i=%d", i)
+		}
+	}
+	nativeMenuIconsMu.Lock()
+	n := len(nativeMenuIcons)
+	nativeMenuIconsMu.Unlock()
+	if n > maxNativeMenuIcons {
+		t.Fatalf("nativeMenuIcons len = %d, exceeds bound %d", n, maxNativeMenuIcons)
+	}
+}
+
+func TestMenuButtonLazyBuildAndSystemMenus(t *testing.T) {
+	prevPopup := popupNativeMenu
+	nativeOpened := 0
+	var nativeLabels []string
+	popupNativeMenu = func(_ *ui.Ctx, m *sysmenu.Menu, _, _ float64) bool {
+		nativeOpened++
+		for _, it := range m.Items() {
+			nativeLabels = append(nativeLabels, it.Label)
+		}
+		return true
+	}
+	defer func() { popupNativeMenu = prevPopup }()
+
+	settings := theme.DefaultSettings()
+	semantic := settings.Semantic()
+	tick := ui.NewState(0)
+	buildCount := 0
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		_ = tick.Get(c)
+		theme.Provide(c, settings, semantic, func() {
+			// Explicitly provide SystemMenus presentation.
+			ui.Provide(c, menuStyleKey, menuStyleConfig{presentation: SystemMenus, semantic: semantic, scale: UIFontSize(c)}, func() {
+				MenuButton{
+					Key:   "lazy-mb",
+					Label: "Options",
+					Icon:  IconSettings.SVG(),
+					Build: func(m *Menu) {
+						buildCount++
+						m.Item("Export", nil)
+					},
+				}.View(c, semantic)
+			})
+		})
+	}, uitest.TestViewOptions{Width: 300, Height: 200, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+
+	tv.StepFrame(16 * time.Millisecond)
+	tick.Set(1)
+	tv.StepFrame(16 * time.Millisecond)
+	tick.Set(2)
+	tv.StepFrame(16 * time.Millisecond)
+	if buildCount != 0 {
+		t.Fatalf("MenuButton.Build called %d times while closed, want 0", buildCount)
+	}
+
+	btn := tv.MustFindByRole(t, sysinput.RoleButton, "Options")
+	tv.Click(btn)
+	tv.StepFrame(16 * time.Millisecond)
+	if nativeOpened != 1 {
+		t.Fatalf("native popup count = %d, want 1 under SystemMenus", nativeOpened)
+	}
+	if buildCount != 1 {
+		t.Fatalf("MenuButton.Build called %d times on open, want 1", buildCount)
+	}
+	if len(nativeLabels) != 1 || nativeLabels[0] != "Export" {
+		t.Fatalf("nativeLabels = %v, want [Export]", nativeLabels)
+	}
+	if _, ok := tv.FindByRole(sysinput.RoleMenu, "Options"); ok {
+		t.Fatal("overlay flyout menu opened despite native popup succeeding")
 	}
 }

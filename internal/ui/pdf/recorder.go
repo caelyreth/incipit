@@ -1,6 +1,8 @@
 package pdf
 
 import (
+	"math"
+
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/svg"
@@ -327,14 +329,44 @@ func (r *Recorder) PushClip(rect geom.RectF) {
 	r.PushRoundedClip(rect, [4]float32{})
 }
 
+func transformClipRect(t geom.Transform2D, rect geom.RectF) geom.RectF {
+	if t == geom.Identity() {
+		return rect
+	}
+	xs := [4]float32{float32(rect.X), float32(rect.X + rect.W), float32(rect.X), float32(rect.X + rect.W)}
+	ys := [4]float32{float32(rect.Y), float32(rect.Y), float32(rect.Y + rect.H), float32(rect.Y + rect.H)}
+	minX, minY := float32(math.Inf(1)), float32(math.Inf(1))
+	maxX, maxY := float32(math.Inf(-1)), float32(math.Inf(-1))
+	for i := range 4 {
+		x, y := t.Apply(xs[i], ys[i])
+		minX, minY = min(minX, x), min(minY, y)
+		maxX, maxY = max(maxX, x), max(maxY, y)
+	}
+	return geom.RectF{X: float64(minX), Y: float64(minY), W: float64(maxX - minX), H: float64(maxY - minY)}
+}
+
+func transformClipRadii(t geom.Transform2D, radii [4]float32) [4]float32 {
+	if t == geom.Identity() || radii == ([4]float32{}) {
+		return radii
+	}
+	sx := float32(math.Hypot(float64(t[0]), float64(t[1])))
+	sy := float32(math.Hypot(float64(t[2]), float64(t[3])))
+	s := min(sx, sy)
+	for i := range radii {
+		radii[i] *= s
+	}
+	return radii
+}
+
 func (r *Recorder) PushRoundedClip(rect geom.RectF, radii [4]float32) {
 	if r == nil {
 		return
 	}
 	r.clStk = append(r.clStk, r.clip)
-	next := rect
+	next := transformClipRect(r.xf, rect)
+	scaledRadii := transformClipRadii(r.xf, radii)
 	if !r.clip.HasClip {
-		r.clip = ClipState{HasClip: true, Rect: next, Radii: radii}
+		r.clip = ClipState{HasClip: true, Rect: next, Radii: scaledRadii}
 		return
 	}
 	prev := r.clip.Rect
@@ -342,10 +374,14 @@ func (r *Recorder) PushRoundedClip(rect geom.RectF, radii [4]float32) {
 	y0 := max(prev.Y, next.Y)
 	x1 := min(prev.X+prev.W, next.X+next.W)
 	y1 := min(prev.Y+prev.H, next.Y+next.H)
+	outRadii := scaledRadii
+	if outRadii == ([4]float32{}) && x0 == prev.X && y0 == prev.Y && x1 == prev.X+prev.W && y1 == prev.Y+prev.H {
+		outRadii = r.clip.Radii
+	}
 	r.clip = ClipState{
 		HasClip: true,
 		Rect:    geom.RectF{X: x0, Y: y0, W: max(0, x1-x0), H: max(0, y1-y0)},
-		Radii:   radii,
+		Radii:   outRadii,
 	}
 }
 

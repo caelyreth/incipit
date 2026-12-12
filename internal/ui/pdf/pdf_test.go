@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/svg"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/ui"
 )
@@ -106,5 +108,114 @@ func TestLayoutImageAndOutline(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "/Outlines") {
 		t.Fatal("expected /Outlines in PDF with flow marks")
+	}
+}
+
+func TestLayoutImageConcurrentRaceFree(t *testing.T) {
+	t.Parallel()
+	d := recordLines(60, 400)
+	l, err := Lay(d, Options{Page: A4, Title: "Concurrent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages := l.Pages()
+	if pages < 2 {
+		t.Fatalf("pages = %d, want >= 2", pages)
+	}
+	var wg sync.WaitGroup
+	for g := range 8 {
+		wg.Add(1)
+		go func(g int) {
+			defer wg.Done()
+			for p := range pages {
+				img := l.Image((p+g)%pages, 240)
+				if img == nil || img.Bounds().Dx() != 240 || img.Bounds().Dy() <= 0 {
+					t.Errorf("page %d bad image bounds: %+v", p, img)
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
+}
+
+func TestSVGClipPathTransformedAcrossPages(t *testing.T) {
+	t.Parallel()
+	raw := []byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" width="20" height="20">
+		<defs>
+			<clipPath id="half"><rect x="0" y="0" width="10" height="20"/></clipPath>
+		</defs>
+		<g clip-path="url(#half)">
+			<rect x="0" y="0" width="20" height="20" fill="#ff0000"/>
+		</g>
+	</svg>`)
+	doc, err := svg.Parse(raw)
+	if err != nil {
+		t.Fatalf("svg.Parse: %v", err)
+	}
+
+	const width = float32(400)
+	// Place SVG well onto page 2 (Y = 800, size 100x100).
+	rec := NewRecorder()
+	rec.FillRect(geom.RectF{X: 0, Y: 0, W: float64(width), H: 20}, ui.RGBA(0, 0, 0, 1))
+	rec.DrawSVG(doc, geom.RectF{X: 50, Y: 800, W: 100, H: 100})
+
+	// Verify Recorder transformed clip rect into drawing DIP space (50, 800, 50, 100).
+	foundClip := false
+	for _, op := range rec.Ops() {
+		if op.Kind == OpFillPath && op.State.Clip.HasClip {
+			foundClip = true
+			cr := op.State.Clip.Rect
+			if cr.X != 50 || cr.Y != 800 || cr.W != 50 || cr.H != 100 {
+				t.Fatalf("transformed SVG clip rect = %+v, want {X:50 Y:800 W:50 H:100}", cr)
+			}
+		}
+	}
+	if !foundClip {
+		t.Fatal("expected OpFillPath with active transformed Clip")
+	}
+
+	d := &Drawing{Width: width, Height: 950, Recorder: rec}
+	l, err := Lay(d, Options{
+		Page: Page{Width: 400, Height: 500, Margin: 20},
+		Flow: &Flow{End: 950},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l.Pages() < 2 {
+		t.Fatalf("pages = %d, want >= 2", l.Pages())
+	}
+
+	// Render the page containing Y=800..900 and verify left half is red and right half is clipped (white).
+	pageIdx := -1
+	for i := range l.Pages() {
+		for _, p := range l.parts(i) {
+			if p.top <= 850 && p.bottom >= 850 {
+				pageIdx = i
+				break
+			}
+		}
+	}
+	if pageIdx < 0 {
+		t.Fatal("could not locate page covering Y=850")
+	}
+	img := l.Image(pageIdx, 400)
+	// Map drawing coords (75, 850) [inside left clip] and (125, 850) [clipped out right half] to pixels.
+	parts := l.parts(pageIdx)
+	p := parts[0]
+	k := float32(400) / l.Paper().Width
+	toPx := func(dx, dy float32) (int, int) {
+		s := p.scale * k
+		return int(s*dx + p.x*k), int(s*(dy-p.top) + p.y*k)
+	}
+	lx, ly := toPx(75, 850)
+	rx, ry := toPx(125, 850)
+	leftC := img.RGBAAt(lx, ly)
+	rightC := img.RGBAAt(rx, ry)
+	if leftC.R < 200 || leftC.G > 40 || leftC.B > 40 {
+		t.Fatalf("left half inside SVG clipPath at (%d,%d) = %+v, want red", lx, ly, leftC)
+	}
+	if rightC.R < 240 || rightC.G < 240 || rightC.B < 240 {
+		t.Fatalf("right half outside SVG clipPath at (%d,%d) = %+v, want clipped white", rx, ry, rightC)
 	}
 }

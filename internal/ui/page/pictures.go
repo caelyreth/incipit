@@ -390,6 +390,18 @@ func (p *Pictures) Gen() uint64 {
 	return p.gen
 }
 
+// SetWakeIfNil installs fn as the decode-completion wake callback if none is set yet.
+func (p *Pictures) SetWakeIfNil(fn func()) {
+	if p == nil || fn == nil {
+		return
+	}
+	p.mu.Lock()
+	if p.Wake == nil {
+		p.Wake = fn
+	}
+	p.mu.Unlock()
+}
+
 // Size reports the decoded upright pixel size of media when ready (or decodes
 // synchronously when p.Sync is set).
 func (p *Pictures) Size(media string) (w, h int, ok bool) {

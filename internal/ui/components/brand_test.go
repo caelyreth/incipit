@@ -66,3 +66,87 @@ func TestBrandMarkProgressiveInkSoak(t *testing.T) {
 		t.Fatalf("BrandMark ink soak did not expand: mid=%d full=%d", midDiff, fullDiff)
 	}
 }
+
+func TestBrandMarkFallbackRendersVisibly(t *testing.T) {
+	prev := brandShaderSupported
+	brandShaderSupported = func() bool { return false }
+	defer func() { brandShaderSupported = prev }()
+
+	settings := theme.DefaultSettings()
+	drawn := ui.NewState(float32(0))
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		semantic := settings.Semantic()
+		theme.Provide(c, settings, semantic, func() {
+			ui.Box(c).Fill().Bg(semantic.Surface.Background).Align(ui.AlignCenter, ui.AlignCenter).Body(func() {
+				var mark BrandMark
+				mark.View(c, 120, 120, semantic.Text.Default, drawn.Get(c))
+			})
+		})
+	}, uitest.TestViewOptions{Width: 160, Height: 160, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tv.Close()
+
+	tv.StepFrame(16 * time.Millisecond)
+	w, h, emptyPx := tv.Readback()
+
+	drawn.Set(1.0)
+	tv.StepFrame(16 * time.Millisecond)
+	_, _, fullPx := tv.Readback()
+
+	diff := 0
+	for i := 0; i < w*h*4; i += 4 {
+		if emptyPx[i] != fullPx[i] || emptyPx[i+1] != fullPx[i+1] || emptyPx[i+2] != fullPx[i+2] {
+			diff++
+		}
+	}
+	if diff == 0 {
+		t.Fatal("BrandMark fallback Paint path produced no visible ink")
+	}
+}
+
+func TestBrandMarkViewScopedResourceDisposal(t *testing.T) {
+	t.Parallel()
+	settings := theme.DefaultSettings()
+	show := ui.NewState(true)
+	size := ui.NewState(float32(60))
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		semantic := settings.Semantic()
+		theme.Provide(c, settings, semantic, func() {
+			ui.Box(c).Fill().Bg(semantic.Surface.Background).Align(ui.AlignCenter, ui.AlignCenter).Body(func() {
+				if show.Get(c) {
+					sz := size.Get(c)
+					var mark BrandMark
+					mark.View(c, sz, sz, semantic.Text.Default, 1.0)
+				}
+			})
+		})
+	}, uitest.TestViewOptions{Width: 200, Height: 200, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tv.Close()
+
+	tv.StepFrame(16 * time.Millisecond)
+	// Resize across brandStep boundary so old texture is deleted and replaced.
+	size.Set(140)
+	tv.StepFrame(16 * time.Millisecond)
+	// Unmount so ui.Use disposer releases material + texture cleanly.
+	show.Set(false)
+	tv.StepFrame(16 * time.Millisecond)
+	// Re-mount to ensure fresh registration works cleanly after disposal.
+	show.Set(true)
+	tv.StepFrame(16 * time.Millisecond)
+	w, h, px := tv.Readback()
+	r0, g0, b0 := px[0], px[1], px[2]
+	ink := 0
+	for i := 0; i < w*h*4; i += 4 {
+		if px[i] != r0 || px[i+1] != g0 || px[i+2] != b0 {
+			ink++
+		}
+	}
+	if ink == 0 {
+		t.Fatal("BrandMark did not render visibly after unmount/remount cycle")
+	}
+}

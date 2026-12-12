@@ -454,9 +454,7 @@ func (el *Element) View(c *ui.Ctx) {
 	contentRef := ui.UseRef(c)
 	el.contentRef = contentRef
 	ui.ZStack(c).Fill().Body(func() {
-		if el.Pictures != nil && el.Pictures.Wake == nil {
-			el.Pictures.Wake = el.wake
-		}
+		el.Pictures.SetWakeIfNil(el.wake)
 		reqFrame := el.wake
 		components.AttachContextMenu(c, el.Theme, locales.Page(), func(m *components.Menu) {
 			el.contextMenu(m, el.canLookUp)

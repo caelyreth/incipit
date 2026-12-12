@@ -326,7 +326,10 @@ func buttonElement(
 		}
 		btn.Body(func() {
 			if options.shortcut.Key != 0 && !options.disabled && options.action != nil {
-				ui.OnWindowShortcut(c, options.shortcut.Key, options.shortcut.Mods, options.action, ui.ShortcutOpts{AllowInTextInput: true})
+				const allowInTextMods = input.ModPrimary | input.ModSuper | input.ModCtrl | input.ModAlt
+				ui.OnWindowShortcut(c, options.shortcut.Key, options.shortcut.Mods, options.action, ui.ShortcutOpts{
+					AllowInTextInput: options.shortcut.Mods&allowInTextMods != 0,
+				})
 			}
 			if options.children != nil {
 				options.children()

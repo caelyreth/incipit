@@ -35,7 +35,8 @@ func (p glyphPicture) rectAt(gx, gy float32) rectF {
 	return box
 }
 
-// picture reads the pictures of d's glyphs that have no outline and are seen.
+// picture reads the pictures of d's glyphs that have no outline and are seen,
+// and pre-warms all glyph outlines so concurrent Layout.Image calls only read.
 func (l *Layout) picture(d *Drawing) {
 	if d == nil || d.Recorder == nil {
 		return
@@ -44,6 +45,7 @@ func (l *Layout) picture(d *Drawing) {
 	if sys == nil {
 		sys = text.Shared()
 	}
+	tried := map[glyphKey]bool{}
 	for _, op := range d.Recorder.Ops() {
 		if op.Kind != OpText || op.TextLayout == nil {
 			continue
@@ -57,26 +59,28 @@ func (l *Layout) picture(d *Drawing) {
 					continue
 				}
 				k := glyphKey{g.Font, g.ID}
-				if _, ok := l.pictures[k]; ok {
+				segs := l.outline(g.Font, g.ID)
+				if len(segs) > 0 {
+					continue
+				}
+				if _, ok := l.pictures[k]; ok || tried[k] {
 					continue
 				}
 				txt := glyphText(lay, line, g)
 				if !strings.ContainsFunc(txt, unicode.IsGraphic) || strings.TrimSpace(txt) == "" {
 					continue
 				}
-				if len(l.outline(g.Font, g.ID)) > 0 {
+				tried[k] = true
+				pic := readGlyph(sys, g.Font, g.ID, l.nextPictureID)
+				if pic.data == nil {
 					continue
 				}
+				l.nextPictureID++
 				if l.pictures == nil {
 					l.pictures = map[glyphKey]glyphPicture{}
 				}
-				l.pictures[k] = readGlyph(sys, g.Font, g.ID, uint64(len(l.pictures)))
+				l.pictures[k] = pic
 			}
-		}
-	}
-	for k, p := range l.pictures {
-		if p.data == nil {
-			delete(l.pictures, k)
 		}
 	}
 }

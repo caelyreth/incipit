@@ -373,6 +373,80 @@ func TestActionDockExitingMiddleGroupStaysInPlaceNoZeroJump(t *testing.T) {
 	}
 }
 
+func TestActionDockEnteringGroupDoesNotSnapOnFrame2(t *testing.T) {
+	t.Parallel()
+	settings := theme.DefaultSettings()
+	semantic := settings.Semantic()
+	more := ui.NewState(false)
+	tick := ui.NewState(0)
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		_ = tick.Get(c)
+		theme.Provide(c, settings, semantic, func() {
+			button := func(key string) func() {
+				return func() {
+					IconButton{Key: key, Label: key, Icon: IconBold.SVG(), Style: SubtleButton, Size: MediumButton}.View(c, semantic)
+				}
+			}
+			groups := []ActionGroup{{Key: "first", Label: "First", Actions: []func(){button("One")}}}
+			if more.Get(c) {
+				groups = append(groups, ActionGroup{Key: "more", Label: "More", Actions: []func(){button("Three")}})
+			}
+			ui.Row(c).Fill().Bg(semantic.Surface.Background).Align(ui.AlignCenter, ui.AlignCenter).Body(func() {
+				ActionDock{Key: "actions", Label: "Writing actions", Groups: groups, Room: 400, Animate: true}.View(c, semantic)
+			})
+		})
+	}, uitest.TestViewOptions{Width: 400, Height: 140, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tv.Close()
+
+	tv.StepFrame(16 * time.Millisecond)
+	// Trigger entering group.
+	more.Set(true)
+	tv.StepFrame(0)
+	// Force a rebuild on frame 2 (the exact case where ephemeral enterKeys snapped opacity/scale to 1).
+	tick.Set(1)
+	tv.StepFrame(16 * time.Millisecond)
+
+	// Measure ink intensity inside the entering button on frame 2 vs after settling.
+	three := tv.MustFindByText(t, "Three")
+	sampleRegionDiff := func() int {
+		w, h, px := tv.Readback()
+		r0, g0, b0 := px[0], px[1], px[2]
+		x0 := max(0, int(three.Bounds.X))
+		y0 := max(0, int(three.Bounds.Y))
+		x1 := min(w, int(three.Bounds.X+three.Bounds.W))
+		y1 := min(h, int(three.Bounds.Y+three.Bounds.H))
+		sum := 0
+		for y := y0; y < y1; y++ {
+			for x := x0; x < x1; x++ {
+				i := (y*w + x) * 4
+				dr := int(px[i]) - int(r0)
+				if dr < 0 {
+					dr = -dr
+				}
+				dg := int(px[i+1]) - int(g0)
+				if dg < 0 {
+					dg = -dg
+				}
+				db := int(px[i+2]) - int(b0)
+				if db < 0 {
+					db = -db
+				}
+				sum += dr + dg + db
+			}
+		}
+		return sum
+	}
+	frame2Ink := sampleRegionDiff()
+	tv.Settle()
+	settledInk := sampleRegionDiff()
+	if !(frame2Ink < settledInk) {
+		t.Fatalf("entering group snapped to full opacity on frame 2 rebuild: frame2Ink=%d settledInk=%d", frame2Ink, settledInk)
+	}
+}
+
 func renderedDockWidth(tv *uitest.TestView) float32 {
 	w, h, px := tv.Readback()
 	r0, g0, b0 := px[0], px[1], px[2]

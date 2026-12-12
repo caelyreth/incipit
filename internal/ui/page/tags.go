@@ -325,7 +325,7 @@ func (el *Element) tagPickerView(c *ui.Ctx, focused bool) {
 			ui.Box(c).Float().
 				InsetLeft(pad).InsetRight(pad).InsetTop(chosenTop).H(ui.Px(row)).
 				Radius(metrics.PanelRadius - pad).Bg(semantic.GhostElement.Hover).ZOrder(-1)
-			slide := components.Settle(components.MotionNormal)
+			slide := components.Settle(components.MotionNormal).ForDIP()
 			for i, tr := range rows {
 				i, tr := i, tr
 				key, label := "tag-"+profile.TagKey(tr.name), "#"+tr.name
@@ -336,9 +336,8 @@ func (el *Element) tagPickerView(c *ui.Ctx, focused bool) {
 				if i == tp.chosen {
 					states |= input.AccessSelected
 				}
-				var btn ui.Handle
 				ui.Key(c, key, func() {
-					btn = kitctrl.Button(c, func() {
+					btn := kitctrl.Button(c, func() {
 						el.pickTag(i, el.eventTime())
 						el.Focus()
 						el.wake()
@@ -351,18 +350,18 @@ func (el *Element) tagPickerView(c *ui.Ctx, focused bool) {
 						Gap(theme.Space06.DIPs(scale)).
 						Bg(ui.Transparent()).
 						Access(ui.Access{Role: input.RoleListItem, Label: label, States: states, Actions: input.ActionPress})
-				})
-				if animate {
-					btn = btn.LayoutTransition(ui.LayoutTransitionOpts{Key: tagFLIPKey(key), Position: true, Spring: slide})
-				}
-				btn.Body(func() {
-					components.TagChip(c, "#"+tr.name, theme.TextSmall, chipPad, width, semantic.Tag.Background, semantic.Tag.Foreground)
-					if tr.create {
-						ui.Row(c).Gap(theme.Space04.DIPs(scale)).Align(ui.AlignStart, ui.AlignCenter).Shrink(0).Body(func() {
-							components.Icon(c, components.IconPlus.SVG(), theme.RowMeta.Size(scale), semantic.Text.Muted)
-							components.CenteredLabel(c, locales.Create(), theme.RowMeta, semantic.Text.Muted)
-						})
+					if animate {
+						btn = btn.LayoutTransition(ui.LayoutTransitionOpts{Key: tagFLIPKey(key), Position: true, Spring: slide})
 					}
+					btn.Body(func() {
+						components.TagChip(c, "#"+tr.name, theme.TextSmall, chipPad, width, semantic.Tag.Background, semantic.Tag.Foreground)
+						if tr.create {
+							ui.Row(c).Gap(theme.Space04.DIPs(scale)).Align(ui.AlignStart, ui.AlignCenter).Shrink(0).Body(func() {
+								components.Icon(c, components.IconPlus.SVG(), theme.RowMeta.Size(scale), semantic.Text.Muted)
+								components.CenteredLabel(c, locales.Create(), theme.RowMeta, semantic.Text.Muted)
+							})
+						}
+					})
 				})
 			}
 		})

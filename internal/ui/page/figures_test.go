@@ -386,3 +386,42 @@ func TestTransposedStoredFigureReconcilesWithUprightBitmap(t *testing.T) {
 		t.Fatalf("async layout box after decode = %v, want portrait (H > W)", u2.box)
 	}
 }
+
+func TestPicturesSetWakeIfNilRaceFree(t *testing.T) {
+	t.Parallel()
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 8, 8)), nil); err != nil {
+		t.Fatal(err)
+	}
+	jpg := buf.Bytes()
+	done := make(chan struct{}, 16)
+	pics := &Pictures{
+		Read: func(string) ([]byte, error) { return jpg, nil },
+	}
+	for i := range 8 {
+		pics.Picture(fmt.Sprintf("img-%d", i), time.Unix(int64(300+i), 0))
+		pics.SetWakeIfNil(func() {
+			select {
+			case done <- struct{}{}:
+			default:
+			}
+		})
+	}
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for SetWakeIfNil callback")
+	}
+	// Once Wake is set, a subsequent SetWakeIfNil must not overwrite it.
+	overwritten := false
+	pics.SetWakeIfNil(func() { overwritten = true })
+	pics.Picture("img-after", time.Unix(400, 0))
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for existing Wake callback")
+	}
+	if overwritten {
+		t.Fatal("SetWakeIfNil overwrote an existing Wake callback")
+	}
+}

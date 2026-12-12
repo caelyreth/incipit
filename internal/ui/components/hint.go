@@ -44,7 +44,6 @@ func Hint(c *ui.Ctx, semantic theme.Theme, el ui.Handle, label, binding string, 
 		anchor = ui.AnchorOpts{Side: ui.AnchorTop, Align: ui.AnchorCenter, Offset: gap, Margin: 6}
 	}
 
-	delay := theme.TooltipDelay
 	animate := MotionEnabled(c, true)
 
 	return overlay.AttachTooltip(c, el,
@@ -66,10 +65,11 @@ func Hint(c *ui.Ctx, semantic theme.Theme, el ui.Handle, label, binding string, 
 				})
 		},
 		overlay.TooltipOpts{
-			OpenDelay:  &delay,
-			Anchor:     anchor,
-			Label:      label,
-			Transition: PopoverTransition(scale, animate),
+			OpenDelay:    theme.TooltipDelay,
+			HasOpenDelay: true,
+			Anchor:       anchor,
+			Label:        label,
+			Transition:   PopoverTransition(scale, animate),
 		},
 	)
 }

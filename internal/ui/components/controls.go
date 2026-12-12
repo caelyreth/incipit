@@ -3,6 +3,7 @@ package components
 import (
 	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/caelyreth/incipit/locales"
+	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/svg"
 	"github.com/ekesti/etch/kit/control"
 	"github.com/ekesti/etch/kit/overlay"
@@ -78,37 +79,67 @@ type MenuButton struct {
 	Build   func(*Menu)
 }
 
+type menuButtonSlot struct {
+	open          *ui.State[bool]
+	rev           *ui.State[uint64]
+	items         []overlay.MenuItem
+	triggerBounds geom.RectF
+	trig          ui.Handle
+}
+
 func (b MenuButton) View(c *ui.Ctx, semantic theme.Theme) ui.Handle {
+	cfg := ui.Read(c, menuStyleKey)
 	scale := UIFontSize(c)
 	var trig ui.Handle
 	ui.Key(c, b.Key, func() {
-		open := ui.Use(c, func() *ui.State[bool] {
-			return ui.NewState(false)
+		slot := ui.Use(c, func() *menuButtonSlot {
+			return &menuButtonSlot{
+				open: ui.NewState(false),
+				rev:  ui.NewState(uint64(0)),
+			}
 		})
-		rev := ui.UseState(c, uint64(0))
-		rev.Get(c)
-		var m Menu
-		if b.Build != nil {
-			b.Build(&m)
-		}
-		overlay.Menu(c, open, m.overlayItems(rev),
-			func(c *ui.Ctx, h ui.Handle, opened bool) {
-				trig = iconButtonView(c, semantic, IconButton{
-					Key:       b.Key + "-btn",
-					Label:     b.Label,
-					Icon:      b.Icon,
-					Style:     SubtleButton,
-					Size:      CompactButton,
-					Selected:  opened,
-					IconColor: semantic.Icon.Muted,
-					Animate:   b.Animate,
-				}, h, true)
-			},
-			func(c *ui.Ctx, h ui.Handle, it overlay.MenuItem, st overlay.MenuRenderItemState) {
-				renderIncipitMenuItem(c, h, it, st, semantic, scale, func() { open.Set(false) })
-			},
-			incipitMenuOpts(semantic, scale, b.Label, PopoverTransition(scale, b.Animate)),
-		)
+		ui.Boundary(c, func(c *ui.Ctx) {
+			slot.rev.Get(c)
+			if slot.open.Get(c) {
+				var m Menu
+				if b.Build != nil {
+					b.Build(&m)
+				}
+				slot.items = m.overlayItems(slot.rev)
+			}
+			menuOpts := incipitMenuOpts(semantic, scale, b.Label, PopoverTransition(scale, b.Animate))
+			menuOpts.OnOpenChange = func(opened bool) {
+				if opened && cfg.presentation == SystemMenus && c != nil && b.Build != nil {
+					var m Menu
+					b.Build(&m)
+					if showNativeMenu(c, &m, slot.rev, slot.triggerBounds.X, slot.triggerBounds.Y+slot.triggerBounds.H) {
+						slot.open.Set(false)
+					}
+				}
+			}
+			overlay.Menu(c, slot.open, slot.items,
+				func(c *ui.Ctx, h ui.Handle, opened bool) {
+					h = h.OnLayout(func(bounds, _ geom.RectF) {
+						slot.triggerBounds = bounds
+					})
+					slot.trig = iconButtonView(c, semantic, IconButton{
+						Key:       b.Key + "-btn",
+						Label:     b.Label,
+						Icon:      b.Icon,
+						Style:     SubtleButton,
+						Size:      CompactButton,
+						Selected:  opened,
+						IconColor: semantic.Icon.Muted,
+						Animate:   b.Animate,
+					}, h, true)
+				},
+				func(c *ui.Ctx, h ui.Handle, it overlay.MenuItem, st overlay.MenuRenderItemState) {
+					renderIncipitMenuItem(c, h, it, st, semantic, scale, func() { slot.open.Set(false) })
+				},
+				menuOpts,
+			)
+		})
+		trig = slot.trig
 	})
 	return trig
 }

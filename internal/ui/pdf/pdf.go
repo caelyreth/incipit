@@ -24,6 +24,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
@@ -118,9 +119,11 @@ type Layout struct {
 	drawing, foot *Drawing
 	options       Options
 	// pictures are the glyphs drawn as pictures, having no outline.
-	pictures map[glyphKey]glyphPicture
+	pictures      map[glyphKey]glyphPicture
+	nextPictureID uint64
 	// outlines caches glyph paths for reuse between Write and Image.
-	outlines map[glyphKey][]text.PathSeg
+	outlinesMu sync.RWMutex
+	outlines   map[glyphKey][]text.PathSeg
 	// scale is a DIP of the drawing in points.
 	scale float32
 	cuts  []cut
@@ -193,7 +196,7 @@ func (p part) shown() []RecordOp {
 	for _, op := range p.drawing.Recorder.Ops() {
 		if op.State.Clip.HasClip {
 			cr := op.State.Clip.Rect
-			if float32(cr.Y) >= p.bottom || float32(cr.Y+cr.H) <= p.top {
+			if cr.W <= 0 || cr.H <= 0 || float32(cr.Y) >= p.bottom || float32(cr.Y+cr.H) <= p.top {
 				continue
 			}
 		}
@@ -204,16 +207,27 @@ func (p part) shown() []RecordOp {
 	return out
 }
 
-// outline returns a glyph's vector path, caching lookups.
+// outline returns a glyph's vector path, caching lookups safely for concurrent Image callers.
 func (l *Layout) outline(f *text.Font, id uint32) []text.PathSeg {
 	if f == nil {
 		return nil
 	}
 	k := glyphKey{f, id}
+	l.outlinesMu.RLock()
+	segs, ok := l.outlines[k]
+	l.outlinesMu.RUnlock()
+	if ok {
+		return segs
+	}
+	l.outlinesMu.Lock()
+	defer l.outlinesMu.Unlock()
 	if segs, ok := l.outlines[k]; ok {
 		return segs
 	}
-	segs := text.GlyphPath(f, id)
+	segs = text.GlyphPath(f, id)
+	if l.outlines == nil {
+		l.outlines = map[glyphKey][]text.PathSeg{}
+	}
 	l.outlines[k] = segs
 	return segs
 }

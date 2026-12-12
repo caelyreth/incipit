@@ -37,6 +37,7 @@ type dockPrevGroup struct {
 	hasDivider bool
 	absX, absY float32
 	measured   bool
+	enterFrom  float32
 }
 
 type dockExitGroup struct {
@@ -133,17 +134,17 @@ func (d ActionDock) View(c *ui.Ctx, semantic theme.Theme) ui.Handle {
 		}
 
 		nextPrev := make(map[string]*dockPrevGroup, len(d.Groups))
-		enterKeys := make(map[string]bool)
 		for i, g := range d.Groups {
 			k := actionGroupKey(g, i)
 			if pg, ok := st.prev[k]; ok {
 				pg.group, pg.hasDivider = g, i > 0
 				nextPrev[k] = pg
 			} else {
+				enterFrom := float32(1)
 				if st.initialized && d.Animate {
-					enterKeys[k] = true
+					enterFrom = 0
 				}
-				nextPrev[k] = &dockPrevGroup{group: g, hasDivider: i > 0}
+				nextPrev[k] = &dockPrevGroup{group: g, hasDivider: i > 0, enterFrom: enterFrom}
 			}
 		}
 		st.prev = nextPrev
@@ -171,8 +172,8 @@ func (d ActionDock) View(c *ui.Ctx, semantic theme.Theme) ui.Handle {
 						if index > 0 {
 							row = row.PadStart(gap)
 						}
-						if enterKeys[key] {
-							p := ui.SpringFrom(c, 0, 1, Settle(MotionScene))
+						if d.Animate && pg.enterFrom < 1 {
+							p := ui.SpringFrom(c, pg.enterFrom, 1, Settle(MotionScene))
 							op := ui.Clamp(c, p, 0, 1)
 							row = row.BindOpacity(op).BindScale(ui.Lerp(c, 0.8, 1.0, op))
 						}
