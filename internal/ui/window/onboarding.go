@@ -1,6 +1,7 @@
 package window
 
 import (
+	"log"
 	"path/filepath"
 	"runtime"
 
@@ -161,9 +162,10 @@ func welcome(defaultRoot, userData string, lost *onboarding.Lost, opened func(*A
 	first := appsettings.DefaultAppearance().Appearance
 	systheme.SetSource(themeSource(first))
 	settings := theme.DefaultSettings()
-	settings.Appearance = theme.Appearance(first)
+	settings.Appearance = initialOnboardingAppearance(first, systheme.IsDark())
 	view = ui.New(state.View)
-	window = etch.NewWindow(etch.WindowOptions{
+	var err error
+	window, err = etch.NewWindow(etch.WindowOptions{
 		Title:                locales.OnboardingTitle(),
 		Width:                onboardingWidth,
 		Height:               onboardingHeight,
@@ -174,9 +176,18 @@ func welcome(defaultRoot, userData string, lost *onboarding.Lost, opened func(*A
 		Content:              view.Content(),
 		BackgroundColor:      colorHex(settings.Semantic().Surface.Background),
 	})
+	if err != nil {
+		log.Printf("opening onboarding window: %v", err)
+		etch.App.Quit()
+		return
+	}
 	second = sysshell.OnSecondInstance(func([]string, string) {
 		if !window.IsDestroyed() {
 			window.Focus()
 		}
 	})
+}
+
+func initialOnboardingAppearance(choice appsettings.ThemeChoice, systemDark bool) theme.Appearance {
+	return theme.Appearance(choice.Resolved(systemDark))
 }

@@ -9,6 +9,7 @@ import (
 
 	appsettings "github.com/caelyreth/incipit/internal/app/settings"
 	"github.com/caelyreth/incipit/internal/app/storage"
+	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/ekesti/etch/sys/paths"
 )
 
@@ -140,5 +141,21 @@ func TestNotebookRootCorruptLocationReturnsError(t *testing.T) {
 	_, chosen, err := notebookRoot(userData)
 	if err == nil || chosen {
 		t.Fatalf("corrupt location returned chosen=%v, err=%v; want chosen=false and error", chosen, err)
+	}
+}
+
+func TestInitialOnboardingAppearanceResolvesSystemTheme(t *testing.T) {
+	t.Parallel()
+	if got := initialOnboardingAppearance(appsettings.System, true); got != theme.Starfield {
+		t.Fatalf("System dark resolved to %v, want Starfield (dark)", got)
+	}
+	if got := initialOnboardingAppearance(appsettings.System, false); got != theme.Daybreak {
+		t.Fatalf("System light resolved to %v, want Daybreak (light)", got)
+	}
+	if got := initialOnboardingAppearance(appsettings.Daybreak, true); got != theme.Daybreak {
+		t.Fatalf("explicit Daybreak resolved to %v, want Daybreak", got)
+	}
+	if got := initialOnboardingAppearance(appsettings.Starfield, false); got != theme.Starfield {
+		t.Fatalf("explicit Starfield resolved to %v, want Starfield", got)
 	}
 }

@@ -27,7 +27,7 @@ var errNoNotebook = errors.New("pictures need the notebook, which could not open
 // page so a picture shown twice is decoded once.
 func (a *AppState) pictures() *page.Pictures {
 	if a.shownPictures == nil {
-		a.shownPictures = &page.Pictures{Read: a.readPicture}
+		a.shownPictures = &page.Pictures{Read: a.readPicture, Wake: a.wake}
 	}
 	return a.shownPictures
 }
@@ -129,7 +129,7 @@ func (a *AppState) pickPictures(title string, multiple bool, then func([]page.In
 			Filters: []dialog.FileFilter{{Name: locales.Pictures(), Extensions: exts}},
 		})
 		if err != nil {
-			a.fail(locales.CouldntOpenDialog(), err)
+			a.onUI(func() { a.fail(locales.CouldntOpenDialog(), err) })
 			return
 		}
 		if len(paths) == 0 {

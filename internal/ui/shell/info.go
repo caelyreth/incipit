@@ -119,7 +119,7 @@ func (s *State) infoView(c *ui.Ctx, semantic theme.Theme, animate bool) {
 						components.Label(c, sheet.Place, theme.TextSmall, semantic.Text.Muted).
 							MaxLines(1).MinW(ui.Px(0))
 					})
-					now := frameNow(c)
+					now := s.frameNow(c)
 					s.infoRows(c, func() {
 						s.infoTime(c, semantic, locales.InfoCreated(), sheet.Created, now)
 						s.infoTime(c, semantic, locales.InfoEdited(), sheet.Updated, now)

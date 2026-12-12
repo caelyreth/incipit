@@ -64,7 +64,7 @@ func (s *State) armed(c *ui.Ctx, key string) bool {
 	if s.armedKey != key {
 		return false
 	}
-	now := frameNow(c)
+	now := s.frameNow(c)
 	if s.armedAt.IsZero() {
 		s.armedAt = now
 	}
@@ -99,35 +99,49 @@ func (s *State) confirmButton(
 		text = armedLabel
 	}
 	ui.Key(c, key, func() {
+		activate := func() {
+			if s.armedKey == key {
+				s.disarm()
+				s.markDirty()
+				if action != nil {
+					action()
+				}
+				return
+			}
+			s.arm(key)
+			s.markDirty()
+		}
 		button := ui.Row(c).
+			Focusable().
 			H(ui.Px(components.CompactButton.Height(scale))).PadXY(theme.Space08.DIPs(scale), 0).
 			Align(ui.AlignCenter, ui.AlignCenter).Justify(ui.AlignCenter).
 			Radius(metrics.Radius).Shrink(0).Cursor(input.CursorPointer).
 			Access(ui.Access{
 				Role:    input.RoleButton,
 				Label:   text,
+				States:  input.AccessFocusable,
 				Actions: input.ActionPress,
 			}).
 			OnKeyDown(func(ev *ui.InputEvent) {
 				if armed && matchesShortcut(ev, 0, input.KeyEscape) {
 					s.disarm()
+					s.markDirty()
+					ev.StopPropagation()
+					return
+				}
+				if matchesShortcut(ev, 0, input.KeyEnter) || matchesShortcut(ev, 0, input.KeySpace) {
+					activate()
 					ev.StopPropagation()
 				}
 			}).
 			OnBlur(func() {
 				if s.armedKey == key {
 					s.disarm()
+					s.markDirty()
 				}
 			}).
 			OnClick(func(*ui.InputEvent) {
-				if s.armedKey == key {
-					s.disarm()
-					if action != nil {
-						action()
-					}
-					return
-				}
-				s.arm(key)
+				activate()
 			})
 		amount, dangerInk := dangerTone(c, button, semantic, armed, false, animate,
 			semantic.GhostElement.Background, ui.Transparent())

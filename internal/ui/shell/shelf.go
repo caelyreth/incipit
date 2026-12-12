@@ -140,7 +140,7 @@ func (s *State) shelfView(c *ui.Ctx, semantic theme.Theme, sh shelf, st *shelfSt
 		}
 		droppedOut, okOut = dropped, ok
 		over = over || near
-		out := shelfOut(c, st, sh, hidden, *hovered, over)
+		out := s.shelfOut(c, st, sh, hidden, *hovered, over)
 		lit := boolFloat(over)
 		out = followHandle(c, box, "out", out, components.MotionPanel, animate)
 		lit = followHandle(c, box, "lit", lit, components.MotionQuick, animate)
@@ -243,7 +243,7 @@ func (s *State) shelfView(c *ui.Ctx, semantic theme.Theme, sh shelf, st *shelfSt
 	return droppedOut, okOut
 }
 
-func shelfOut(c *ui.Ctx, st *shelfState, sh shelf, hidden, hovered, over bool) float32 {
+func (s *State) shelfOut(c *ui.Ctx, st *shelfState, sh shelf, hidden, hovered, over bool) float32 {
 	if hidden {
 		st.open, st.hoverAt = false, time.Time{}
 		return 0
@@ -260,7 +260,7 @@ func shelfOut(c *ui.Ctx, st *shelfState, sh shelf, hidden, hovered, over bool) f
 		st.open, st.hoverAt = true, time.Time{}
 		return 1
 	}
-	now := frameNow(c)
+	now := s.frameNow(c)
 	if st.hoverAt.IsZero() {
 		st.hoverAt = now
 	}

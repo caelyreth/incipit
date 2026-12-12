@@ -1,8 +1,12 @@
 package theme
 
 import (
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/ekesti/etch/ui"
+	"github.com/ekesti/etch/ui/uitest"
 )
 
 // sameColors compares only colors; labels always name the target.
@@ -68,4 +72,111 @@ func TestReversingAChangeKeepsItsMomentum(t *testing.T) {
 		!sameColors(settled, starfield.Semantic()) {
 		t.Fatal("the reversal never settled")
 	}
+}
+
+func TestTransitionFrameNowUnifiedAcrossViewsAndReopen(t *testing.T) {
+	t.Parallel()
+	starfield, daybreak := DefaultSettings(), DefaultSettings()
+	daybreak.Appearance = Daybreak
+
+	var colors Transition
+	colors.Jump(starfield.Semantic())
+
+	// Simulate an initial window running for 5 seconds of uptime, then closing
+	// (macOS close-and-reopen resets the new ui.View's c.Now() to 0).
+	var v1Got Theme
+	var v1Moving bool
+	tv1, err := uitest.NewTestView(func(c *ui.Ctx) {
+		v1Got, v1Moving = colors.At(starfield, colors.FrameNow(c))
+	}, uitest.TestViewOptions{Width: 100, Height: 100, Scale: 1, Backend: "noop"})
+	if err != nil {
+		t.Fatalf("NewTestView(v1): %v", err)
+	}
+	tv1.StepFrame(5 * time.Second)
+	tv1.Close()
+	if v1Moving || !sameColors(v1Got, starfield.Semantic()) {
+		t.Fatalf("initial view should be settled on starfield, moving=%v", v1Moving)
+	}
+
+	// Reopened main view (c.Now() == 0) + simultaneous second view (e.g. export).
+	var v2Got, v3Got Theme
+	var v2Moving, v3Moving bool
+	var nilNow time.Time
+	rev2 := ui.NewState(uint64(0))
+	rev3 := ui.NewState(uint64(0))
+	tv2, err := uitest.NewTestView(func(c *ui.Ctx) {
+		_ = rev2.Get(c)
+		nilNow = (*Transition)(nil).FrameNow(c)
+		v2Got, v2Moving = colors.At(daybreak, colors.FrameNow(c))
+	}, uitest.TestViewOptions{Width: 100, Height: 100, Scale: 1, Backend: "noop"})
+	if err != nil {
+		t.Fatalf("NewTestView(v2): %v", err)
+	}
+	defer tv2.Close()
+
+	tv3, err := uitest.NewTestView(func(c *ui.Ctx) {
+		_ = rev3.Get(c)
+		v3Got, v3Moving = colors.At(daybreak, colors.FrameNow(c))
+	}, uitest.TestViewOptions{Width: 100, Height: 100, Scale: 1, Backend: "noop"})
+	if err != nil {
+		t.Fatalf("NewTestView(v3): %v", err)
+	}
+	defer tv3.Close()
+
+	tv2.StepFrame(0)
+	tv3.StepFrame(0)
+	if nilNow.IsZero() {
+		t.Fatal("nil Transition.FrameNow returned zero time")
+	}
+
+	// Retarget outside any ui.Ctx (as showAppearance does), then advance both views.
+	colors.Retarget(daybreak.Semantic(), colors.Now())
+	rev2.Touch()
+	rev3.Touch()
+	tv2.StepFrame(ThemeTransition / 3)
+	tv3.StepFrame(ThemeTransition / 3)
+	if !v2Moving || sameColors(v2Got, starfield.Semantic()) || sameColors(v2Got, daybreak.Semantic()) {
+		t.Fatalf("reopened view did not animate after retarget: moving=%v", v2Moving)
+	}
+	if !v3Moving || sameColors(v3Got, starfield.Semantic()) || sameColors(v3Got, daybreak.Semantic()) {
+		t.Fatalf("secondary view did not animate after retarget: moving=%v", v3Moving)
+	}
+
+	rev2.Touch()
+	rev3.Touch()
+	tv2.StepFrame(3 * ThemeTransition)
+	tv3.StepFrame(3 * ThemeTransition)
+	if v2Moving || !sameColors(v2Got, daybreak.Semantic()) {
+		t.Fatalf("reopened view did not settle to daybreak: moving=%v", v2Moving)
+	}
+	if v3Moving || !sameColors(v3Got, daybreak.Semantic()) {
+		t.Fatalf("secondary view did not settle to daybreak: moving=%v", v3Moving)
+	}
+}
+
+func TestTransitionConcurrentAccessRaceFree(t *testing.T) {
+	t.Parallel()
+	starfield, daybreak := DefaultSettings(), DefaultSettings()
+	daybreak.Appearance = Daybreak
+	var colors Transition
+	colors.Jump(starfield.Semantic())
+
+	var wg sync.WaitGroup
+	for i := range 4 {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for j := range 50 {
+				now := colors.Now()
+				if (id+j)%2 == 0 {
+					colors.Retarget(daybreak.Semantic(), now)
+					_, _ = colors.At(daybreak, now.Add(time.Millisecond))
+				} else {
+					colors.Retarget(starfield.Semantic(), now)
+					_, _ = colors.At(starfield, now.Add(time.Millisecond))
+				}
+			}
+		}(i)
+	}
+	wg.Wait()
 }

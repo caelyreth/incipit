@@ -291,7 +291,7 @@ func (s *State) deskStrip(c *ui.Ctx, semantic theme.Theme, animate bool) {
 				return
 			}
 			s.desk.inputs++
-			s.desk.inputAt = frameNow(c)
+			s.desk.inputAt = s.frameNow(c)
 			s.desk.armed = true
 			s.desk.touching = ph == motion.Direct && !lift && dx != 0
 			ms := motion.ScrollState{X: s.stripX(), MaxX: s.stripMaxX()}
@@ -418,7 +418,7 @@ func (s *State) stripAt(x float32) {
 // the desk moves the strip itself, it goes where it is sent.
 func (s *State) magnet(c *ui.Ctx, k float32, animate bool) {
 	x := s.stripX()
-	since := frameNow(c).Sub(s.desk.inputAt)
+	since := s.frameNow(c).Sub(s.desk.inputAt)
 	quiet := !s.desk.inputAt.IsZero() && since >= magnetQuiet
 	if s.desk.armed && !s.desk.inputAt.IsZero() && since < magnetQuiet {
 		after(c, "desk-magnet-quiet", magnetQuiet-since)

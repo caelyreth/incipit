@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/caelyreth/incipit/locales"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -122,5 +123,64 @@ func TestDeskKeyStableAcrossFieldDeskToggle(t *testing.T) {
 	settle(tester)
 	if mounts != 1 {
 		t.Fatalf("Field <-> Desk toggle remounted sheet editor (mounts = %d, want 1)", mounts)
+	}
+}
+
+func TestQueryFieldSuggestionsPopoverSettlesToIdle(t *testing.T) {
+	t.Parallel()
+	state, _, tester := onDesk(t)
+	state.StartFind("")
+	tester.Frame()
+	settle(tester)
+
+	// Typing "$h" opens the query suggestions popover while focused.
+	tester.Type("$h")
+	tester.Frame()
+	settle(tester)
+
+	if !state.finder.input.completing(state.FindQuery) {
+		t.Fatalf("expected active completion for %q, items=%d", state.FindQuery, len(state.finder.input.completion.Items))
+	}
+	if _, ok := tester.Find(locales.Suggestions()); !ok {
+		t.Fatalf("expected suggestions popover (%q) to be open, nodes=%v", locales.Suggestions(), tester.Texts())
+	}
+	// With animations enabled, the focused TextInput only keeps its caret-blink
+	// timer; there must be zero pending frames/scopes/channels from popover rebuilds.
+	if st := tester.tv.IdleStatus(); tester.FramePending() || st.PendingScopes != 0 || st.ActiveChannels != 0 {
+		t.Fatalf("suggestions popover caused continuous rebuilds: framePending=%v status=%+v", tester.FramePending(), st)
+	}
+
+	// With ReduceMotion enabled (no TextInput caret-blink timer), the entire view
+	// must settle cleanly to IdleStatus().Idle == true with the popover still open.
+	tester.SetPreferences(ui.EnvPreferences{ReduceMotion: true})
+	tester.Frame()
+	settle(tester)
+	if _, ok := tester.Find(locales.Suggestions()); !ok {
+		t.Fatalf("expected suggestions popover to remain open, nodes=%v", tester.Texts())
+	}
+	if st := tester.tv.IdleStatus(); !st.Idle {
+		t.Fatalf("suggestions popover did not settle to idle (continuous rebuild loop): %+v", st)
+	}
+
+	// Highlighting a different suggestion updates the popover and settles cleanly back to idle.
+	if len(state.finder.input.completion.Items) > 1 {
+		before := state.finder.input.suggestion
+		tester.Key(0, input.KeyDown)
+		tester.Frame()
+		settle(tester)
+		if state.finder.input.suggestion == before {
+			t.Fatalf("KeyDown did not advance suggestion index (still %d)", before)
+		}
+		if st := tester.tv.IdleStatus(); !st.Idle {
+			t.Fatalf("suggestions popover did not settle to idle after KeyDown: %+v", st)
+		}
+	}
+
+	// Typing another character updates suggestions and still settles cleanly to idle.
+	tester.Type("e")
+	tester.Frame()
+	settle(tester)
+	if st := tester.tv.IdleStatus(); !st.Idle {
+		t.Fatalf("suggestions popover did not settle to idle after further typing: %+v", st)
 	}
 }

@@ -357,7 +357,7 @@ func (settingsCard) drawsLive(*State) bool { return true }
 func (sc settingsCard) view(s *State, c *ui.Ctx, semantic theme.Theme, box ui.Handle, fr stageFrame, sh shape, current bool, m blockMetrics, animate bool) {
 	// Pressed in its category's card, it is marked a moment as it arrives
 	// where it always stands.
-	if a := s.arrivalAt(fr.ID, frameNow(c)); a > 0 {
+	if a := s.arrivalAt(fr.ID, s.frameNow(c)); a > 0 {
 		box = box.Bg(semantic.Accent.Tint.ScaleAlpha(a))
 	}
 	box.Body(func() {

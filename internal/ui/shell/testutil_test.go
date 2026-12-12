@@ -51,8 +51,8 @@ func newShellTester(t testing.TB, build func(*ui.Ctx), w, h int) *shellTester {
 	}
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		_ = rev.Get(c)
-		st.now = frameNow(c)
 		build(c)
+		st.now = (*theme.Transition)(nil).FrameNow(c)
 	}, uitest.TestViewOptions{
 		Width:   w,
 		Height:  h,

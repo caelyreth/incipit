@@ -146,7 +146,9 @@ type AppState struct {
 	seeking bool
 	// shortcutMap caches globalShortcut resolution while Product.Keymap is unchanged.
 	shortcutMap *keymap.Keymap
+	shortcutOS  string
 	shortcuts   []globalShortcut
+	quitFn      func()
 	rev         atomic.Pointer[ui.State[uint64]]
 	exportRev   atomic.Pointer[ui.State[uint64]]
 }
@@ -313,13 +315,13 @@ func (a *AppState) sheetView(c *ui.Ctx, open shell.Page, frame shell.SheetFrame)
 	if !ok || !isColumn {
 		return
 	}
-	semantic, moving := a.sheetTheme(session, open.ID, time.Unix(0, 0).Add(c.Now()))
-	if moving {
-		c.RequestFrame()
-	}
 	var boxRef *ui.Ref
 	var prevFocusWithin *bool
 	ui.Key(c, open.Column, func() {
+		semantic, moving := a.sheetTheme(session, open.ID, session.colors.FrameNow(c))
+		if moving {
+			c.RequestFrame()
+		}
 		boxRef = ui.UseRef(c)
 		prevFocusWithin = ui.Use(c, func() *bool { return new(bool) })
 		box := ui.Col(c).
@@ -604,7 +606,7 @@ func (a *AppState) showAppearance() {
 	a.Shell.Settings = a.appearanceSettings()
 	target := a.Shell.Settings.Semantic()
 	if a.Product.Presentation.Motion {
-		a.colors.Retarget(target, time.Now())
+		a.colors.Retarget(target, a.colors.Now())
 	} else {
 		a.colors.Jump(target)
 	}
@@ -742,7 +744,10 @@ func (a *AppState) View(c *ui.Ctx) {
 	}
 	a.stateRev().Get(c)
 	a.refreshEditorChrome()
-	semantic, _ := a.colors.At(a.Shell.Settings, time.Unix(0, 0).Add(c.Now()))
+	semantic, changing := a.colors.At(a.Shell.Settings, a.colors.FrameNow(c))
+	if changing {
+		c.RequestFrame()
+	}
 	animate := components.MotionEnabled(c, a.Shell.Appearance.Motion)
 	inSettings := a.Shell.InSettings() && !a.Shell.OnDesk()
 	if inSettings {

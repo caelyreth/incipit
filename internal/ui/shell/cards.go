@@ -283,7 +283,7 @@ func (s *State) cardView(c *ui.Ctx, semantic theme.Theme, fr stageFrame, cd card
 				// Arriving, it is marked, unless it is its own row, which is.
 				arriving := float32(0)
 				if !slices.Contains(cd.rows, fr.ID) {
-					arriving = s.arrivalAt(fr.ID, frameNow(c))
+					arriving = s.arrivalAt(fr.ID, s.frameNow(c))
 				}
 				groundColor = components.Blend(semantic.Surface.Page, semantic.Accent.Tint, arriving)
 				frame = frame.Bg(groundColor).Border(ui.Border{Width: rim, Color: semantic.Border.Variant})

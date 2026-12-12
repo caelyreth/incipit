@@ -49,7 +49,7 @@ func (s *State) dragFrom(c *ui.Ctx, h ui.Handle, v shellDrag) bool {
 }
 
 func (s *State) dragPreview(c *ui.Ctx, v shellDrag) {
-	semantic, _ := s.Colors.At(s.Settings, frameNow(c))
+	semantic, _ := s.Colors.At(s.Settings, s.Colors.FrameNow(c))
 	scale := s.Settings.UIFontSize
 	k := scale / theme.DefaultUIFontSize
 	var icon components.IconName
@@ -129,9 +129,9 @@ func (s *State) springLoad(c *ui.Ctx, id string, g GroupItem, over bool, from st
 		}
 		return
 	case sp.id != id:
-		*sp = springing{id: id, at: frameNow(c)}
+		*sp = springing{id: id, at: s.frameNow(c)}
 	}
-	if left := springFor - frameNow(c).Sub(sp.at); left > 0 {
+	if left := springFor - s.frameNow(c).Sub(sp.at); left > 0 {
 		after(c, "spring-"+id, left)
 		return
 	}

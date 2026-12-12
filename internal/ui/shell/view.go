@@ -27,7 +27,8 @@ func (s *State) Typing() bool {
 // and the writing actions floating over them.
 func (s *State) View(c *ui.Ctx) {
 	_ = s.revState().Get(c)
-	now := frameNow(c)
+	now := s.Colors.FrameNow(c)
+	s.syncClock(c, now)
 	semantic, changing := s.Colors.At(s.Settings, now)
 	s.requestNextFrame(c, "view-colors", changing)
 	followWait := s.follow(now)
@@ -55,7 +56,7 @@ func (s *State) View(c *ui.Ctx) {
 		OnKeyDown(func(ev *ui.InputEvent) {
 			s.markDirty()
 			if matchesShortcut(ev, 0, input.KeyEscape) {
-				if s.deskEscape(frameNow(c)) {
+				if s.deskEscape(s.frameNow(c)) {
 					ev.StopPropagation()
 				}
 			}

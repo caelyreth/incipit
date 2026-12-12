@@ -62,7 +62,7 @@ func (s *State) reveal(c *ui.Ctx, frames []stageFrame, f found) {
 		})
 		return
 	}
-	now := frameNow(c)
+	now := s.frameNow(c)
 	soonest := arrivalFor
 	var reset uint64
 	for id, a := range s.field.arrivals {

@@ -353,12 +353,12 @@ func (s *State) switcherView(c *ui.Ctx, semantic theme.Theme, width, list float3
 		sw.focus = sw.open && !inputRef.IsFocused()
 		if sw.query != sw.lastQuery {
 			sw.lastQuery = sw.query
-			sw.typed = frameNow(c)
+			sw.typed = s.frameNow(c)
 		}
 		if sw.query != sw.applied {
 			// The lists follow what is written once it pauses, or at once
 			// when it is cleared.
-			if wait := switchPause - frameNow(c).Sub(sw.typed); wait > 0 && strings.TrimSpace(sw.query) != "" {
+			if wait := switchPause - s.frameNow(c).Sub(sw.typed); wait > 0 && strings.TrimSpace(sw.query) != "" {
 				after(c, "desk-switch-wait", wait)
 			} else {
 				s.applySwitchQuery()
@@ -517,7 +517,7 @@ func (s *State) switchRowView(c *ui.Ctx, semantic theme.Theme, i int, row switch
 			}
 			ui.Col(c).W(ui.Flex(1)).MinW(ui.Px(0)).Gap(theme.Space02.DIPs(scale)).Body(func() {
 				components.Label(c, sheetTitle(row.sheet), theme.RowTitle, title).MaxLines(1).W(ui.Pct(1))
-				components.Label(c, switchMeta(row, c), theme.RowNote, semantic.Text.Muted).MaxLines(1).W(ui.Pct(1))
+				components.Label(c, switchMeta(row, s.frameNow(c)), theme.RowNote, semantic.Text.Muted).MaxLines(1).W(ui.Pct(1))
 			})
 			if row.front {
 				components.BadgeFrame(ui.Row(c), scale).
@@ -533,7 +533,7 @@ func (s *State) switchRowView(c *ui.Ctx, semantic theme.Theme, i int, row switch
 
 // switchMeta is a row's second line: the line found, or where the sheet
 // is filed, when it last changed and how many words it holds.
-func switchMeta(row switchRow, c *ui.Ctx) string {
+func switchMeta(row switchRow, now time.Time) string {
 	if line := strings.TrimSpace(row.line); line != "" {
 		return line
 	}
@@ -541,7 +541,7 @@ func switchMeta(row switchRow, c *ui.Ctx) string {
 	if row.group.Name != "" {
 		parts = append(parts, row.group.Title())
 	}
-	if at := when(row.sheet.Updated, frameNow(c)); at != "" {
+	if at := when(row.sheet.Updated, now); at != "" {
 		parts = append(parts, at)
 	}
 	parts = append(parts, words(row.sheet.Words))

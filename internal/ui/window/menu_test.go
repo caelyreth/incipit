@@ -6,7 +6,9 @@ import (
 	"github.com/caelyreth/incipit/internal/app/keymap"
 	appsettings "github.com/caelyreth/incipit/internal/app/settings"
 	"github.com/ekesti/etch"
+	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/sys/menu"
+	"github.com/ekesti/etch/ui"
 )
 
 func TestMainMenuExposesAppAndWorkspaceCommands(t *testing.T) {
@@ -195,4 +197,92 @@ func chordFor(t *testing.T, app *AppState, command keymap.CommandID) keymap.Chor
 		t.Fatalf("%s has no key", command)
 	}
 	return chord
+}
+
+func TestNonDarwinMenusAndShortcutsExposeSettingsShortcutsQuit(t *testing.T) {
+	t.Parallel()
+	for _, goos := range []string{"linux", "windows"} {
+		t.Run(goos, func(t *testing.T) {
+			t.Parallel()
+			app, err := NewAppState()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = app.Close() }()
+
+			m := app.mainMenuFor(goos)
+			for _, top := range m.Items() {
+				if top.Role == menu.RoleAppMenu || top.Role == menu.RoleHelp {
+					t.Fatalf("%s top-level menu uses mac-only hidden role %q", goos, top.Role)
+				}
+			}
+
+			settingsItem := m.ItemByID(string(keymap.Settings))
+			if !menuItemVisibleFor(m, settingsItem, goos) {
+				t.Fatalf("%s: Settings menu item is missing or hidden: %#v", goos, settingsItem)
+			}
+			shortcutsItem := m.ItemByID(string(keymap.Shortcuts))
+			if !menuItemVisibleFor(m, shortcutsItem, goos) {
+				t.Fatalf("%s: Shortcuts menu item is missing or hidden: %#v", goos, shortcutsItem)
+			}
+			var quitItem *menu.MenuItem
+			eachMenuItem(m, func(item *menu.MenuItem) {
+				if item.Role == menu.RoleQuit {
+					quitItem = item
+				}
+			})
+			if !menuItemVisibleFor(m, quitItem, goos) {
+				t.Fatalf("%s: Quit menu item is missing or hidden: %#v", goos, quitItem)
+			}
+
+			// If a menu item becomes hidden, windowShortcuts must not skip its chord.
+			settingsItem.Hidden = true
+			if app.menuHandlesPrimaryKey(goos, keymap.Settings) {
+				t.Fatalf("%s: hidden Settings item reported as handled by native menu", goos)
+			}
+			app.shortcutMap = nil
+			foundHiddenSettings := false
+			for _, sc := range app.windowShortcutsFor(goos) {
+				if sc.command == keymap.Settings {
+					foundHiddenSettings = true
+					break
+				}
+			}
+			if !foundHiddenSettings {
+				t.Fatalf("%s: windowShortcuts skipped hidden Settings command", goos)
+			}
+			settingsItem.Hidden = false
+			app.shortcutMap = nil
+
+			if goos == "linux" {
+				// Linux has no-op native app menus, so windowShortcuts must register
+				// Settings and Shortcuts directly, and pressedCommands must handle Ctrl+Q.
+				hasCmd := map[keymap.CommandID]bool{}
+				for _, sc := range app.windowShortcutsFor("linux") {
+					hasCmd[sc.command] = true
+				}
+				for _, want := range []keymap.CommandID{keymap.Settings, keymap.Shortcuts, keymap.NewPage} {
+					if !hasCmd[want] {
+						t.Fatalf("linux windowShortcuts missing %s", want)
+					}
+				}
+				if mods, key, ok := keymap.Native(chordFor(t, app, keymap.Settings), keymap.PlatformOther); !ok ||
+					!app.pressedCommandsFor("linux", nil, &ui.InputEvent{Kind: ui.EventKeyDown, Mods: mods, Key: key}) {
+					t.Fatal("linux pressedCommands did not handle Settings shortcut")
+				}
+				if !app.Shell.InSettings() {
+					t.Fatal("linux Settings shortcut did not open Settings")
+				}
+				if mods, key, ok := keymap.Native(chordFor(t, app, keymap.Shortcuts), keymap.PlatformOther); !ok ||
+					!app.pressedCommandsFor("linux", nil, &ui.InputEvent{Kind: ui.EventKeyDown, Mods: mods, Key: key}) {
+					t.Fatal("linux pressedCommands did not handle Shortcuts shortcut")
+				}
+				quitCalled := false
+				app.quitFn = func() { quitCalled = true }
+				if !app.pressedCommandsFor("linux", nil, &ui.InputEvent{Kind: ui.EventKeyDown, Mods: input.ModCtrl, Key: input.KeyQ}) || !quitCalled {
+					t.Fatal("linux pressedCommands did not handle Ctrl+Q Quit")
+				}
+			}
+		})
+	}
 }

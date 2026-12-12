@@ -20,7 +20,7 @@ func (s *State) fieldScroll(c *ui.Ctx, ev *ui.InputEvent) {
 	if ev == nil {
 		return
 	}
-	now := frameNow(c)
+	now := s.frameNow(c)
 	s.field.home, s.field.homing = false, false
 	if ev.DX != 0 || ev.DY != 0 {
 		s.field.manual = now.Add(fieldHold)

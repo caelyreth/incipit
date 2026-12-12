@@ -142,9 +142,9 @@ func (s *State) shift(c *ui.Ctx, field ui.Handle, frames []stageFrame, f found, 
 		t = 0
 	case animate && s.field.now.depth == stageSwap:
 		if s.field.swapAt.IsZero() {
-			s.field.swapAt = frameNow(c)
+			s.field.swapAt = s.frameNow(c)
 		}
-		elapsed := frameNow(c).Sub(s.field.swapAt)
+		elapsed := s.frameNow(c).Sub(s.field.swapAt)
 		t = max(0, min(1, float32(elapsed)/float32(components.MotionScene)))
 		s.requestNextFrame(c, "field-swap", t < 1)
 	case animate:

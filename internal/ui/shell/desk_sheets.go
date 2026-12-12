@@ -90,9 +90,9 @@ func (s *State) headShown(c *ui.Ctx, hovered bool) float32 {
 		// The page tells when on its own clock; the head goes by the
 		// frame's, from the frame that first saw the page written.
 		if wrote := s.Wrote(); !wrote.Equal(s.desk.wrote) {
-			s.desk.wrote, s.desk.wroteAt = wrote, frameNow(c)
+			s.desk.wrote, s.desk.wroteAt = wrote, s.frameNow(c)
 		}
-		if since := frameNow(c).Sub(s.desk.wroteAt); !s.desk.wroteAt.IsZero() && since < headQuiet {
+		if since := s.frameNow(c).Sub(s.desk.wroteAt); !s.desk.wroteAt.IsZero() && since < headQuiet {
 			after(c, "desk-head-quiet", headQuiet-since)
 			return 0
 		}

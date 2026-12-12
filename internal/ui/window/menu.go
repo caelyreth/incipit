@@ -1,6 +1,7 @@
 package window
 
 import (
+	"runtime"
 	"strings"
 
 	"github.com/caelyreth/incipit/internal/app/keymap"
@@ -17,6 +18,10 @@ import (
 // teaches the app and Help's search finds any verb. Edit's text items
 // keep Etch's roles, so text fields anywhere still cut, copy and paste.
 func (a *AppState) MainMenu() *menu.Menu {
+	return a.mainMenuFor(runtime.GOOS)
+}
+
+func (a *AppState) mainMenuFor(goos string) *menu.Menu {
 	a.menuItems = map[keymap.CommandID]*commandItem{}
 	a.menuShown = map[*menu.MenuItem]menuShown{}
 	a.menuOffers = map[vocab.CommandID]engine.Offered{}
@@ -44,8 +49,69 @@ func (a *AppState) MainMenu() *menu.Menu {
 		c.label, c.ellipsis = item.Label, true
 		return item
 	}
-	appMenu := menu.NewMenu([]*menu.MenuItem{
-		{
+	mac := goos == "darwin"
+	fileItems := []*menu.MenuItem{
+		command(keymap.NewPage),
+		command(keymap.NewGroup),
+		menu.Separator(),
+		ellipsis(command(keymap.FindPage)),
+		menu.Separator(),
+		command(keymap.Duplicate),
+		ellipsis(command(keymap.Rename)),
+		command(keymap.Pin),
+		command(keymap.SheetInfo),
+		menu.Separator(),
+		ellipsis(command(keymap.Export)),
+		menu.Separator(),
+		command(keymap.SplitPage),
+		menu.Separator(),
+		command(keymap.ClosePage),
+		command(keymap.CloseOthers),
+		{Role: menu.RoleClose, Label: locales.CommandCloseWindow()},
+		menu.Separator(),
+		command(keymap.Trash),
+		ellipsis(command(keymap.EmptyTrash)),
+	}
+	if !mac {
+		fileItems = append(fileItems,
+			menu.Separator(),
+			ellipsis(command(keymap.Settings)),
+			menu.Separator(),
+			&menu.MenuItem{Role: menu.RoleQuit},
+		)
+	}
+	editItems := []*menu.MenuItem{
+		a.fieldUndo(),
+		a.fieldRedo(),
+		{Role: menu.RoleUndo},
+		{Role: menu.RoleRedo},
+		menu.Separator(),
+		{Role: menu.RoleCut},
+		{Role: menu.RoleCopy},
+		{Role: menu.RolePaste},
+	}
+	if mac {
+		editItems = append(editItems, &menu.MenuItem{Role: menu.RolePasteAndMatchStyle})
+	}
+	editItems = append(editItems,
+		&menu.MenuItem{Role: menu.RoleDelete},
+		&menu.MenuItem{Role: menu.RoleSelectAll},
+		menu.Separator(),
+		ellipsis(command(keymap.FindInSheet)),
+	)
+	editItems = append(editItems, a.spellingMenu(command)...)
+
+	helpMenu := &menu.MenuItem{
+		Label:   locales.MenuHelp(),
+		Submenu: []*menu.MenuItem{command(keymap.Shortcuts)},
+	}
+	if mac {
+		helpMenu.Role = menu.RoleHelp
+	}
+
+	var top []*menu.MenuItem
+	if mac {
+		top = append(top, &menu.MenuItem{
 			Role: menu.RoleAppMenu,
 			Submenu: []*menu.MenuItem{
 				{Role: menu.RoleAbout},
@@ -60,55 +126,23 @@ func (a *AppState) MainMenu() *menu.Menu {
 				menu.Separator(),
 				{Role: menu.RoleQuit},
 			},
+		})
+	}
+	top = append(top,
+		&menu.MenuItem{
+			Role:    menu.RoleFileMenu,
+			Label:   locales.MenuFile(),
+			Submenu: fileItems,
 		},
-		{
-			Label: locales.MenuFile(),
-			Submenu: []*menu.MenuItem{
-				command(keymap.NewPage),
-				command(keymap.NewGroup),
-				menu.Separator(),
-				ellipsis(command(keymap.FindPage)),
-				menu.Separator(),
-				command(keymap.Duplicate),
-				ellipsis(command(keymap.Rename)),
-				command(keymap.Pin),
-				command(keymap.SheetInfo),
-				menu.Separator(),
-				ellipsis(command(keymap.Export)),
-				menu.Separator(),
-				command(keymap.SplitPage),
-				menu.Separator(),
-				command(keymap.ClosePage),
-				command(keymap.CloseOthers),
-				{Role: menu.RoleClose, Label: locales.CommandCloseWindow()},
-				menu.Separator(),
-				command(keymap.Trash),
-				ellipsis(command(keymap.EmptyTrash)),
-			},
+		&menu.MenuItem{
+			Label:   locales.MenuEdit(),
+			Submenu: editItems,
 		},
-		{
-			Label: locales.MenuEdit(),
-			Submenu: append([]*menu.MenuItem{
-				a.fieldUndo(),
-				a.fieldRedo(),
-				{Role: menu.RoleUndo},
-				{Role: menu.RoleRedo},
-				menu.Separator(),
-				{Role: menu.RoleCut},
-				{Role: menu.RoleCopy},
-				{Role: menu.RolePaste},
-				{Role: menu.RolePasteAndMatchStyle},
-				{Role: menu.RoleDelete},
-				{Role: menu.RoleSelectAll},
-				menu.Separator(),
-				ellipsis(command(keymap.FindInSheet)),
-			}, a.spellingMenu(command)...),
-		},
-		{
+		&menu.MenuItem{
 			Label:   locales.MenuFormat(),
 			Submenu: append(a.offeredItems(), command(keymap.FormatTools)),
 		},
-		{
+		&menu.MenuItem{
 			Label: locales.MenuView(),
 			Submenu: []*menu.MenuItem{
 				command(keymap.Field),
@@ -122,7 +156,7 @@ func (a *AppState) MainMenu() *menu.Menu {
 				{Role: menu.RoleToggleFullScreen},
 			},
 		},
-		{
+		&menu.MenuItem{
 			Label: locales.MenuGo(),
 			Submenu: []*menu.MenuItem{
 				command(keymap.Back),
@@ -135,14 +169,12 @@ func (a *AppState) MainMenu() *menu.Menu {
 				command(keymap.PreviousPage),
 			},
 		},
-		{Role: menu.RoleWindowMenu},
-		{
-			Role:    menu.RoleHelp,
-			Label:   locales.MenuHelp(),
-			Submenu: []*menu.MenuItem{command(keymap.Shortcuts)},
-		},
-	})
+		&menu.MenuItem{Role: menu.RoleWindowMenu},
+		helpMenu,
+	)
+	appMenu := menu.NewMenu(top)
 	a.menu = appMenu
+	a.shortcutMap = nil
 	// The system's items keep the keys their roles gave them; they stand
 	// down while recording, and come back from here.
 	a.systemKeys = make(map[*menu.MenuItem]string)
@@ -453,4 +485,53 @@ func eachItem(items []*menu.MenuItem, visit func(*menu.MenuItem)) {
 		visit(item)
 		eachItem(item.Submenu, visit)
 	}
+}
+
+func isMacOnlyRole(role menu.MenuRole) bool {
+	switch role {
+	case menu.RoleAbout, menu.RoleHide, menu.RoleHideOthers, menu.RoleUnhide, menu.RoleFront,
+		menu.RoleServices, menu.RoleStartSpeaking, menu.RoleStopSpeaking, menu.RoleAppMenu,
+		menu.RolePasteAndMatchStyle, menu.RoleWindow, menu.RoleHelp:
+		return true
+	}
+	return false
+}
+
+// menuItemVisibleFor reports whether target stands on a visible path in m on
+// goos (neither target nor any enclosing submenu is hidden).
+func menuItemVisibleFor(m *menu.Menu, target *menu.MenuItem, goos string) bool {
+	if m == nil || target == nil {
+		return false
+	}
+	var walk func([]*menu.MenuItem) bool
+	walk = func(items []*menu.MenuItem) bool {
+		for _, it := range items {
+			if it == nil || it.Hidden || (goos != "darwin" && isMacOnlyRole(it.Role)) {
+				continue
+			}
+			if it == target {
+				return true
+			}
+			if walk(it.Submenu) {
+				return true
+			}
+		}
+		return false
+	}
+	return walk(m.Items())
+}
+
+// menuHandlesPrimaryKey reports whether the native application menu bar on
+// goos delivers id's primary chord directly. Linux's Etch backend has a no-op
+// SetApplicationMenu, and hidden menu items never fire accelerators, so
+// windowShortcuts must keep those chords active.
+func (a *AppState) menuHandlesPrimaryKey(goos string, id keymap.CommandID) bool {
+	if goos == "linux" || a == nil || a.menu == nil {
+		return false
+	}
+	c := a.menuItems[id]
+	if c == nil || c.item == nil {
+		return false
+	}
+	return menuItemVisibleFor(a.menu, c.item, goos)
 }

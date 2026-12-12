@@ -143,7 +143,7 @@ func (a *AppState) changeNotebookFolder() {
 			ButtonLabel:       locales.ChooseFolder(),
 		})
 		if err != nil {
-			a.fail(locales.CouldntOpenDialog(), err)
+			a.onUI(func() { a.fail(locales.CouldntOpenDialog(), err) })
 			return
 		}
 		if len(paths) == 0 {
@@ -154,7 +154,7 @@ func (a *AppState) changeNotebookFolder() {
 			return
 		}
 		if err := storage.ChooseRoot(userData, next); err != nil {
-			a.fail(locales.NotebookLocation(), err)
+			a.onUI(func() { a.fail(locales.NotebookLocation(), err) })
 			return
 		}
 		a.onUI(func() {
@@ -210,7 +210,7 @@ func (a *AppState) restoreNotebookBackup(option settings.BackupOption) {
 			DestructiveButtons: []int{1},
 		})
 		if err != nil {
-			a.fail(locales.CouldntOpenDialog(), err)
+			a.onUI(func() { a.fail(locales.CouldntOpenDialog(), err) })
 			return
 		}
 		if res.Button != 1 {

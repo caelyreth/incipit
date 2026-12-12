@@ -31,6 +31,29 @@ func frameNow(c *ui.Ctx) time.Time {
 	return wallClockEpoch.Add(c.Now())
 }
 
+// syncClock aligns the shell's view-relative clock epoch to now (from
+// s.Colors.FrameNow(c)) so build and event callbacks share the exact same
+// per-View timeline across window reopens and deterministic TestView stepping.
+func (s *State) syncClock(c *ui.Ctx, now time.Time) {
+	if s == nil || c == nil {
+		return
+	}
+	s.clockEpoch = now.Add(-c.Now())
+}
+
+// frameNow returns the current frame timestamp for c in the shell's active
+// view clock domain without invoking UI hooks, so it is safe in both build
+// code and event callbacks.
+func (s *State) frameNow(c *ui.Ctx) time.Time {
+	if s != nil && !s.clockEpoch.IsZero() {
+		if c == nil {
+			return s.clockEpoch
+		}
+		return s.clockEpoch.Add(c.Now())
+	}
+	return frameNow(c)
+}
+
 func (s *State) requestNextFrame(c *ui.Ctx, _ string, active bool) {
 	if s == nil || c == nil || !active {
 		return
@@ -83,9 +106,10 @@ func matchesShortcut(ev *ui.InputEvent, mods input.Modifiers, key input.Key) boo
 }
 
 type afterTimerSlot struct {
-	fired    atomic.Bool
-	flip     uint64
-	deadline time.Time
+	fired       atomic.Bool
+	flip        uint64
+	deadline    time.Duration
+	hasDeadline bool
 }
 
 func after(c *ui.Ctx, key string, d time.Duration) {
@@ -101,15 +125,16 @@ func after(c *ui.Ctx, key string, d time.Duration) {
 		if slot.fired.Swap(false) {
 			slot.flip ^= 1
 		}
-		at := frameNow(c).Add(d)
-		diff := at.Sub(slot.deadline)
+		at := c.Now() + d
+		diff := at - slot.deadline
 		if diff < 0 {
 			diff = -diff
 		}
-		if slot.deadline.IsZero() || diff > 2*time.Millisecond {
+		if !slot.hasDeadline || diff > 2*time.Millisecond {
 			slot.flip ^= 1
 		}
 		slot.deadline = at
+		slot.hasDeadline = true
 		ui.Key(c, slot.flip, func() {
 			ui.After(c, true, d, func() {
 				slot.fired.Store(true)

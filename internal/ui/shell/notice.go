@@ -139,9 +139,9 @@ func (s *State) undoNotice() bool {
 func (s *State) noticeView(c *ui.Ctx, semantic theme.Theme, r stageRect, w, gap, k float32, animate bool) {
 	if n := s.field.notice; n != nil {
 		if n.at.IsZero() {
-			n.at = frameNow(c)
+			n.at = s.frameNow(c)
 		}
-		if left := noticeFor - frameNow(c).Sub(n.at); left <= 0 || n.query != s.wholeQuery() {
+		if left := noticeFor - s.frameNow(c).Sub(n.at); left <= 0 || n.query != s.wholeQuery() {
 			s.field.notice = nil
 		} else {
 			after(c, "notice", left)

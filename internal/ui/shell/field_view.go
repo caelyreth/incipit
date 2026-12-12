@@ -83,7 +83,7 @@ func (s *State) fieldView(c *ui.Ctx, semantic theme.Theme, look stageLook, x, w,
 			s.field.next = change{}
 		}
 		s.field.listed = listed
-		f := s.results(frameNow(c))
+		f := s.results(s.frameNow(c))
 		shapes := s.shapes(c, f, m)
 		heights := make([]float32, len(shapes))
 		for i, sh := range shapes {
@@ -159,7 +159,7 @@ func (s *State) fieldView(c *ui.Ctx, semantic theme.Theme, look stageLook, x, w,
 		}
 		var scrolling bool
 		s.field.scroll, scrolling = components.OverscrollPanel.Step(&s.field.wheel, &s.field.over,
-			s.field.scroll, s.field.lo, s.field.hi, h, s.Settings.UIFontSize, frameNow(c), animate)
+			s.field.scroll, s.field.lo, s.field.hi, h, s.Settings.UIFontSize, s.frameNow(c), animate)
 		s.requestNextFrame(c, "field-scroll", scrolling)
 		s.field.rail = s.field.rail[:0]
 		if listed {
@@ -182,7 +182,7 @@ func (s *State) fieldView(c *ui.Ctx, semantic theme.Theme, look stageLook, x, w,
 			s.field.entered = false
 			s.enter(s.field.enteredAside)
 		}
-		manual := frameNow(c).Before(s.field.manual) || s.field.wheel.Moving()
+		manual := s.frameNow(c).Before(s.field.manual) || s.field.wheel.Moving()
 		atEnd := !manual && (listed || reached > 0) && s.field.scroll >= reached-0.5
 		place := placeKey(listed, f.query)
 		switch {

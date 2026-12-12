@@ -149,6 +149,7 @@ type State struct {
 	onDesk      bool
 	view        float32
 	textFocused bool
+	clockEpoch  time.Time
 	rev         atomic.Pointer[ui.State[uint64]]
 }
 

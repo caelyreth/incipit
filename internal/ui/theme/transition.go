@@ -17,6 +17,14 @@ const ThemeTransition = 360 * time.Millisecond
 // colorFrequency settles a channel's spring in about ThemeTransition.
 const colorFrequency = float32(18)
 
+// clockStart anchors monotonic frame clocks to wall-clock time so views and
+// non-view callers (such as appearance changes) share one monotonic timeline.
+var clockStart = time.Now()
+
+type frameClockAnchor struct {
+	offset time.Duration
+}
+
 // Transition carries the app's colors from one theme to the next. Every
 // window reads the same one, so a change crosses the whole app together
 // instead of each window snapping when it next happens to rebuild.
@@ -30,14 +38,61 @@ type Transition struct {
 	target       Theme
 	targetValues []float32
 	channels     []motion.Spring
+	lastNow      time.Time
 	set          bool
 	settled      bool
+}
+
+// Now returns a monotonic timestamp in this transition's clock domain,
+// suitable for callers outside a ui.Ctx (such as appearance switches).
+func (t *Transition) Now() time.Time {
+	wall := clockStart.Add(time.Since(clockStart))
+	if t == nil {
+		return wall
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.lastNow.After(wall) {
+		return t.lastNow
+	}
+	t.lastNow = wall
+	return wall
+}
+
+// FrameNow returns the current frame timestamp for c in this transition's
+// clock domain. Must be called during UI build: it anchors once per ui.View
+// via ui.Use so multiple windows and reopened windows stay synchronized with
+// Now while preserving deterministic TestView stepping.
+func (t *Transition) FrameNow(c *ui.Ctx) time.Time {
+	if c == nil {
+		return t.Now()
+	}
+	cNow := c.Now()
+	anchor := ui.Use(c, func() *frameClockAnchor {
+		return &frameClockAnchor{offset: t.Now().Sub(clockStart) - cNow}
+	})
+	now := clockStart.Add(anchor.offset + cNow)
+	if t == nil {
+		return now
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if now.Before(t.lastNow) {
+		anchor.offset = t.lastNow.Sub(clockStart) - cNow
+		now = t.lastNow
+	} else {
+		t.lastNow = now
+	}
+	return now
 }
 
 // Retarget heads every color for target from wherever it is at now.
 func (t *Transition) Retarget(target Theme, now time.Time) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if now.After(t.lastNow) {
+		t.lastNow = now
+	}
 	if !t.set {
 		t.place(target, now)
 		return
@@ -65,6 +120,9 @@ func (t *Transition) At(settings Settings, now time.Time) (Theme, bool) {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if now.After(t.lastNow) {
+		t.lastNow = now
+	}
 	if !t.set {
 		t.place(settings.Semantic(), now)
 	}

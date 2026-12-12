@@ -3,12 +3,14 @@ package window
 import (
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
 
 	"github.com/caelyreth/incipit/internal/app/keymap"
 	appsettings "github.com/caelyreth/incipit/internal/app/settings"
 	"github.com/caelyreth/incipit/internal/ui/shell"
 	"github.com/caelyreth/incipit/locales"
+	"github.com/ekesti/etch"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -150,26 +152,39 @@ type globalShortcut struct {
 	command   keymap.CommandID
 }
 
+func keymapPlatformFor(goos string) keymap.Platform {
+	if goos == "darwin" {
+		return keymap.PlatformDarwin
+	}
+	return keymap.PlatformOther
+}
+
 func (a *AppState) windowShortcuts() []globalShortcut {
+	return a.windowShortcutsFor(runtime.GOOS)
+}
+
+func (a *AppState) windowShortcutsFor(goos string) []globalShortcut {
 	km := a.Product.Keymap
-	if km != nil && km == a.shortcutMap {
+	if km != nil && km == a.shortcutMap && goos == a.shortcutOS {
 		return a.shortcuts
 	}
 	a.shortcutMap = km
+	a.shortcutOS = goos
 	a.shortcuts = a.shortcuts[:0]
 	if km == nil {
 		return nil
 	}
+	platform := keymapPlatformFor(goos)
 	for _, chord := range km.Chords() {
 		for _, command := range km.CommandsFor(chord) {
 			declared, _ := km.Command(command)
 			if declared.Scope == keymap.ScopeEditing {
 				continue
 			}
-			if primary, ok := km.ChordFor(command); a.menuItems[command] != nil && ok && chord == primary {
+			if primary, ok := km.ChordFor(command); a.menuHandlesPrimaryKey(goos, command) && ok && chord == primary {
 				continue
 			}
-			modifiers, key, ok := keymap.Native(chord, keymap.PlatformCurrent)
+			modifiers, key, ok := keymap.Native(chord, platform)
 			if ok {
 				a.shortcuts = append(a.shortcuts, globalShortcut{modifiers: modifiers, key: key, command: command})
 			}
@@ -179,15 +194,29 @@ func (a *AppState) windowShortcuts() []globalShortcut {
 }
 
 // pressedCommands runs the commands whose keys were pressed in the main
-// window. A command a menu item carries takes its key through the menu, so
-// it is not heard twice; an editing command is the page's, which hears
-// its key itself.
+// window. A command a visible native menu item carries takes its key through
+// the menu, so it is not heard twice; an editing command is the page's, which
+// hears its key itself.
 func (a *AppState) pressedCommands(c *ui.Ctx, ev *ui.InputEvent) bool {
-	if ev == nil || ev.Kind != ui.EventKeyDown || ev.Repeat {
+	return a.pressedCommandsFor(runtime.GOOS, c, ev)
+}
+
+func (a *AppState) pressedCommandsFor(goos string, c *ui.Ctx, ev *ui.InputEvent) bool {
+	if ev == nil || ev.Kind != ui.EventKeyDown || ev.Repeat || a.recording {
 		return false
 	}
 	mods := ev.Mods & (input.ModCtrl | input.ModAlt | input.ModShift | input.ModSuper)
-	for _, sc := range a.windowShortcuts() {
+	// On Linux Etch's application menu is a no-op, so Ctrl+Q must be answered
+	// by the window directly.
+	if goos == "linux" && mods == input.ModCtrl && ev.Key == input.KeyQ {
+		if a.quitFn != nil {
+			a.quitFn()
+		} else {
+			etch.App.Quit()
+		}
+		return true
+	}
+	for _, sc := range a.windowShortcutsFor(goos) {
 		if !a.commandState(sc.command, "").Enabled {
 			continue
 		}

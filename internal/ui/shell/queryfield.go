@@ -18,16 +18,17 @@ import (
 )
 
 type queryInput struct {
-	completion query.Completion
-	query      string
-	caret      int
-	suggestion int
-	first      int
-	pointer    components.PtF
-	pointed    bool
-	dismissed  string
-	selectAll  bool
-	edit       *queryEdit
+	completion    query.Completion
+	completionRev uint64
+	query         string
+	caret         int
+	suggestion    int
+	first         int
+	pointer       components.PtF
+	pointed       bool
+	dismissed     string
+	selectAll     bool
+	edit          *queryEdit
 }
 
 type queryEdit struct {
@@ -46,12 +47,27 @@ type queryField struct {
 	Keys                    func(ev *ui.InputEvent, text string) bool
 }
 
+type suggestionsSnapshot struct {
+	open          bool
+	completionRev uint64
+	suggestion    int
+	first         int
+	prefix        string
+	scope         query.Scope
+	width         float32
+	scale         float32
+	animate       bool
+	semantic      theme.Theme
+}
+
 type queryFieldSlot struct {
-	buf    *edit.TextBuffer
-	val    *ui.State[string]
-	openSt *ui.State[bool]
-	revSt  *ui.State[int]
-	width  float32
+	buf      *edit.TextBuffer
+	val      *ui.State[string]
+	openSt   *ui.State[bool]
+	revSt    *ui.State[int]
+	width    float32
+	lastSnap suggestionsSnapshot
+	hasSnap  bool
 }
 
 func (f queryField) View(s *State, c *ui.Ctx, semantic theme.Theme) *ui.Ref {
@@ -113,7 +129,15 @@ func (f queryField) View(s *State, c *ui.Ctx, semantic theme.Theme) *ui.Ref {
 			field.H(ui.Px(metrics.Height)).MinW(ui.Px(0)).
 				Radius(metrics.Radius).
 				Bg(semantic.Surface.Inset).Cursor(input.CursorText).
-				OnLayout(func(b, _ geom.RectF) { slot.width = float32(b.W) })
+				OnLayout(func(b, _ geom.RectF) {
+					w := float32(b.W)
+					if w != slot.width {
+						slot.width = w
+						if slot.openSt.Peek() {
+							slot.revSt.Touch()
+						}
+					}
+				})
 
 			field.Body(func() {
 				ui.Row(c).Fill().
@@ -259,6 +283,7 @@ func (s *State) complete(in *queryInput, prefix, text string, caret int, scope q
 	in.completion = query.Complete(prefix+text, len(prefix)+caret, scope, names)
 	in.completion.Span.From = max(in.completion.Span.From-len(prefix), 0)
 	in.completion.Span.To = max(in.completion.Span.To-len(prefix), 0)
+	in.completionRev++
 }
 
 func (in *queryInput) completing(text string) bool {
@@ -281,8 +306,29 @@ func (s *State) suggestions(c *ui.Ctx, semantic theme.Theme, in *queryInput, slo
 			if slot.openSt.Peek() != nextOpen {
 				slot.openSt.Set(nextOpen)
 			}
-			if nextOpen {
+			if all := in.completion.Items; len(all) > 0 {
+				in.suggestion = min(in.suggestion, len(all)-1)
+				in.first = min(max(in.first, in.suggestion-suggestionsShown+1), in.suggestion, max(len(all)-suggestionsShown, 0))
+			}
+			snap := suggestionsSnapshot{
+				open:          nextOpen,
+				completionRev: in.completionRev,
+				suggestion:    in.suggestion,
+				first:         in.first,
+				prefix:        prefix,
+				scope:         scope,
+				width:         slot.width,
+				scale:         scale,
+				animate:       animate,
+				semantic:      semantic,
+			}
+			if nextOpen && (!slot.hasSnap || slot.lastSnap != snap) {
+				slot.lastSnap = snap
+				slot.hasSnap = true
 				slot.revSt.Touch()
+			} else if !nextOpen && slot.hasSnap {
+				slot.lastSnap = snap
+				slot.hasSnap = false
 			}
 		},
 		func(c *ui.Ctx, p overlay.PopoverContent) {
@@ -308,8 +354,10 @@ func (s *State) suggestions(c *ui.Ctx, semantic theme.Theme, in *queryInput, slo
 						pt := components.PtF{X: ev.LocalX, Y: ev.LocalY}
 						if in.pointed && pt != in.pointer {
 							if i := int((ev.LocalY - 1 - pad) / row); i >= 0 && i < len(items) {
-								in.suggestion = in.first + i
-								slot.revSt.Touch()
+								if next := in.first + i; in.suggestion != next {
+									in.suggestion = next
+									slot.revSt.Touch()
+								}
 							}
 						}
 						in.pointer, in.pointed = pt, true

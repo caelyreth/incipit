@@ -245,7 +245,7 @@ func (a *AppState) showMain() {
 		return
 	}
 	view := ui.New(a.View)
-	window := etch.NewWindow(etch.WindowOptions{
+	window, err := etch.NewWindow(etch.WindowOptions{
 		Title:                "Incipit",
 		Width:                1260,
 		Height:               850,
@@ -257,6 +257,10 @@ func (a *AppState) showMain() {
 		Content:              view.Content(),
 		BackgroundColor:      colorHex(a.Shell.Settings.Semantic().Surface.Background),
 	})
+	if err != nil {
+		log.Printf("opening main window: %v", err)
+		return
+	}
 	window.OnFocus(func() {
 		if a.themes.store != nil {
 			a.reloadThemes()

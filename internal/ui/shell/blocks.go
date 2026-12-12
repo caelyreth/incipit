@@ -221,7 +221,7 @@ func (s *State) rowFill(c *ui.Ctx, semantic theme.Theme, el ui.Handle, id string
 	case s.field.chosen == id:
 		base, hasHover = selection.Fill, false
 	}
-	arrival := s.arrivalAt(id, frameNow(c))
+	arrival := s.arrivalAt(id, s.frameNow(c))
 	focused := ui.Use(c, func() *ui.State[bool] { return ui.NewState(false) })
 	pressed := ui.Use(c, func() *ui.State[bool] { return ui.NewState(false) })
 	bdr := ui.Border{}
@@ -393,7 +393,7 @@ func (s *State) entryRow(c *ui.Ctx, semantic theme.Theme, e entry, trashed bool,
 							components.BaselineRow(c).W(ui.Pct(1)).Gap(pad).Body(func() {
 								components.Label(c, sheetTitle(sh), theme.TextSmall, title).W(ui.Flex(1)).MinW(ui.Px(0)).MaxLines(1)
 								if !sh.Updated.IsZero() {
-									components.TabularLabel(c, when(sh.Updated, frameNow(c)), theme.TextXSmall, semantic.Text.Muted).
+									components.TabularLabel(c, when(sh.Updated, s.frameNow(c)), theme.TextXSmall, semantic.Text.Muted).
 										MaxLines(1).Shrink(0)
 								}
 							})
@@ -449,7 +449,7 @@ func (s *State) thumbnail(c *ui.Ctx, semantic theme.Theme, media string, side fl
 	var bitmap *page.DecodedImage
 	shows := true
 	if s.Thumbnail != nil {
-		bitmap, shows = s.Thumbnail(media, frameNow(c))
+		bitmap, shows = s.Thumbnail(media, s.frameNow(c))
 	}
 	frame := ui.Box(c).Size(ui.Px(side), ui.Px(side)).Shrink(0).Radius(6*m.k).Clip(ui.ClipRounded).
 		Bg(semantic.Surface.Inset).Border(ui.Border{Width: components.Rim, Color: semantic.Border.Variant}).

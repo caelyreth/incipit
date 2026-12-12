@@ -421,13 +421,21 @@ func isDir(path string) bool {
 	return err == nil && info.IsDir()
 }
 
+func (a *AppState) newExportPictures() *page.Pictures {
+	return &page.Pictures{
+		Read:    a.readPicture,
+		MaxSide: exportPreviewSide,
+		Wake:    func() { a.onUI(a.invalidateExport) },
+	}
+}
+
 // openExportWindow shows the export window, modal to the main window, as
 // a sheet of it on macOS.
 func (a *AppState) openExportWindow() {
 	scale := a.Shell.Settings.UIFontSize / theme.DefaultUIFontSize
-	a.exporting.pictures = &page.Pictures{Read: a.readPicture, MaxSide: exportPreviewSide, Wake: a.invalidateExport}
+	a.exporting.pictures = a.newExportPictures()
 	view := ui.New(a.exportView)
-	window := etch.NewWindow(etch.WindowOptions{
+	window, err := etch.NewWindow(etch.WindowOptions{
 		Title:           locales.ExportTitle(a.exporting.name),
 		Width:           int(880 * scale),
 		Height:          int(720 * scale),
@@ -438,6 +446,11 @@ func (a *AppState) openExportWindow() {
 		Content:         view.Content(),
 		BackgroundColor: colorHex(a.Shell.Settings.Semantic().Surface.Background),
 	})
+	if err != nil {
+		a.exporting = nil
+		a.fail(locales.CouldntRunCommand(), err)
+		return
+	}
 	window.OnClose(func(e *etch.CloseEvent) {
 		if a.exportingBusy() {
 			e.PreventDefault()
@@ -524,7 +537,7 @@ func (a *AppState) chooseExportDir() {
 					Message: describeNotice(err),
 				})
 			}()
-			a.fail(locales.CouldntOpenDialog(), err)
+			a.onUI(func() { a.fail(locales.CouldntOpenDialog(), err) })
 			return
 		}
 		if len(paths) == 0 {
