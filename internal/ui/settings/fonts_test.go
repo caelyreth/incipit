@@ -97,7 +97,7 @@ func TestTypefaceWithNoFace(t *testing.T) {
 }
 
 func TestTypefaceChoosesAndCarriesLatinNoto(t *testing.T) {
-	state := typefaceState(appsettings.AppearanceSettings{Typeface: fonts.Serif, ProseFont: "Noto Serif"}, map[string]FontRow{
+	state := typefaceState(appsettings.AppearanceSettings{Typeface: fonts.Serif, LatinFont: "Noto Serif"}, map[string]FontRow{
 		"serif-latin": {Kept: true},
 		"sans-latin":  {Kept: false},
 	})
@@ -122,12 +122,39 @@ func TestTypefaceChoosesAndCarriesLatinNoto(t *testing.T) {
 	}
 }
 
-func TestFontPickerFiltersAndSelectsSystemFont(t *testing.T) {
+func TestTypefaceStyleLeavesPinnedCJKUntouched(t *testing.T) {
+	state := typefaceState(appsettings.AppearanceSettings{
+		Typeface: fonts.Serif,
+		CJKFont:  "Songti SC",
+		CJKForms: "jp",
+	}, map[string]FontRow{
+		"serif-jp": {Kept: true},
+	})
+	var acts []asked
+	state.Font = func(id string, act FontAct) { acts = append(acts, asked{id, act}) }
+	var changes []appsettings.Change
+	state.Apply = func(change appsettings.Change) { changes = append(changes, change) }
+	tester := ui.NewTester(state.cards(appsettings.Appearance), 600, 1800)
+	tester.Frame()
+	if err := tester.Click("Sans"); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
+	if len(changes) != 1 || changes[0].Appearance.Kind != appsettings.SetTypeface || changes[0].Appearance.Typeface != fonts.Sans {
+		t.Fatalf("changed %+v", changes)
+	}
+	if len(acts) != 0 {
+		t.Errorf("switching style with pinned CJKFont unexpectedly requested %v", acts)
+	}
+}
+
+func TestFontPickersFilterSelectAndPrioritizeMonoForCode(t *testing.T) {
 	state := typefaceState(appsettings.AppearanceSettings{Typeface: fonts.Serif}, nil)
 	state.SystemFonts = []ui.FontFamily{
 		{Name: "Georgia"},
 		{Name: "JetBrains Mono", Monospaced: true},
 		{Name: "Palatino"},
+		{Name: "Songti SC"},
 	}
 	var changes []appsettings.Change
 	state.Apply = func(change appsettings.Change) {
@@ -136,33 +163,71 @@ func TestFontPickerFiltersAndSelectsSystemFont(t *testing.T) {
 	}
 	tester := ui.NewTester(state.cards(appsettings.Appearance), 700, 2000)
 	tester.Frame()
+	for _, label := range []string{"Latin", "CJK", "Code"} {
+		if !tester.HasText(label) {
+			t.Fatalf("missing font slot %q in %v", label, tester.Texts())
+		}
+	}
+
+	// Open Latin picker (first System Default button) and select Georgia.
 	if err := tester.Click("System Default"); err != nil {
-		t.Fatalf("open font picker: %v", err)
+		t.Fatalf("open latin font picker: %v", err)
 	}
 	tester.Frame()
 	if !tester.HasText("Georgia") || !tester.HasText("JetBrains Mono") || !tester.HasText("Palatino") {
 		t.Fatalf("picker did not list system fonts: %v", tester.Texts())
 	}
-	tester.Type("JetBrains")
+	tester.Type("Geor")
 	tester.Frame()
-	if tester.HasText("Georgia") || !tester.HasText("JetBrains Mono") {
+	if tester.HasText("Palatino") || !tester.HasText("Georgia") {
 		t.Fatalf("picker filter failed: %v", tester.Texts())
 	}
-	if err := tester.Click("JetBrains Mono"); err != nil {
+	if err := tester.Click("Georgia"); err != nil {
 		t.Fatalf("select filtered font: %v", err)
 	}
 	tester.Frame()
-	if len(changes) != 1 || changes[0].Appearance.Kind != appsettings.SetProseFont || changes[0].Appearance.Font != "JetBrains Mono" {
-		t.Fatalf("changes = %+v", changes)
+	if len(changes) != 1 || changes[0].Appearance.Kind != appsettings.SetLatinFont || changes[0].Appearance.Font != "Georgia" {
+		t.Fatalf("latin changes = %+v", changes)
 	}
-	if !tester.HasText("JetBrains Mono") {
-		t.Fatalf("trigger button did not update: %v", tester.Texts())
+
+	// Verify Code picker orders monospaced families before proportional ones.
+	codeItems := state.fontPickerItems(state.fontSlotSpec(fontSlotCode))
+	if len(codeItems) < 5 || codeItems[1].family != "JetBrains Mono" {
+		t.Fatalf("code picker did not place monospaced font first: %+v", codeItems)
 	}
+
+	// Select CJK (now first remaining System Default button) -> Songti SC.
+	if err := tester.Click("System Default"); err != nil {
+		t.Fatalf("open cjk font picker: %v", err)
+	}
+	tester.Frame()
+	if err := tester.Click("Songti SC"); err != nil {
+		t.Fatalf("select cjk font: %v", err)
+	}
+	tester.Frame()
+	if len(changes) != 2 || changes[1].Appearance.Kind != appsettings.SetCJKFont || changes[1].Appearance.Font != "Songti SC" {
+		t.Fatalf("cjk changes = %+v", changes)
+	}
+
+	// Select Code (last remaining System Default button) -> JetBrains Mono.
+	if err := tester.Click("System Default"); err != nil {
+		t.Fatalf("open code font picker: %v", err)
+	}
+	tester.Frame()
+	if err := tester.Click("JetBrains Mono"); err != nil {
+		t.Fatalf("select code font: %v", err)
+	}
+	tester.Frame()
+	if len(changes) != 3 || changes[2].Appearance.Kind != appsettings.SetCodeFont || changes[2].Appearance.Font != "JetBrains Mono" {
+		t.Fatalf("code changes = %+v", changes)
+	}
+
+	// Reset Latin font back to default.
 	if err := tester.Click("Reset to Default"); err != nil {
 		t.Fatalf("reset custom font: %v", err)
 	}
 	tester.Frame()
-	if len(changes) != 2 || changes[1].Appearance.Kind != appsettings.SetProseFont || changes[1].Appearance.Font != "" {
+	if len(changes) != 4 || changes[3].Appearance.Kind != appsettings.SetLatinFont || changes[3].Appearance.Font != "" {
 		t.Fatalf("reset changes = %+v", changes)
 	}
 }

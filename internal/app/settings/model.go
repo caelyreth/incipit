@@ -199,7 +199,9 @@ const (
 	SetProseFontSize
 	SetLineSpacing
 	SetTypeface
-	SetProseFont
+	SetLatinFont
+	SetCJKFont
+	SetCodeFont
 	SetCJKForms
 	SetDrawnMenus
 )
@@ -212,9 +214,10 @@ type AppearanceChange struct {
 	ThemeID  string
 	FontSize float32
 	Spacing  float32
-	// Typeface is SetTypeface's style, Font SetProseFont's chosen family
-	// ("" for the system generic font matching Typeface), and Forms
-	// SetCJKForms' language (internal/app/fonts), empty for the system's fonts.
+	// Typeface is SetTypeface's style, Font the chosen family for
+	// SetLatinFont, SetCJKFont, or SetCodeFont ("" follows the preset /
+	// system default), and Forms SetCJKForms' language (internal/app/fonts),
+	// empty for the system's fonts.
 	Typeface fonts.Style
 	Font     string
 	Forms    string

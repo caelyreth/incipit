@@ -242,23 +242,37 @@
   "@typeface": {
     "description": "A section of Settings: the fonts the prose is set in."
   },
-  "typefaceDescription": "Choose a system or downloaded font for prose, and optional Noto faces from Google Fonts for Latin, Chinese, and Japanese.",
-  "typefaceKeywords": "Fonts Faces Style Serif Sans System Font Picker Writing Systems Download Google Fonts Latin Chinese Japanese Han Kanji Noto",
+  "typefaceDescription": "Choose fonts for Latin, CJK, and code, or download optional Noto faces from Google Fonts.",
+  "typefaceKeywords": "Fonts Faces Style Serif Sans Monospace Mono Code System Font Picker Writing Systems Download Google Fonts Latin CJK Chinese Japanese Korean Han Kanji Noto",
   "@typefaceKeywords": {
     "description": "Words Settings' search finds the Typeface section by, beside its title and description: add the language's own."
   },
-  "proseFont": "Font",
-  "@proseFont": {
-    "description": "A setting row label for picking the primary prose font family."
+  "latinFont": "Latin",
+  "@latinFont": {
+    "description": "A setting row label for picking the Latin, Greek, and Cyrillic prose font family."
   },
-  "proseFontDescription": "Any font installed on this computer or downloaded below.",
+  "latinFontDescription": "Latin, Greek, and Cyrillic prose.",
+  "cjkFont": "CJK",
+  "@cjkFont": {
+    "description": "A setting row label for picking the Chinese, Japanese, and Korean prose font family."
+  },
+  "cjkFontDescription": "Chinese, Japanese, and Korean prose. Follows Style and glyph forms below when unset.",
+  "codeFont": "Code",
+  "@codeFont": {
+    "description": "A setting row label for picking the code and formula source font family."
+  },
+  "codeFontDescription": "Inline code, code blocks, and formula source.",
   "systemDefault": "System Default",
   "@systemDefault": {
-    "description": "Option in the font picker representing the platform's default serif or sans-serif font matching Style."
+    "description": "Option in the font picker representing the platform's default serif, sans-serif, or monospace font."
   },
   "systemDefaultNote": "Uses system {fallback}",
   "@systemDefaultNote": {
-    "description": "Subtext under System Default showing the CSS/system fallback name (serif or sans-serif)."
+    "description": "Subtext under System Default showing the CSS/system fallback name (serif, sans-serif, or monospace)."
+  },
+  "presetDefaultNote": "Uses {family}",
+  "@presetDefaultNote": {
+    "description": "Subtext under the CJK picker's default option when a downloaded Noto CJK preset face is active."
   },
   "searchFonts": "Filter fonts…",
   "@searchFonts": {
@@ -278,7 +292,15 @@
   },
   "typefaceSample": "Sphinx of black quartz, judge my vow.",
   "@typefaceSample": {
-    "description": "Short sample sentence shown in the Typeface specimen preview."
+    "description": "Short Latin sample sentence shown in the Typeface specimen preview."
+  },
+  "typefaceSampleCjk": "天地玄黄，宇宙洪荒。いろはにほへと。",
+  "@typefaceSampleCjk": {
+    "description": "Short CJK sample sentence shown in the Typeface specimen preview."
+  },
+  "typefaceSampleCode": "const n = 0x1F; // 0O1lI",
+  "@typefaceSampleCode": {
+    "description": "Short code sample shown in the Typeface specimen preview."
   },
   "latinNoto": "Latin (Noto)",
   "@latinNoto": {

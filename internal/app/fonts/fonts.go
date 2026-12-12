@@ -121,37 +121,64 @@ func Languages() []Face {
 	return out
 }
 
-// ResolveFamily returns the prose family list: primary (when non-empty),
-// then the system fallback base ("serif" or "sans-serif"), followed by any
-// optional fallback faces (e.g. a downloaded CJK face) without duplicates.
-// Placing base before optional CJK fallbacks prevents CJK faces from taking
-// over Latin text if primary is unavailable on another machine.
-func ResolveFamily(base, primary string, fallbacks ...*Face) string {
-	var parts []string
-	seen := map[string]bool{}
-	add := func(name string) {
-		name = strings.TrimSpace(name)
-		if name == "" {
-			return
-		}
-		key := strings.ToLower(name)
-		if seen[key] {
-			return
-		}
-		seen[key] = true
-		parts = append(parts, name)
+// Families are the resolved font family stacks for document text.
+type Families struct {
+	Latin string
+	CJK   string
+	Code  string
+}
+
+// Generic returns the system generic family name for s ("serif" or "sans-serif").
+func (s Style) Generic() string {
+	if s == Sans {
+		return "sans-serif"
 	}
+	return "serif"
+}
+
+// ResolveFamily returns primary followed by base, deduplicated.
+func ResolveFamily(base, primary string) string {
+	base = strings.TrimSpace(base)
 	primary = strings.TrimSpace(primary)
-	if primary != "" && !strings.EqualFold(primary, base) {
-		add(primary)
+	if primary == "" || strings.EqualFold(primary, base) {
+		return base
 	}
-	add(base)
-	for _, fb := range fallbacks {
-		if fb != nil {
-			add(fb.Family)
+	if base == "" {
+		return primary
+	}
+	return primary + ", " + base
+}
+
+// Resolve builds the Latin, CJK, and Code font stacks for style, falling back
+// to the style's generic family or system monospace when a slot is empty or
+// names an unkept downloadable Noto face. CJK is empty when no custom CJK font
+// or kept Noto CJK face is active, letting Latin's fallback handle CJK.
+func Resolve(style Style, latin, cjk, code, forms string, kept func(id string) bool) Families {
+	base := style.Generic()
+	usable := func(name string) string {
+		if f, ok := LookupFamily(name); ok && (kept == nil || !kept(f.ID)) {
+			return ""
+		}
+		return name
+	}
+	latin = usable(latin)
+	cjk = usable(cjk)
+	if cjk == "" && kept != nil {
+		if f, ok := Find(style, forms); ok && kept(f.ID) {
+			cjk = f.Family
 		}
 	}
-	return strings.Join(parts, ", ")
+	code = usable(code)
+
+	cjkStack := ""
+	if cjk != "" {
+		cjkStack = ResolveFamily(base, cjk)
+	}
+	return Families{
+		Latin: ResolveFamily(base, latin),
+		CJK:   cjkStack,
+		Code:  ResolveFamily("monospace", code),
+	}
 }
 
 // HomeVariable is the variable that moves the notebook, and with it the

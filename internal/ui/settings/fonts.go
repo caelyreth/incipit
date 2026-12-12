@@ -3,6 +3,7 @@ package settings
 import (
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/caelyreth/incipit/internal/app/fonts"
 	appsettings "github.com/caelyreth/incipit/internal/app/settings"
@@ -44,7 +45,8 @@ const typefaceKey = "typeface"
 // typefaceInfo is the section as it is found.
 func (s *State) typefaceInfo() sectionInfo {
 	words := locales.Typeface() + " " + locales.TypefaceKeywords() + " " +
-		locales.ProseFont() + " " + locales.LatinNoto() + " " + locales.FormsLatin() + " " +
+		locales.LatinFont() + " " + locales.CjkFont() + " " + locales.CodeFont() + " " +
+		locales.LatinNoto() + " " + locales.FormsLatin() + " " +
 		locales.SystemDefault() + " " + locales.SystemFont()
 	for _, f := range fonts.Languages() {
 		words += " " + formsLanguage(f.Forms)
@@ -93,7 +95,7 @@ func (s *State) typefaceSection(c *ui.Context, semantic theme.Theme, sec Section
 		}
 		s.typefacePreview(c, semantic)
 		s.styleRow(c, semantic)
-		s.fontPickerRow(c, semantic)
+		s.fontPickerRows(c, semantic)
 		s.latinSection(c, semantic)
 		components.SettingRow{
 			Label:       locales.ChineseAndJapanese(),
@@ -134,7 +136,7 @@ func (s *State) latinSection(c *ui.Context, semantic theme.Theme) {
 	ui.Column(c).Key("latin-forms").WidthPercent(100).Padding(0, 0, theme.Space08.DIPs(scale), 0).Children(func() {
 		f := row.Face
 		note := s.faceNote(*row, f.Family)
-		chosen := row.Wanted || (row.Kept && values.ProseFont == f.Family)
+		chosen := row.Wanted || (row.Kept && values.LatinFont == f.Family)
 		r := *row
 		o := choiceOption{
 			key:    "option-latin",
@@ -214,14 +216,14 @@ func (s *State) styleRow(c *ui.Context, semantic theme.Theme) {
 							return
 						}
 						prevLatin, ok := fonts.Latin(values.Typeface)
-						usingNotoLatin := ok && values.ProseFont == prevLatin.Family
+						usingNotoLatin := ok && values.LatinFont == prevLatin.Family
 						s.apply(appsettings.NewAppearanceChange(appsettings.AppearanceChange{
 							Kind: appsettings.SetTypeface, Typeface: style,
 						}))
 						if usingNotoLatin {
 							s.choose(style, fonts.FormsLatin)
 						}
-						if values.CJKForms != "" {
+						if values.CJKFont == "" && values.CJKForms != "" {
 							s.choose(style, values.CJKForms)
 						}
 					},
@@ -239,18 +241,24 @@ func (s *State) formsOption(c *ui.Context, semantic theme.Theme, forms string, r
 	values := s.Data.AppearanceValues
 	// The face chosen while not kept stands for the choice until it is.
 	wanting := slices.ContainsFunc(s.Fonts, func(r FontRow) bool { return !r.Face.IsLatin() && r.Wanted })
-	chosen := !wanting && values.CJKForms == forms
+	pinnedCJK := values.CJKFont != ""
+	chosen := !wanting && !pinnedCJK && values.CJKForms == forms
 	if row == nil {
-		// The system's fonts draw while the forms chosen have no face kept.
+		// The system's fonts draw while the forms chosen have no face kept
+		// and no custom CJK font is pinned.
 		drawn := s.row(values.Typeface, values.CJKForms)
-		chosen = !wanting && (drawn == nil || !drawn.Kept)
+		chosen = !wanting && !pinnedCJK && (drawn == nil || !drawn.Kept)
 	}
 	label, note := locales.SystemFont(), locales.SystemFontNote()
 	if row != nil {
 		f := row.Face
 		label = formsLanguage(f.Forms)
 		note = s.faceNote(*row, f.Family)
-		chosen = chosen && row.Kept || row.Wanted
+		if pinnedCJK {
+			chosen = row.Wanted || (row.Kept && strings.EqualFold(values.CJKFont, f.Family))
+		} else {
+			chosen = chosen && row.Kept || row.Wanted
+		}
 	}
 	o := choiceOption{key: "option-" + forms, label: label, note: note, chosen: chosen,
 		choose: func() { s.choose(values.Typeface, forms) }}

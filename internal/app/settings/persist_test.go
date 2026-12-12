@@ -18,7 +18,9 @@ func TestSettingsRoundTrip(t *testing.T) {
 		ProseFontSize: 21,
 		LineSpacing:   2,
 		Typeface:      fonts.Sans,
-		ProseFont:     "Georgia",
+		LatinFont:     "Georgia",
+		CJKFont:       "Songti SC",
+		CodeFont:      "JetBrains Mono",
 		CJKForms:      "jp",
 		DrawnMenus:    true,
 	}
@@ -113,9 +115,17 @@ func TestSettingsMigrateV1ToV2(t *testing.T) {
 		if err := migrated.Decode(raw); err != nil {
 			t.Fatalf("migrate v1 %q failed: %v", tc.legacy, err)
 		}
-		if migrated.Appearance.Appearance != tc.want || !migrated.Presentation.Motion || migrated.Appearance.ProseFont != "Georgia" {
+		if migrated.Appearance.Appearance != tc.want || !migrated.Presentation.Motion || migrated.Appearance.LatinFont != "Georgia" {
 			t.Fatalf("migrated %q = %+v", tc.legacy, migrated)
 		}
+	}
+
+	var v2 State
+	if err := v2.Decode([]byte(`{"version":2,"appearance":"dark","uiFontSize":16,"proseFontSize":17,"lineSpacing":1.8,"proseFont":"Palatino","cjkForms":"tc"}`)); err != nil {
+		t.Fatalf("migrate v2 failed: %v", err)
+	}
+	if v2.Appearance.LatinFont != "Palatino" || v2.Appearance.CJKForms != "tc" || v2.Appearance.CJKFont != "" || v2.Appearance.CodeFont != "" {
+		t.Fatalf("migrated v2 = %+v", v2.Appearance)
 	}
 
 	var strict State

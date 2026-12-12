@@ -125,10 +125,8 @@ func (s *State) policyShowcase(c *ui.Context, semantic theme.Theme, card appsett
 	}
 	scale := s.Theme.UIFontSize
 	inset := theme.Space16.DIPs(scale)
-	prose := theme.NewProseStyle(s.Theme.ProseFontSize * 0.9).WithSpacing(s.Theme.LineSpacing)
-	if s.Theme.ProseFamily != "" {
-		prose.Family = s.Theme.ProseFamily
-	}
+	prose := s.Theme.Prose()
+	prose.FontSize = theme.NewProseStyle(s.Theme.ProseFontSize * 0.9).FontSize
 	ui.Row(c).WidthPercent(100).Padding(0, inset, inset, inset).Children(func() {
 		ShowcaseStage{
 			Key:     "showcase-" + card.ID,

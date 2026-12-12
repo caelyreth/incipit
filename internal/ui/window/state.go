@@ -665,7 +665,7 @@ func (a *AppState) readSystem() {
 func (a *AppState) appearanceSettings() theme.Settings {
 	values := a.Product.Appearance
 	settings := theme.DefaultSettings().WithPalette(a.activeTheme())
-	settings.ProseFamily = a.fonts.family(values.Typeface, values.ProseFont, values.CJKForms)
+	settings.Fonts = a.fonts.resolve(values)
 	settings.UIFontSize = values.UIFontSize
 	settings.ProseFontSize = values.ProseFontSize
 	settings.LineSpacing = values.LineSpacing
