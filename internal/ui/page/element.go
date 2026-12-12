@@ -194,6 +194,7 @@ type Element struct {
 	pointer   components.PtF
 	pointerIn bool
 	near      doc.ID
+	cursor    input.Cursor
 	focused   bool
 	// drop is the line showing where pictures dragged over the page go,
 	// and dropAt the place they would.
@@ -515,9 +516,12 @@ func (el *Element) View(c *ui.Ctx) {
 				// at the paint's time (step).
 				el.near = el.nearAt(el.toPage(el.pointer.X, el.pointer.Y))
 				el.followPointer(clk)
-				if cursor, ok := el.cursorAt(el.toPage(el.pointer.X, el.pointer.Y)); ok {
-					box = box.Cursor(cursor)
+				cursor := input.CursorText
+				if c, ok := el.cursorAt(el.toPage(el.pointer.X, el.pointer.Y)); ok {
+					cursor = c
 				}
+				box = box.Cursor(cursor)
+				el.cursor = cursor
 				el.showLookUp(innerC, el.worldBounds)
 				box.OnLayout(func(bounds, _ geom.RectF) {
 					el.worldBounds = text.Rect{
@@ -569,7 +573,11 @@ func (el *Element) View(c *ui.Ctx) {
 						}
 						was := el.near
 						el.near = el.nearAt(x, y)
-						if was != 0 || el.near != 0 {
+						nextCur := input.CursorText
+						if c, ok := el.cursorAt(x, y); ok {
+							nextCur = c
+						}
+						if was != 0 || el.near != 0 || nextCur != el.cursor {
 							reqFrame()
 						}
 					},
