@@ -43,12 +43,12 @@ func TestTextFieldAutoFocusAndClearPreserveTextInput(t *testing.T) {
 	if !tv.TextInputState().Active {
 		t.Fatal("clear removed text-input focus")
 	}
-	tv.PressKey(input.KeyZ, input.ModSuper)
+	tv.PressKey(input.KeyZ, input.ModPrimary)
 	tv.StepFrame(16 * time.Millisecond)
 	if value != "hello" {
 		t.Fatalf("undo did not restore the cleared value: %q", value)
 	}
-	tv.PressKey(input.KeyZ, input.ModSuper|input.ModShift)
+	tv.PressKey(input.KeyZ, input.ModPrimary|input.ModShift)
 	tv.StepFrame(16 * time.Millisecond)
 	if value != "" {
 		t.Fatalf("redo did not clear the value: %q", value)
@@ -88,7 +88,7 @@ func TestTextFieldExternalSyncIsSilent(t *testing.T) {
 		t.Fatalf("TextInputState.Text = %q, want external", got)
 	}
 	// Undo must not revert a silent external sync.
-	tv.PressKey(input.KeyZ, input.ModSuper)
+	tv.PressKey(input.KeyZ, input.ModPrimary)
 	tv.StepFrame(16 * time.Millisecond)
 	if got := tv.TextInputState().Text; got != "external" {
 		t.Fatalf("undo reverted silent external sync to %q", got)

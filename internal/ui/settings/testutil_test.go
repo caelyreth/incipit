@@ -118,7 +118,7 @@ func (st *settingsTester) findExact(label string) (uitest.Node, bool) {
 			return n, true
 		}
 	}
-	return all[0], true
+	return uitest.Node{}, false
 }
 
 func (st *settingsTester) AccessByRole(role input.AccessRole, label string) (uitest.Node, bool) {
@@ -126,7 +126,7 @@ func (st *settingsTester) AccessByRole(role input.AccessRole, label string) (uit
 }
 
 func (st *settingsTester) HasText(sub string) bool {
-	if _, ok := st.findExact(sub); ok {
+	if len(st.tv.FindAllByText(sub)) > 0 {
 		return true
 	}
 	for _, txt := range st.Texts() {

@@ -171,7 +171,7 @@ func TestAClosedCategoryBringsThePillBack(t *testing.T) {
 	}
 	settle(tester)
 	after, _ := tester.Find("Search")
-	if !tester.Focused("Search") || opened.Y == before.Y || after.Y != before.Y {
+	if !tester.Focused("Search") || abs(opened.Y-before.Y) <= 0.01 || abs(after.Y-before.Y) > 0.01 {
 		t.Fatalf("Closed, the pill should stand again at %v (held at %v while open), not %v.", before.Y, opened.Y, after.Y)
 	}
 }

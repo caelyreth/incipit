@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/caelyreth/incipit/internal/app/keymap"
 	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/kit/overlay"
@@ -595,18 +596,35 @@ func TestIncipitMenuNearBoundaryFullWidthAndNoShortcutOverlap(t *testing.T) {
 			t.Fatalf("label %q bounds = %+v (found=%v), want full uncrushed width", lbl, r, ok)
 		}
 	}
-	for _, pair := range [][2]string{
-		{"Duplicate", "⌘D"},
-		{"Export...", "⇧⌘E"},
-		{"Move to Trash with 8 Sheets", "⌘⌫"},
+	spellShortcut := func(mods sysinput.Modifiers, key sysinput.Key) string {
+		name, ok := key.Name()
+		if !ok || name == "" {
+			t.Fatalf("shortcut key %v has no name", key)
+		}
+		nm := keymap.NormalizeModifiers(mods, keymap.PlatformCurrent)
+		got := keymap.Spell(keymap.NewChord(name, nm), keymap.PlatformCurrent)
+		if got == "" {
+			t.Fatalf("shortcut (%v, %v) formatted empty", mods, key)
+		}
+		return got
+	}
+	for _, pair := range []struct {
+		label string
+		mods  sysinput.Modifiers
+		key   sysinput.Key
+	}{
+		{"Duplicate", sysinput.ModSuper, sysinput.KeyD},
+		{"Export...", sysinput.ModSuper | sysinput.ModShift, sysinput.KeyE},
+		{"Move to Trash with 8 Sheets", sysinput.ModSuper, sysinput.KeyBackspace},
 	} {
-		lr, lok := byText[pair[0]]
-		sr, sok := byText[pair[1]]
+		shortcut := spellShortcut(pair.mods, pair.key)
+		lr, lok := byText[pair.label]
+		sr, sok := byText[shortcut]
 		if !lok || !sok {
-			t.Fatalf("missing pair %v: label=%v shortcut=%v", pair, lok, sok)
+			t.Fatalf("missing pair (%q, %q): label=%v shortcut=%v", pair.label, shortcut, lok, sok)
 		}
 		if lr.X+lr.W > sr.X-12 {
-			t.Fatalf("label %q (%+v) overlaps/crowds shortcut %q (%+v)", pair[0], lr, pair[1], sr)
+			t.Fatalf("label %q (%+v) overlaps/crowds shortcut %q (%+v)", pair.label, lr, shortcut, sr)
 		}
 	}
 }
