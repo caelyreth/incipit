@@ -4911,18 +4911,36 @@ func (msgs Messages) DeleteImmediatelyWithSheets(count int) string {
 	return Catalog.Format(msgs.locale, "deleteImmediatelyWithSheets", map[string]any{"count": count})
 }
 
-// Yesterday says "Yesterday"
+// YesterdayAt says "Yesterday {time}"
 // in the language the app shows.
 //
-// When a sheet was written.
-func Yesterday() string { return In(i18n.Locale()).Yesterday() }
+// When a sheet was written yesterday; time is its clock time, as 21:05.
+func YesterdayAt(time_ string) string { return In(i18n.Locale()).YesterdayAt(time_) }
 
-// Yesterday says "Yesterday"
+// YesterdayAt says "Yesterday {time}"
 // in the language of msgs.
 //
-// When a sheet was written.
-func (msgs Messages) Yesterday() string {
-	return Catalog.Format(msgs.locale, "yesterday", nil)
+// When a sheet was written yesterday; time is its clock time, as 21:05.
+func (msgs Messages) YesterdayAt(time_ string) string {
+	return Catalog.Format(msgs.locale, "yesterdayAt", map[string]any{"time": time_})
+}
+
+// WeekdayAt says "{weekday} {time}"
+// in the language the app shows.
+//
+// When a sheet was written earlier this week; weekday is its abbreviated
+// weekday and time its clock time, as Wed 14:20.
+func WeekdayAt(weekday string, time_ string) string {
+	return In(i18n.Locale()).WeekdayAt(weekday, time_)
+}
+
+// WeekdayAt says "{weekday} {time}"
+// in the language of msgs.
+//
+// When a sheet was written earlier this week; weekday is its abbreviated
+// weekday and time its clock time, as Wed 14:20.
+func (msgs Messages) WeekdayAt(weekday string, time_ string) string {
+	return Catalog.Format(msgs.locale, "weekdayAt", map[string]any{"weekday": weekday, "time": time_})
 }
 
 // Words says "{count, plural, =0 {No words yet} one {# word} other {{total} words}}"
