@@ -6,10 +6,11 @@ import "encoding/json"
 // record: settingsSteps[v-1] upgrades version v to v+1.
 var settingsSteps = []JSONStep{
 	migrateSettingsV1ToV2,
+	migrateSettingsV2ToV3,
 }
 
 // SettingsVersion is the current persisted settings schema version.
-const SettingsVersion = 2
+const SettingsVersion = 3
 
 func init() {
 	if SettingsVersion != len(settingsSteps)+1 {
@@ -49,5 +50,17 @@ func migrateSettingsV1ToV2(raw map[string]json.RawMessage) error {
 		return err
 	}
 	raw["appearance"] = encoded
+	return nil
+}
+
+// migrateSettingsV2ToV3 renames v2's "proseFont" to v3's "latinFont" so
+// Latin, CJK, and Code font families are stored as peer fields.
+func migrateSettingsV2ToV3(raw map[string]json.RawMessage) error {
+	if field, ok := raw["proseFont"]; ok {
+		if _, hasLatin := raw["latinFont"]; !hasLatin {
+			raw["latinFont"] = field
+		}
+		delete(raw, "proseFont")
+	}
 	return nil
 }

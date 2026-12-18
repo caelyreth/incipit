@@ -3,6 +3,7 @@ package page
 import (
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/profile"
+	"github.com/caelyreth/incipit/internal/editor/vocab"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -38,8 +39,12 @@ func (el *Element) showLookUp(services ui.Services, bounds ui.Rect) {
 	}
 	ed.lookUp = nil
 	if at, size, ok := el.lookUpPlace(*ask); ok {
+		fam := el.Prose.Fonts.Latin
+		if el.Prose.Fonts.CJK != "" && vocab.FirstClass(ask.Text)&vocab.ClassCJK != 0 {
+			fam = el.Prose.Fonts.CJK
+		}
 		services.ShowDefinition(ask.Text, ui.Point{X: bounds.X + at.X, Y: bounds.Y + at.Y},
-			ui.Font{Family: el.Prose.Family, Size: size, Weight: 400})
+			ui.Font{Family: fam, Size: size, Weight: 400})
 	}
 }
 

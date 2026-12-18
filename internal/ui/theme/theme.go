@@ -4,8 +4,10 @@
 package theme
 
 import (
+	"cmp"
 	"time"
 
+	"github.com/caelyreth/incipit/internal/app/fonts"
 	"github.com/caelyreth/incipit/internal/app/themes"
 	"github.com/caelyreth/incipit/locales"
 	"github.com/egoist/mygo/ui"
@@ -222,9 +224,9 @@ type Settings struct {
 	UIFontSize    float32
 	ProseFontSize float32
 	LineSpacing   float32
-	// ProseFamily is the prose's family list, ProseFontFamily alone when
-	// empty.
-	ProseFamily string
+	// Fonts are the resolved Latin, CJK, and Code font family stacks for
+	// document text; empty Latin/Code fall back to ProseFontFamily/MonoFontFamily.
+	Fonts fonts.Families
 	// DrawnMenus draws the popup menus in the window's flyouts on macOS,
 	// as they always are on Windows and Linux.
 	DrawnMenus bool
@@ -266,8 +268,10 @@ func (s Settings) WithPalette(p themes.ResolvedPalette) Settings {
 // Prose is document text's style under these settings.
 func (s Settings) Prose() ProseStyle {
 	p := NewProseStyle(s.ProseFontSize).WithSpacing(s.LineSpacing)
-	if s.ProseFamily != "" {
-		p.Family = s.ProseFamily
+	p.Fonts = fonts.Families{
+		Latin: cmp.Or(s.Fonts.Latin, ProseFontFamily),
+		CJK:   s.Fonts.CJK,
+		Code:  cmp.Or(s.Fonts.Code, MonoFontFamily),
 	}
 	return p
 }

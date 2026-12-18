@@ -4,6 +4,7 @@ import (
 	"hash/fnv"
 	"time"
 
+	"github.com/caelyreth/incipit/internal/app/fonts"
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/policy"
 	"github.com/caelyreth/incipit/internal/editor/present"
@@ -31,9 +32,8 @@ type Metrics struct {
 	// Window is the height the page is read in, which a figure's height
 	// is capped by; zero where there is none, as a page laid out still.
 	Window float32
-	// Family is the prose's family list: the Latin face the app ships,
-	// then the face chosen for Chinese and Japanese, once kept (internal/app/fonts).
-	Family string
+	// Fonts are the resolved Latin, CJK, and Code font stacks.
+	Fonts fonts.Families
 }
 
 // segKind is what a segment of a surface's laid-out text stands for.

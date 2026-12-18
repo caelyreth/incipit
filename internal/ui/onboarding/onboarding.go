@@ -13,7 +13,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/caelyreth/incipit/internal/app/fonts"
 	appsettings "github.com/caelyreth/incipit/internal/app/settings"
 	"github.com/caelyreth/incipit/internal/editor/policy"
 	"github.com/caelyreth/incipit/internal/ui/components"
@@ -291,17 +290,9 @@ func (s *State) settings() theme.Settings {
 	values := s.values.Appearance
 	settings := theme.DefaultSettings()
 	settings.Appearance = theme.Appearance(values.ThemeNumber(s.dark()))
-	settings.ProseFamily = proseFamily(values.Typeface)
+	settings.Fonts.Latin = values.Typeface.Generic()
 	settings.DrawnMenus = values.DrawnMenus
 	return settings
-}
-
-// proseFamily is the prose's face in style, as the app ships it.
-func proseFamily(style fonts.Style) string {
-	if style == fonts.Sans {
-		return theme.ProseSansFamily
-	}
-	return theme.ProseFontFamily
 }
 
 // View draws the walkthrough: the page on the window's ground, the way on

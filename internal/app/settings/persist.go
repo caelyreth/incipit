@@ -36,7 +36,9 @@ type persisted struct {
 	ProseSize    float32                    `json:"proseFontSize"`
 	LineSpacing  float32                    `json:"lineSpacing"`
 	Typeface     string                     `json:"typeface,omitempty"`
-	ProseFont    string                     `json:"proseFont,omitempty"`
+	LatinFont    string                     `json:"latinFont,omitempty"`
+	CJKFont      string                     `json:"cjkFont,omitempty"`
+	CodeFont     string                     `json:"codeFont,omitempty"`
 	CJKForms     string                     `json:"cjkForms,omitempty"`
 	Menus        string                     `json:"menus,omitempty"`
 	CaretMotion  string                     `json:"caretMotion,omitempty"`
@@ -70,7 +72,9 @@ func (s State) Encode() ([]byte, error) {
 		ProseSize:    s.Appearance.ProseFontSize,
 		LineSpacing:  s.Appearance.LineSpacing,
 		Typeface:     strings.ToLower(s.Appearance.Typeface.String()),
-		ProseFont:    s.Appearance.ProseFont,
+		LatinFont:    s.Appearance.LatinFont,
+		CJKFont:      s.Appearance.CJKFont,
+		CodeFont:     s.Appearance.CodeFont,
 		CJKForms:     s.Appearance.CJKForms,
 		Menus:        menusName(s.Appearance.DrawnMenus),
 		CaretMotion:  caretMotionName(s.Appearance.CaretMotion),
@@ -125,7 +129,9 @@ func (s *State) Decode(data []byte) error {
 			ProseFontSize: record.ProseSize,
 			LineSpacing:   record.LineSpacing,
 			Typeface:      parseTypeface(record.Typeface),
-			ProseFont:     record.ProseFont,
+			LatinFont:     record.LatinFont,
+			CJKFont:       record.CJKFont,
+			CodeFont:      record.CodeFont,
 			CJKForms:      record.CJKForms,
 			DrawnMenus:    record.Menus == "drawn",
 			CaretMotion:   parseCaretMotion(record.CaretMotion),

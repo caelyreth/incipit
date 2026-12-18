@@ -78,3 +78,21 @@ func TestSettingsV1ToV2(t *testing.T) {
 		t.Fatalf("unknown theme err = %v, want ErrInvalidRecord", err)
 	}
 }
+
+func TestSettingsV2ToV3(t *testing.T) {
+	t.Parallel()
+	out, err := Settings([]byte(`{"version":2,"appearance":"dark","proseFont":"Georgia","cjkForms":"sc"}`))
+	if err != nil {
+		t.Fatalf("v2->v3 failed: %v", err)
+	}
+	var obj map[string]any
+	if err := json.Unmarshal(out, &obj); err != nil {
+		t.Fatal(err)
+	}
+	if obj["version"] != float64(SettingsVersion) || obj["latinFont"] != "Georgia" || obj["cjkForms"] != "sc" {
+		t.Fatalf("unexpected v3 object: %#v", obj)
+	}
+	if _, hasOld := obj["proseFont"]; hasOld {
+		t.Fatalf("legacy proseFont key still present: %#v", obj)
+	}
+}

@@ -214,7 +214,7 @@ func (s *State) writing(c *ui.Context, semantic theme.Theme, m metrics, animate 
 		}},
 	}
 	prose := theme.NewProseStyle(14.5 * m.k).WithSpacing(1.6)
-	prose.Family = s.settings().Prose().Family
+	prose.Fonts = s.settings().Prose().Fonts
 	for i, choice := range choices {
 		script := s.showcase(choice.policy)
 		s.enter(c, components.Label(c, choice.label, theme.TextDefault, semantic.Text.Heading).FontWeight(600), 3+2*i, animate)
@@ -243,7 +243,7 @@ func (s *State) writing(c *ui.Context, semantic theme.Theme, m metrics, animate 
 // as it would be; choosing turns the window too.
 func (s *State) look(c *ui.Context, semantic theme.Theme, m metrics, animate bool) {
 	s.enter(c, components.Label(c, locales.Theme(), theme.TextDefault, semantic.Text.Heading).FontWeight(600), 3, animate)
-	family := s.settings().Prose().Family
+	family := s.settings().Prose().Fonts.Latin
 	s.choiceRow(c, m, locales.Theme(), 4, animate, func() {
 		themes := []struct {
 			key            string
@@ -284,7 +284,7 @@ func (s *State) look(c *ui.Context, semantic theme.Theme, m metrics, animate boo
 					s.choose(appsettings.NewAppearanceChange(appsettings.AppearanceChange{Kind: appsettings.SetTypeface, Typeface: f.style}))
 				},
 			}.View(c, semantic, func() {
-				facePreview(c, m, semantic, proseFamily(f.style))
+				facePreview(c, m, semantic, f.style.Generic())
 			})
 		}
 	})

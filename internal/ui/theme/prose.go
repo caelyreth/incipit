@@ -1,6 +1,10 @@
 package theme
 
-import "math"
+import (
+	"math"
+
+	"github.com/caelyreth/incipit/internal/app/fonts"
+)
 
 const (
 	ProseFontFamily    = "serif"
@@ -20,9 +24,7 @@ const (
 type ProseStyle struct {
 	FontSize float32
 	Spacing  float32
-	// Family is its family list: the primary prose face (chosen or the
-	// system's Serif / Sans), optional CJK forms, and the system fallback.
-	Family string
+	Fonts    fonts.Families
 }
 
 const (
@@ -35,7 +37,10 @@ func NewProseStyle(fontSize float32) ProseStyle {
 	return ProseStyle{
 		FontSize: clamp(fontSize, MinProseFontSize, MaxProseFontSize),
 		Spacing:  DefaultLineSpacing,
-		Family:   ProseFontFamily,
+		Fonts: fonts.Families{
+			Latin: ProseFontFamily,
+			Code:  MonoFontFamily,
+		},
 	}
 }
 
