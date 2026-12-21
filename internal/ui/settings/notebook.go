@@ -30,6 +30,19 @@ func syncPopoverOpen(open *ui.State[bool], seen *bool, want bool) {
 	}
 }
 
+// pickerAnchor stands a setting's picker beside its trigger, level with it,
+// on the side of the row's label. Under or over the trigger, a list as tall
+// as a picker's leaves the room below a lower row, and turns up over the
+// field's search pill above it.
+func pickerAnchor(scale float32) ui.AnchorOpts {
+	return ui.AnchorOpts{
+		Side:   ui.AnchorLeft,
+		Align:  ui.AnchorCenter,
+		Offset: theme.Space08.DIPs(scale),
+		Margin: 8,
+	}
+}
+
 func choicePopoverTrigger(c *ui.Ctx, h ui.Node, semantic theme.Theme, label string, selected, animate bool) ui.Node {
 	scale := components.UIFontSize(c)
 	k := scale / theme.DefaultUIFontSize
@@ -202,12 +215,7 @@ func (s *State) notebookSection(c *ui.Ctx, semantic theme.Theme, sec Section) {
 						s.backupsPanel(c, semantic, p)
 					},
 					overlay.PopoverOpts{
-						Anchor: ui.AnchorOpts{
-							Side:   ui.AnchorBottom,
-							Align:  ui.AnchorStart,
-							Offset: theme.Space04.DIPs(scale),
-							Margin: 8,
-						},
+						Anchor:     pickerAnchor(scale),
 						ZOrder:     220,
 						HasPopup:   input.PopupDialog,
 						Label:      locales.RestoreBackupEllipsis(),

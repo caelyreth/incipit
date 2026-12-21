@@ -168,12 +168,7 @@ func (s *State) fontPickerRow(c *ui.Ctx, semantic theme.Theme) {
 					s.fontPickerPanel(c, semantic, p, items, &slot.revSt)
 				},
 				overlay.PopoverOpts{
-					Anchor: ui.AnchorOpts{
-						Side:   ui.AnchorBottom,
-						Align:  ui.AnchorStart,
-						Offset: theme.Space04.DIPs(scale),
-						Margin: 8,
-					},
+					Anchor:     pickerAnchor(scale),
 					ZOrder:     220,
 					HasPopup:   input.PopupDialog,
 					Label:      locales.ProseFont(),

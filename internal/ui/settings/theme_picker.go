@@ -197,12 +197,7 @@ func (s *State) themePickerRow(c *ui.Ctx, semantic theme.Theme, dark bool, label
 						s.themePickerPanel(c, semantic, p, dark, items, label, &slot.revSt)
 					},
 					overlay.PopoverOpts{
-						Anchor: ui.AnchorOpts{
-							Side:   ui.AnchorBottom,
-							Align:  ui.AnchorStart,
-							Offset: theme.Space04.DIPs(scale),
-							Margin: 8,
-						},
+						Anchor:     pickerAnchor(scale),
 						ZOrder:     220,
 						HasPopup:   input.PopupDialog,
 						Label:      themeDisplayName(current),

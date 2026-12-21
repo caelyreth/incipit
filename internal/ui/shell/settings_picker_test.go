@@ -35,12 +35,13 @@ func (r realSettings) Away()                                             {}
 func (r realSettings) KeyName(input.Modifiers, input.Key) (string, bool) { return "", false }
 func (r realSettings) Pressing(bool)                                     {}
 
-// The colour-scheme picker inside the Appearance card opens when its
-// trigger is clicked, lists the other themes, and takes a choice.
-func TestThemePickerOpensInsideTheSettingsField(t *testing.T) {
-	t.Parallel()
-	state, _, tester := onField(t, 1260, 1600)
-	product := appsettings.DefaultState()
+// appearanceInField is the field showing the Appearance settings, the app's
+// own settings view behind it, the window w by h.
+func appearanceInField(t *testing.T, w, h int) (*shellTester, *appsettings.State) {
+	t.Helper()
+	state, _, tester := onField(t, w, h)
+	product := new(appsettings.State)
+	*product = appsettings.DefaultState()
 	st := settings.New()
 	st.Themes = themes.Builtins()
 	sync := func() {
@@ -65,6 +66,15 @@ func TestThemePickerOpensInsideTheSettingsField(t *testing.T) {
 		t.Fatal(err)
 	}
 	settle(tester)
+
+	return tester, product
+}
+
+// The colour-scheme picker inside the Appearance card opens when its
+// trigger is clicked, lists the other themes, and takes a choice.
+func TestThemePickerOpensInsideTheSettingsField(t *testing.T) {
+	t.Parallel()
+	tester, product := appearanceInField(t, 1260, 1600)
 
 	trig, ok := tester.Find(locales.ThemeStarfield())
 	if !ok {
@@ -94,5 +104,45 @@ func TestThemePickerOpensInsideTheSettingsField(t *testing.T) {
 	settle(tester)
 	if _, ok := tester.Find(locales.SearchFonts()); !ok {
 		t.Fatalf("clicking the prose font trigger should open the picker; texts: %v", tester.Texts())
+	}
+}
+
+// The colour-scheme picker stands beside its trigger, level with it, so
+// it never turns up over the field's search pill, even with little room
+// left under the trigger.
+func TestThemePickerStandsBesideItsTrigger(t *testing.T) {
+	t.Parallel()
+	tester, _ := appearanceInField(t, 1260, 720)
+
+	pill, ok := tester.Find("Search")
+	if !ok {
+		t.Fatal("search pill missing")
+	}
+	trig, ok := tester.Find(locales.ThemeStarfield())
+	if !ok {
+		t.Fatalf("theme trigger missing: %v", tester.Texts())
+	}
+	tester.ClickAt(trig.X+trig.W/2, trig.Y+trig.H/2)
+	settle(tester)
+
+	var panel testRect
+	found := false
+	for _, n := range tester.AccessAll() {
+		if n.Role == input.RoleDialog && n.Name == locales.DarkColorScheme() {
+			panel, found = n.Bounds, true
+		}
+	}
+	if !found {
+		t.Fatalf("colour scheme picker did not open: %v", tester.Texts())
+	}
+	if panel.X+panel.W > trig.X+0.5 {
+		t.Fatalf("picker %+v should stand left of its trigger %+v", panel, trig)
+	}
+	if mid := trig.Y + trig.H/2; mid < panel.Y || mid > panel.Y+panel.H {
+		t.Fatalf("picker %+v should be level with its trigger %+v", panel, trig)
+	}
+	if panel.Y < pill.Y+pill.H && pill.Y < panel.Y+panel.H &&
+		panel.X < pill.X+pill.W && pill.X < panel.X+panel.W {
+		t.Fatalf("picker %+v covers the search pill %+v", panel, pill)
 	}
 }
