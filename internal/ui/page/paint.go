@@ -80,7 +80,7 @@ func (el *Element) paintAt(p components.VectorPainter, r text.Rect, focused bool
 	ox, oy := r.X+el.column, r.Y+el.Top-el.offset()
 	if s := el.scaleFactor(); s > 0 {
 		ox = float32(math.Floor(float64(ox*s)+0.5)) / s
-		if !el.animating {
+		if !el.animating && !now.Before(el.scrollSnapUntil) {
 			oy = float32(math.Floor(float64(oy*s)+0.5)) / s
 		}
 	}

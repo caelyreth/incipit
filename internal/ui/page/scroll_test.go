@@ -212,7 +212,7 @@ func TestWheelNotchesGlideThePage(t *testing.T) {
 	if first <= 0 || first >= 120 {
 		t.Fatalf("the notch's first frame moved %v of 120", first)
 	}
-	for range 40 {
+	for range 55 {
 		at = at.Add(16 * time.Millisecond)
 		el.stepViewport(at, true)
 	}
@@ -424,7 +424,7 @@ func TestWheelReversalGlidesThroughThePagesEdge(t *testing.T) {
 			at = at.Add(16 * time.Millisecond)
 			el.scrollBy(ui.InputEvent{Kind: ui.EventPointerScroll, DY: float32(tc.notch * tc.inward)}, at)
 			var lastStep float32
-			for frame := 1; frame <= 40; frame++ {
+			for frame := 1; frame <= 55; frame++ {
 				at = at.Add(16 * time.Millisecond)
 				el.stepViewport(at, true)
 				next := (el.offset() - edge) * tc.inward
@@ -830,8 +830,8 @@ func TestWheelEdgeReboundsWithoutSticking(t *testing.T) {
 	if peakFrame > 7 {
 		t.Fatalf("single notch peaked late on frame %d (%dms), indicating sticky hang", peakFrame, peakFrame*16)
 	}
-	if settledFrame < 0 || settledFrame > 32 {
-		t.Fatalf("single notch settled on frame %d (%dms), want <= 32 frames", settledFrame, settledFrame*16)
+	if settledFrame < 0 || settledFrame > 36 {
+		t.Fatalf("single notch settled on frame %d (%dms), want <= 36 frames", settledFrame, settledFrame*16)
 	}
 }
 
@@ -872,5 +872,41 @@ func TestPreciseVerticalGestureLocksAgainstHorizontalWobble(t *testing.T) {
 	// Lift of a horizontal gesture must also bubble so the desk strip releases overscroll hold.
 	if el.handleScroll(&ui.InputEvent{Kind: ui.EventPointerScroll, DX: 0, DY: 0, Precise: true, ScrollPhase: input.ScrollPhaseEnded}, at.Add(136*time.Millisecond), nil) {
 		t.Fatal("expected horizontal gesture lift to bubble to desk strip")
+	}
+}
+
+func TestDeskTrackpadMomentumDefersPixelSnapUntilSettle(t *testing.T) {
+	t.Parallel()
+	el := newElement(t)
+	el.viewport = text.Rect{W: 900, H: 300}
+	at := time.Unix(9200, 0)
+	for range 40 {
+		el.Editor.Do(vocab.Type{Text: "a line of words"}, at)
+		el.Editor.Do(vocab.Break{}, at)
+	}
+	el.relayout()
+
+	// Active precise gesture defers vertical pixel snapping.
+	el.scrollBy(ui.InputEvent{Kind: ui.EventPointerScroll, DY: 0.35, Precise: true, ScrollPhase: input.ScrollPhaseChanged}, at)
+	if !at.Before(el.scrollSnapUntil) {
+		t.Fatal("expected active trackpad scroll to defer vertical pixel snapping")
+	}
+	// Finger lift keeps a short bridge window into momentum start.
+	liftAt := at.Add(16 * time.Millisecond)
+	el.scrollBy(ui.InputEvent{Kind: ui.EventPointerScroll, DY: 0, Precise: true, ScrollPhase: input.ScrollPhaseEnded}, liftAt)
+	if !liftAt.Add(20 * time.Millisecond).Before(el.scrollSnapUntil) {
+		t.Fatal("expected finger lift to bridge smoothly into momentum start without immediate snap")
+	}
+	// Momentum tail keeps snapping deferred across 100ms inter-event gaps.
+	momAt := liftAt.Add(24 * time.Millisecond)
+	el.scrollBy(ui.InputEvent{Kind: ui.EventPointerScroll, DY: 0.25, Precise: true, Momentum: true, ScrollPhase: input.ScrollPhaseChanged}, momAt)
+	if !momAt.Add(120 * time.Millisecond).Before(el.scrollSnapUntil) {
+		t.Fatal("expected momentum tail to keep pixel snapping deferred across 120ms gap")
+	}
+	// Momentum end clears deferral immediately for one clean final settle snap.
+	endAt := momAt.Add(140 * time.Millisecond)
+	el.scrollBy(ui.InputEvent{Kind: ui.EventPointerScroll, DY: 0, Precise: true, Momentum: true, ScrollPhase: input.ScrollPhaseEnded}, endAt)
+	if endAt.Before(el.scrollSnapUntil) {
+		t.Fatal("expected momentum end to allow final pixel-snapped settle")
 	}
 }

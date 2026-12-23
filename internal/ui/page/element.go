@@ -143,11 +143,14 @@ type Element struct {
 		keys *keymap.Keymap
 		caps []string
 	}
-	// held is until when a scroll by hand holds the page; typewriter and
+	// held is until when a scroll by hand holds the page; scrollSnapUntil
+	// defers vertical pixel snapping during an active precise/momentum scroll
+	// gesture so slow trackpad tails stay subpixel-smooth; typewriter and
 	// viewH are the mode and the height last followed.
-	held       time.Time
-	typewriter bool
-	viewH      float32
+	held            time.Time
+	scrollSnapUntil time.Time
+	typewriter      bool
+	viewH           float32
 
 	// still is a page drawn by PaintStill, and print one drawn to print
 	// (print.go).

@@ -334,6 +334,11 @@ func (el *Element) stepViewport(now time.Time, animate bool) bool {
 	return scrolling || gliding
 }
 
+const (
+	scrollSnapMomentumGrace   = 300 * time.Millisecond
+	scrollSnapFingerLiftGrace = 80 * time.Millisecond
+)
+
 // scrollBy scrolls by hand: it stops a glide, holds the page against the
 // caret a moment, and pulls elastic past an edge. A notch of a mouse wheel
 // joins the wheel's glide instead of jumping the page the whole notch at
@@ -342,6 +347,20 @@ func (el *Element) scrollBy(ev ui.InputEvent, now time.Time) {
 	el.glide.Cancel()
 	el.scrollUnit = 0
 	el.held = now.Add(manualHold)
+	if ev.Precise {
+		switch {
+		case ev.ScrollPhase == input.ScrollPhaseCancelled || (ev.Momentum && ev.ScrollPhase == input.ScrollPhaseEnded):
+			el.scrollSnapUntil = time.Time{}
+		case !ev.Momentum && (ev.ScrollPhase == input.ScrollPhaseEnded || (ev.DX == 0 && ev.DY == 0 && ev.ScrollPhase != input.ScrollPhaseBegan)):
+			if now.Before(el.scrollSnapUntil) {
+				if lift := now.Add(scrollSnapFingerLiftGrace); lift.Before(el.scrollSnapUntil) {
+					el.scrollSnapUntil = lift
+				}
+			}
+		case ev.DY != 0 || ev.ScrollPhase == input.ScrollPhaseBegan || ev.ScrollPhase == input.ScrollPhaseChanged || ev.Momentum:
+			el.scrollSnapUntil = now.Add(scrollSnapMomentumGrace)
+		}
+	}
 	low, high := el.scrollRange(el.Editor.layout)
 	el.scroll = components.OverscrollEditor.ScrollAt(&el.scrollAxis, el.scroll, float32(ev.DY), low, high, el.viewport.H, el.UIFontSize, ev, now)
 }
