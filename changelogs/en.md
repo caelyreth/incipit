@@ -1,3 +1,13 @@
+### 1.0.0-alpha.23
+
+Updates to Etch `v1.0.0-alpha.6` with wide-gamut color accuracy on macOS, faster rendering and lower idle usage, steadier IME and trackpad scrolling across platforms, and updated release infrastructure.
+
+- **Accurate colors on Display P3 screens & cleaner rendering:** Properly tags macOS surfaces with sRGB color matching so themes and prose no longer render oversaturated on wide-gamut displays, while improving partial-damage compositing, shadow/backdrop blur consistency across macOS, Windows, and Linux, and Metal glyph rendering inside macOS virtual machines.
+- **Faster UI updates & lower idle resource usage:** Removes off-dev per-frame diagnostic overhead, improves idle power and GPU memory trimming across platforms, and hardens window, sheet, and overlay cleanup for steadier long writing sessions.
+- **Steadier IME, sharper Linux text, & safer scrolling:** Fixes IME composition handling across focus and window changes on macOS, Windows, and Linux, upgrades Linux text rendering below 48 px to quarter-pixel subpixel placement for crisper kerning, and ensures trackpad/touch edge pulls always release smoothly without getting stuck in overscroll.
+- **More reliable menus, popovers, & updates:** Hardens context-menu transitions, tooltips, dialogs, and multi-monitor flyout placement across Wayland, Windows, and macOS, and updates Incipit's update feed and release downloads to `ekesti.world`.
+- **Accurate month & year search ages:** Relative date filters such as month and year ages now clamp cleanly to the last valid day of shorter or non-leap months instead of overflowing into the next month. Thanks to bujishx for the fix.
+
 ### 1.0.0-alpha.22
 
 Adds a line-start slash command picker, optional plain bold/italic styling, typographic bullet markers for unordered lists, and fixes toolbar menu layout overlap.
