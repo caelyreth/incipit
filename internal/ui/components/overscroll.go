@@ -192,6 +192,10 @@ func (s OverscrollStyle) ScrollAt(
 	case event.Precise && event.DX == 0 && event.DY == 0 && event.ScrollPhase == input.ScrollPhaseNone:
 		// Legacy/headless empty precise event signals fingers lifted.
 		phase = input.ScrollPhaseEnded
+	case event.Precise && event.ScrollPhase == input.ScrollPhaseNone:
+		// Phaseless precise scroll is paired with ScrollAxis's empty-event and
+		// touchHoldTimeout ScrollPhaseEnded synthesis, so promote it to Changed.
+		phase = input.ScrollPhaseChanged
 	default:
 		phase = event.ScrollPhase
 	}
