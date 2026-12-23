@@ -22,9 +22,9 @@
   },
   "updates": {
     "publicKey": "e4/9vEg7YHXubs0aHgZYBZ2zv+SiAXIcWgbzNg3N29g=",
-    "feedUrl": "https://incipit.updates.elm.fm",
-    "url": "https://incipit.data.elm.fm",
-    "artifactsUrl": "https://incipit.data.elm.fm/releases/v{version}",
+    "feedUrl": "https://updates.incipit.ekesti.world",
+    "url": "https://data.incipit.ekesti.world",
+    "artifactsUrl": "https://data.incipit.ekesti.world/releases/v{version}",
     "mirrors": [
       "https://github.com/caelyreth/incipit/releases/download/v{version}"
     ],
