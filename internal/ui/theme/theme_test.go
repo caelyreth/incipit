@@ -21,6 +21,22 @@ func TestProseMetricsKeepReferenceProportionsAndClamp(t *testing.T) {
 	if got := NewProseStyle(26).CaretOffsetY(); got <= 1 || got > 1.5 {
 		t.Fatalf("scaled caret offset = %v", got)
 	}
+	// Column width stays decoupled from font size and clamps to [MinLineWidth, MaxLineWidth].
+	if got := NewProseStyle(15).Column(); got != DefaultLineWidth {
+		t.Fatalf("15px column = %v, want %v", got, DefaultLineWidth)
+	}
+	if got := NewProseStyle(26).Column(); got != DefaultLineWidth {
+		t.Fatalf("26px column = %v, want %v", got, DefaultLineWidth)
+	}
+	if got := NewProseStyle(17).WithLineWidth(860).Column(); got != 860 {
+		t.Fatalf("custom 860 column = %v, want 860", got)
+	}
+	if got := NewProseStyle(17).WithLineWidth(100).Column(); got != MinLineWidth {
+		t.Fatalf("clamped min column = %v, want %v", got, MinLineWidth)
+	}
+	if got := NewProseStyle(17).WithLineWidth(4000).Column(); got != MaxLineWidth {
+		t.Fatalf("clamped max column = %v, want %v", got, MaxLineWidth)
+	}
 }
 
 func TestMathFontEmbedded(t *testing.T) {

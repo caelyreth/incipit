@@ -601,7 +601,7 @@
     "description": "A section of Settings."
   },
   "writingEnvironmentDescription": "Presentation choices shared across the workspace.",
-  "writingEnvironmentKeywords": "Presentation Document Text Size Spacing",
+  "writingEnvironmentKeywords": "Presentation Document Text Size Spacing Line Width Column Measure",
   "@writingEnvironmentKeywords": {
     "description": "Words Settings' search finds the Writing Environment section by, beside its title, description and settings: add the language's own."
   },
@@ -609,12 +609,34 @@
   "@documentTextSize": {
     "description": "A setting: the size of the sheets' text."
   },
-  "documentTextSizeDescription": "Prose, headings and column scale together in every window.",
+  "documentTextSizeDescription": "Prose and headings scale together in every window.",
   "spacing": "Spacing",
   "@spacing": {
     "description": "A setting: the line spacing of the sheets' text."
   },
   "spacingDescription": "From compact to loose: a body line's height over its text's size. The room around headings, lists and code follows in proportion.",
+  "lineWidth": "Line Width",
+  "@lineWidth": {
+    "description": "A setting: the writing column's width, independent of text size."
+  },
+  "lineWidthDescription": "The writing column's width, independent of text size.",
+  "lineWidthNarrow": "Narrow",
+  "@lineWidthNarrow": {
+    "description": "A line width preset: narrow writing column."
+  },
+  "lineWidthStandard": "Standard",
+  "@lineWidthStandard": {
+    "description": "A line width preset: standard writing column."
+  },
+  "lineWidthWide": "Wide",
+  "@lineWidthWide": {
+    "description": "A line width preset: wide writing column."
+  },
+  "customLineWidth": "Custom Width",
+  "@customLineWidth": {
+    "description": "A setting: exact writing column width in pixels when Custom line width is chosen."
+  },
+  "customLineWidthDescription": "Set an exact writing column width in pixels.",
   "pixels": "{size} px",
   "@pixels": {
     "description": "A size in pixels, as 16 px."

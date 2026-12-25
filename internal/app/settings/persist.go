@@ -32,9 +32,11 @@ type persisted struct {
 	Appearance   string                     `json:"appearance"`
 	DarkTheme    string                     `json:"darkTheme,omitempty"`
 	LightTheme   string                     `json:"lightTheme,omitempty"`
-	UIFontSize   float32                    `json:"uiFontSize"`
-	ProseSize    float32                    `json:"proseFontSize"`
-	LineSpacing  float32                    `json:"lineSpacing"`
+	UIFontSize      float32                    `json:"uiFontSize"`
+	ProseSize       float32                    `json:"proseFontSize"`
+	LineSpacing     float32                    `json:"lineSpacing"`
+	LineWidth       string                     `json:"lineWidth,omitempty"`
+	CustomLineWidth float32                    `json:"customLineWidth,omitempty"`
 	Typeface     string                     `json:"typeface,omitempty"`
 	ProseFont    string                     `json:"proseFont,omitempty"`
 	CJKForms     string                     `json:"cjkForms,omitempty"`
@@ -67,9 +69,11 @@ func (s State) Encode() ([]byte, error) {
 		Appearance:   appearanceName(s.Appearance.Appearance),
 		DarkTheme:    s.Appearance.DarkTheme,
 		LightTheme:   s.Appearance.LightTheme,
-		UIFontSize:   s.Appearance.UIFontSize,
-		ProseSize:    s.Appearance.ProseFontSize,
-		LineSpacing:  s.Appearance.LineSpacing,
+		UIFontSize:      s.Appearance.UIFontSize,
+		ProseSize:       s.Appearance.ProseFontSize,
+		LineSpacing:     s.Appearance.LineSpacing,
+		LineWidth:       lineWidthName(s.Appearance.LineWidth),
+		CustomLineWidth: persistedCustomLineWidth(s.Appearance),
 		Typeface:     strings.ToLower(s.Appearance.Typeface.String()),
 		ProseFont:    s.Appearance.ProseFont,
 		CJKForms:     s.Appearance.CJKForms,
@@ -123,9 +127,11 @@ func (s *State) Decode(data []byte) error {
 			Appearance:    theme,
 			DarkTheme:     record.DarkTheme,
 			LightTheme:    record.LightTheme,
-			UIFontSize:    record.UIFontSize,
-			ProseFontSize: record.ProseSize,
-			LineSpacing:   record.LineSpacing,
+			UIFontSize:      record.UIFontSize,
+			ProseFontSize:   record.ProseSize,
+			LineSpacing:     record.LineSpacing,
+			LineWidth:       parseLineWidth(record.LineWidth),
+			CustomLineWidth: record.CustomLineWidth,
 			Typeface:      parseTypeface(record.Typeface),
 			ProseFont:     record.ProseFont,
 			CJKForms:      record.CJKForms,
@@ -177,6 +183,39 @@ func parseCaretMotion(name string) CaretMotion {
 	default:
 		return CaretSmooth
 	}
+}
+
+func lineWidthName(w LineWidth) string {
+	switch w {
+	case LineWidthNarrow:
+		return "narrow"
+	case LineWidthWide:
+		return "wide"
+	case LineWidthCustom:
+		return "custom"
+	default:
+		return ""
+	}
+}
+
+func parseLineWidth(name string) LineWidth {
+	switch name {
+	case "narrow":
+		return LineWidthNarrow
+	case "wide":
+		return LineWidthWide
+	case "custom":
+		return LineWidthCustom
+	default:
+		return LineWidthStandard
+	}
+}
+
+func persistedCustomLineWidth(a AppearanceSettings) float32 {
+	if a.LineWidth != LineWidthCustom && (a.CustomLineWidth <= 0 || a.CustomLineWidth == DefaultLineWidth) {
+		return 0
+	}
+	return a.CustomLineWidth
 }
 
 // parseTypeface is the style a record names, Serif for none or one not

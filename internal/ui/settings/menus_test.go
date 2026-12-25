@@ -79,3 +79,54 @@ func TestHighlightEmphasisSettingRow(t *testing.T) {
 		t.Fatalf("asked %+v, want SetPlainEmphasis(true)", asked)
 	}
 }
+
+func TestLineWidthSettingRowAndCustomFold(t *testing.T) {
+	t.Parallel()
+	state := New()
+	state.Animate = false
+	state.Data = appsettings.DefaultState().Data()
+	state.Query = locales.LineWidth()
+	var asked []appsettings.Change
+	state.Apply = func(change appsettings.Change) { asked = append(asked, change) }
+	tester := newTester(t, state.cards(appsettings.Appearance), 600, 1600)
+	tester.Frame()
+	if _, offered := tester.Find(locales.LineWidth()); !offered {
+		t.Fatal("Line width setting row missing")
+	}
+	if err := tester.Click(locales.LineWidthWide()); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
+	if len(asked) != 1 || asked[0].Appearance.Kind != appsettings.SetLineWidth || asked[0].Appearance.LineWidth != appsettings.LineWidthWide {
+		t.Fatalf("asked %+v, want SetLineWidth(LineWidthWide)", asked)
+	}
+	if err := tester.Click(locales.Custom()); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
+	if len(asked) != 2 || asked[1].Appearance.Kind != appsettings.SetLineWidth || asked[1].Appearance.LineWidth != appsettings.LineWidthCustom {
+		t.Fatalf("asked %+v, want SetLineWidth(LineWidthCustom)", asked)
+	}
+
+	// When Custom is active, the folded Custom Width stepper appears and emits SetCustomLineWidth.
+	appState := appsettings.DefaultState()
+	_, _ = appState.Apply(appsettings.NewAppearanceChange(appsettings.AppearanceChange{
+		Kind: appsettings.SetLineWidth, LineWidth: appsettings.LineWidthWide,
+	}))
+	_, _ = appState.Apply(appsettings.NewAppearanceChange(appsettings.AppearanceChange{
+		Kind: appsettings.SetLineWidth, LineWidth: appsettings.LineWidthCustom,
+	}))
+	state.Data = appState.Data()
+	asked = nil
+	tester.Frame()
+	if !tester.HasText(locales.CustomLineWidth()) || !tester.HasText(locales.Pixels("860")) {
+		t.Fatalf("expected unfolded Custom Width row showing 860 px, got texts: %#v", tester.Texts())
+	}
+	if err := tester.Click(locales.Increase(locales.CustomLineWidth())); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
+	if len(asked) != 1 || asked[0].Appearance.Kind != appsettings.SetCustomLineWidth || asked[0].Appearance.LineWidthPx != 880 {
+		t.Fatalf("asked %+v, want SetCustomLineWidth(880)", asked)
+	}
+}

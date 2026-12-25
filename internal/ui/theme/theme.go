@@ -223,6 +223,7 @@ type Settings struct {
 	UIFontSize    float32
 	ProseFontSize float32
 	LineSpacing   float32
+	LineWidth     float32
 	// ProseFamily is the prose's family list, ProseFontFamily alone when
 	// empty.
 	ProseFamily string
@@ -247,6 +248,7 @@ func DefaultSettings() Settings {
 		UIFontSize:    DefaultUIFontSize,
 		ProseFontSize: DefaultProseFontSize,
 		LineSpacing:   DefaultLineSpacing,
+		LineWidth:     DefaultLineWidth,
 	}
 }
 
@@ -266,7 +268,7 @@ func (s Settings) WithPalette(p themes.ResolvedPalette) Settings {
 
 // Prose is document text's style under these settings.
 func (s Settings) Prose() ProseStyle {
-	p := NewProseStyle(s.ProseFontSize).WithSpacing(s.LineSpacing)
+	p := NewProseStyle(s.ProseFontSize).WithSpacing(s.LineSpacing).WithLineWidth(s.LineWidth)
 	if s.ProseFamily != "" {
 		p.Family = s.ProseFamily
 	}
@@ -276,7 +278,7 @@ func (s Settings) Prose() ProseStyle {
 func (s Settings) Normalized() Settings {
 	s.UIFontSize = clamp(s.UIFontSize, MinUIFontSize, MaxUIFontSize)
 	prose := s.Prose()
-	s.ProseFontSize, s.LineSpacing = prose.FontSize, prose.Spacing
+	s.ProseFontSize, s.LineSpacing, s.LineWidth = prose.FontSize, prose.Spacing, prose.Column()
 	return s
 }
 

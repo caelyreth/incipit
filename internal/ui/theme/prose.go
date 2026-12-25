@@ -15,33 +15,48 @@ const (
 	MaxProseFontSize   = float32(26)
 )
 
-// ProseStyle is document text's size and its line spacing: a body line's
-// height over its text's size.
+const (
+	MinLineSpacing     = float32(1.5)
+	MaxLineSpacing     = float32(2.2)
+	DefaultLineSpacing = float32(1.8)
+	MinLineWidth       = float32(480)
+	MaxLineWidth       = float32(1120)
+	DefaultLineWidth   = referenceColumn
+)
+
+// ProseStyle is document text's size, line spacing (a body line's height over
+// its text's size), and writing column width in DIPs, independent of font size.
 type ProseStyle struct {
-	FontSize float32
-	Spacing  float32
+	FontSize  float32
+	Spacing   float32
+	LineWidth float32
 	// Family is its family list: the primary prose face (chosen or the
 	// system's Serif / Sans), optional CJK forms, and the system fallback.
 	Family string
 }
 
-const (
-	MinLineSpacing     = float32(1.5)
-	MaxLineSpacing     = float32(2.2)
-	DefaultLineSpacing = float32(1.8)
-)
-
 func NewProseStyle(fontSize float32) ProseStyle {
 	return ProseStyle{
-		FontSize: clamp(fontSize, MinProseFontSize, MaxProseFontSize),
-		Spacing:  DefaultLineSpacing,
-		Family:   ProseFontFamily,
+		FontSize:  clamp(fontSize, MinProseFontSize, MaxProseFontSize),
+		Spacing:   DefaultLineSpacing,
+		LineWidth: DefaultLineWidth,
+		Family:    ProseFontFamily,
 	}
 }
 
 // WithSpacing is the style at another line spacing.
 func (p ProseStyle) WithSpacing(spacing float32) ProseStyle {
 	p.Spacing = clamp(spacing, MinLineSpacing, MaxLineSpacing)
+	return p
+}
+
+// WithLineWidth is the style at another writing column width in DIPs.
+func (p ProseStyle) WithLineWidth(width float32) ProseStyle {
+	if width <= 0 {
+		p.LineWidth = DefaultLineWidth
+		return p
+	}
+	p.LineWidth = clamp(width, MinLineWidth, MaxLineWidth)
 	return p
 }
 
@@ -65,7 +80,10 @@ func (p ProseStyle) CaretOffsetY() float32 {
 }
 
 func (p ProseStyle) Column() float32 {
-	return p.scaled(referenceColumn)
+	if p.LineWidth <= 0 {
+		return DefaultLineWidth
+	}
+	return clamp(p.LineWidth, MinLineWidth, MaxLineWidth)
 }
 
 // Measure is the text width in a viewport, leaving a body em at either

@@ -198,6 +198,8 @@ const (
 	SetUIFontSize
 	SetProseFontSize
 	SetLineSpacing
+	SetLineWidth
+	SetCustomLineWidth
 	SetTypeface
 	SetProseFont
 	SetCJKForms
@@ -212,8 +214,10 @@ type AppearanceChange struct {
 	Kind     AppearanceKind
 	Theme    uint8
 	ThemeID  string
-	FontSize float32
-	Spacing  float32
+	FontSize    float32
+	Spacing     float32
+	LineWidth   LineWidth
+	LineWidthPx float32
 	// Typeface is SetTypeface's style, Font SetProseFont's chosen family
 	// ("" for the system generic font matching Typeface), and Forms
 	// SetCJKForms' language (internal/app/fonts), empty for the system's fonts.

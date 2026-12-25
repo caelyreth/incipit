@@ -52,7 +52,48 @@ const (
 	MaxLineSpacing     float32 = 2.2
 	DefaultLineSpacing float32 = 1.8
 	LineSpacingStep    float32 = 0.1
+	// Line width is the writing column's width in DIPs, independent of
+	// document text size. Presets offer quick steps across screen sizes,
+	// and Custom refines it in 20 px increments.
+	LineWidthNarrowDIP   float32 = 580
+	LineWidthStandardDIP float32 = 700
+	LineWidthWideDIP     float32 = 860
+	MinLineWidth         float32 = 480
+	MaxLineWidth         float32 = 1120
+	DefaultLineWidth     float32 = LineWidthStandardDIP
+	LineWidthStep        float32 = 20
 )
+
+// LineWidth selects the writing column's width preset or Custom DIP width.
+type LineWidth uint8
+
+const (
+	// LineWidthStandard is the default 700 px writing column.
+	LineWidthStandard LineWidth = iota
+	// LineWidthNarrow is a compact 580 px writing column.
+	LineWidthNarrow
+	// LineWidthWide is a roomy 860 px writing column.
+	LineWidthWide
+	// LineWidthCustom uses CustomLineWidth in DIPs.
+	LineWidthCustom
+)
+
+func (w LineWidth) Valid() bool {
+	return w == LineWidthStandard || w == LineWidthNarrow || w == LineWidthWide || w == LineWidthCustom
+}
+
+func (w LineWidth) String() string {
+	switch w {
+	case LineWidthNarrow:
+		return "narrow"
+	case LineWidthWide:
+		return "wide"
+	case LineWidthCustom:
+		return "custom"
+	default:
+		return "standard"
+	}
+}
 
 // CaretMotion selects how the editor's caret moves as you type or navigate.
 type CaretMotion uint8
@@ -91,9 +132,11 @@ type AppearanceSettings struct {
 	// resets preferences.
 	DarkTheme     string
 	LightTheme    string
-	UIFontSize    float32
-	ProseFontSize float32
-	LineSpacing   float32
+	UIFontSize      float32
+	ProseFontSize   float32
+	LineSpacing     float32
+	LineWidth       LineWidth
+	CustomLineWidth float32
 	// Typeface is the prose's style, Serif or Sans: sets the system generic
 	// fallback and pairs downloadable Noto faces.
 	Typeface fonts.Style
@@ -139,12 +182,31 @@ func (s AppearanceSettings) ResolvedThemeID(dark bool) string {
 	return s.ResolvedDarkTheme()
 }
 
+// ResolvedLineWidth returns the active writing column width in DIPs.
+func (s AppearanceSettings) ResolvedLineWidth() float32 {
+	switch s.LineWidth {
+	case LineWidthNarrow:
+		return LineWidthNarrowDIP
+	case LineWidthWide:
+		return LineWidthWideDIP
+	case LineWidthCustom:
+		if s.CustomLineWidth <= 0 {
+			return DefaultLineWidth
+		}
+		return clampFloat(s.CustomLineWidth, MinLineWidth, MaxLineWidth)
+	default:
+		return LineWidthStandardDIP
+	}
+}
+
 func DefaultAppearance() AppearanceSettings {
 	return AppearanceSettings{
-		Appearance:    Starfield,
-		UIFontSize:    DefaultUIFontSize,
-		ProseFontSize: DefaultProseSize,
-		LineSpacing:   DefaultLineSpacing,
+		Appearance:      Starfield,
+		UIFontSize:      DefaultUIFontSize,
+		ProseFontSize:   DefaultProseSize,
+		LineSpacing:     DefaultLineSpacing,
+		LineWidth:       LineWidthStandard,
+		CustomLineWidth: DefaultLineWidth,
 	}
 }
 
@@ -157,6 +219,14 @@ func (s AppearanceSettings) Normalized() AppearanceSettings {
 	s.UIFontSize = clampFloat(s.UIFontSize, MinUIFontSize, MaxUIFontSize)
 	s.ProseFontSize = clampFloat(s.ProseFontSize, MinProseFontSize, MaxProseFontSize)
 	s.LineSpacing = clampFloat(s.LineSpacing, MinLineSpacing, MaxLineSpacing)
+	if !s.LineWidth.Valid() {
+		s.LineWidth = LineWidthStandard
+	}
+	if s.CustomLineWidth <= 0 || s.CustomLineWidth != s.CustomLineWidth {
+		s.CustomLineWidth = DefaultLineWidth
+	} else {
+		s.CustomLineWidth = stepLineWidth(s.CustomLineWidth)
+	}
 	if !s.Typeface.Valid() {
 		s.Typeface = fonts.Serif
 	}
@@ -211,6 +281,25 @@ func (s *AppearanceSettings) Apply(change AppearanceChange) bool {
 		// Spacing moves in steps, kept exact as they add up.
 		steps := float32(math.Round(float64(change.Spacing / LineSpacingStep)))
 		s.LineSpacing = clampFloat(steps*LineSpacingStep, MinLineSpacing, MaxLineSpacing)
+	case SetLineWidth:
+		if !change.LineWidth.Valid() {
+			return false
+		}
+		if change.LineWidth == LineWidthCustom && s.LineWidth != LineWidthCustom {
+			if change.LineWidthPx > 0 && change.LineWidthPx == change.LineWidthPx {
+				s.CustomLineWidth = stepLineWidth(change.LineWidthPx)
+			} else {
+				// Seed Custom from the active preset width so switching never jumps.
+				s.CustomLineWidth = stepLineWidth(s.ResolvedLineWidth())
+			}
+		}
+		s.LineWidth = change.LineWidth
+	case SetCustomLineWidth:
+		if change.LineWidthPx != change.LineWidthPx {
+			return false
+		}
+		s.LineWidth = LineWidthCustom
+		s.CustomLineWidth = stepLineWidth(change.LineWidthPx)
 	case SetTypeface:
 		if !change.Typeface.Valid() {
 			return false
@@ -247,6 +336,11 @@ func (s *AppearanceSettings) Apply(change AppearanceChange) bool {
 
 func clampFloat(value, low, high float32) float32 {
 	return max(low, min(value, high))
+}
+
+func stepLineWidth(width float32) float32 {
+	steps := float32(math.Round(float64(width / LineWidthStep)))
+	return clampFloat(steps*LineWidthStep, MinLineWidth, MaxLineWidth)
 }
 
 func parseThemeID(raw, defaultID string) (string, bool) {

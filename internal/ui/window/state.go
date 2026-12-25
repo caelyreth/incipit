@@ -716,6 +716,7 @@ func (a *AppState) appearanceSettings() theme.Settings {
 	settings.UIFontSize = values.UIFontSize
 	settings.ProseFontSize = values.ProseFontSize
 	settings.LineSpacing = values.LineSpacing
+	settings.LineWidth = values.ResolvedLineWidth()
 	settings.DrawnMenus = values.DrawnMenus
 	return settings
 }

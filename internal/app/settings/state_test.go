@@ -135,6 +135,41 @@ func TestLineSpacingStepsWithinBounds(t *testing.T) {
 	}
 }
 
+// Line width presets resolve to fixed DIPs, switching to Custom seeds from the
+// active preset without jumping, and custom values step cleanly within bounds.
+func TestLineWidthPresetsAndCustomBounds(t *testing.T) {
+	t.Parallel()
+	settings := DefaultAppearance()
+	if got := settings.ResolvedLineWidth(); got != LineWidthStandardDIP {
+		t.Fatalf("default width = %v, want %v", got, LineWidthStandardDIP)
+	}
+	if !settings.Apply(AppearanceChange{Kind: SetLineWidth, LineWidth: LineWidthWide}) ||
+		settings.ResolvedLineWidth() != LineWidthWideDIP {
+		t.Fatalf("wide width = %v, want %v", settings.ResolvedLineWidth(), LineWidthWideDIP)
+	}
+	// Switching from Wide to Custom must seed CustomLineWidth to 860 so layout never jumps.
+	if !settings.Apply(AppearanceChange{Kind: SetLineWidth, LineWidth: LineWidthCustom}) ||
+		settings.CustomLineWidth != LineWidthWideDIP || settings.ResolvedLineWidth() != LineWidthWideDIP {
+		t.Fatalf("wide->custom seeded %v / %v, want %v", settings.CustomLineWidth, settings.ResolvedLineWidth(), LineWidthWideDIP)
+	}
+	for _, tc := range []struct{ request, want float32 }{
+		{913, 920},
+		{200, MinLineWidth},
+		{2000, MaxLineWidth},
+	} {
+		if !settings.Apply(AppearanceChange{Kind: SetCustomLineWidth, LineWidthPx: tc.request}) {
+			t.Fatalf("custom width %v rejected", tc.request)
+		}
+		if settings.LineWidth != LineWidthCustom || settings.ResolvedLineWidth() != tc.want {
+			t.Fatalf("custom width %v gave (%v, %v), want (custom, %v)", tc.request, settings.LineWidth, settings.ResolvedLineWidth(), tc.want)
+		}
+	}
+	if !settings.Apply(AppearanceChange{Kind: SetLineWidth, LineWidth: LineWidthNarrow}) ||
+		settings.ResolvedLineWidth() != LineWidthNarrowDIP {
+		t.Fatalf("narrow width = %v, want %v", settings.ResolvedLineWidth(), LineWidthNarrowDIP)
+	}
+}
+
 // A policy option is a value of the program: setting it recompiles, and a
 // value outside its domain changes nothing.
 func TestPolicyOptionsRecompileTheProgram(t *testing.T) {

@@ -12,7 +12,7 @@ import (
 var catalogLanguages = []string{"en", "ja", "zh-Hans", "zh-Hant"}
 
 func init() {
-	i18n.RegisterCatalog("locales", "en", catalogLanguages, 1023)
+	i18n.RegisterCatalog("locales", "en", catalogLanguages, 1030)
 }
 
 // Languages returns the catalog's supported languages in priority order.
@@ -175,11 +175,18 @@ var msgTblUiFontSize = [4]string{"UI Font Size", "UI 文字サイズ", "界面�
 var msgTblUiFontSizeDescription = [4]string{"Scales chrome; document text keeps its own size.", "UI の文字サイズを拡大・縮小します。本文の文字サイズは変わりません。", "缩放应用界面文字，不影响文稿正文大小。", "縮放介面元素文字，不影響文稿內文大小。"}
 var msgTblWritingEnvironment = [4]string{"Writing Environment", "執筆環境", "写作环境", "寫作環境"}
 var msgTblWritingEnvironmentDescription = [4]string{"Presentation choices shared across the workspace.", "ワークスペース全体で共有される表示設定です。", "整个工作区共用的正文排版选项。", "整個工作區共用的版面呈現選項。"}
-var msgTblWritingEnvironmentKeywords = [4]string{"Presentation Document Text Size Spacing", "Presentation Document Text Size Spacing 執筆 環境 表示 本文 文字サイズ 行間", "Presentation Document Text Size Spacing 写作 环境 排版 文稿 正文 字号 行距 间距", "Presentation Document Text Size Spacing 寫作 環境 呈現 版面 文稿 內文 字級 行距 間距"}
+var msgTblWritingEnvironmentKeywords = [4]string{"Presentation Document Text Size Spacing Line Width Column Measure", "Presentation Document Text Size Spacing Line Width 執筆 環境 表示 本文 文字サイズ 行間 段幅 行幅 幅", "Presentation Document Text Size Spacing Line Width 写作 环境 排版 文稿 正文 字号 行距 间距 栏宽 行宽 宽度", "Presentation Document Text Size Spacing Line Width 寫作 環境 呈現 版面 文稿 內文 字級 行距 間距 欄寬 行寬 寬度"}
 var msgTblDocumentTextSize = [4]string{"Document Text Size", "本文の文字サイズ", "正文字号", "內文字級"}
-var msgTblDocumentTextSizeDescription = [4]string{"Prose, headings and column scale together in every window.", "すべてのウインドウで本文、見出し、段幅が比例して拡大・縮小されます。", "所有窗口中的正文、标题和栏宽会按比例一同缩放。", "所有視窗中的內文、標題與欄寬會依比例同步縮放。"}
+var msgTblDocumentTextSizeDescription = [4]string{"Prose and headings scale together in every window.", "すべてのウインドウで本文と見出しが比例して拡大・縮小されます。", "所有窗口中的正文和标题会按比例一同缩放。", "所有視窗中的內文與標題會依比例同步縮放。"}
 var msgTblSpacing = [4]string{"Spacing", "行間", "行距", "行距"}
 var msgTblSpacingDescription = [4]string{"From compact to loose: a body line's height over its text's size. The room around headings, lists and code follows in proportion.", "詰め気味からゆったりまで、本文の文字サイズに対する行の高さの比率です。見出し、リスト、コードの余白も比例して変わります。", "从紧凑到舒展：正文行高与字号之比。标题、列表和代码块周围的留白也会按比例随之调整。", "從緊湊到舒展：內文行高相對於字級的比例。標題、清單與程式碼區塊周圍的留白也會等比調整。"}
+var msgTblLineWidth = [4]string{"Line Width", "段幅", "栏宽", "欄寬"}
+var msgTblLineWidthDescription = [4]string{"The writing column's width, independent of text size.", "本文の段幅。文字サイズとは独立して調整できます。", "写作栏的宽度，独立于正文字号。", "寫作欄的寬度，獨立於內文字級。"}
+var msgTblLineWidthNarrow = [4]string{"Narrow", "狭い", "窄", "窄"}
+var msgTblLineWidthStandard = [4]string{"Standard", "標準", "标准", "標準"}
+var msgTblLineWidthWide = [4]string{"Wide", "広い", "宽", "寬"}
+var msgTblCustomLineWidth = [4]string{"Custom Width", "カスタム幅", "自定义宽度", "自訂寬度"}
+var msgTblCustomLineWidthDescription = [4]string{"Set an exact writing column width in pixels.", "本文の段幅をピクセル単位で細かく指定します。", "以像素精确设定写作栏宽度。", "以像素精確設定寫作欄寬度。"}
 var msgTblResetAll = [4]string{"Reset all", "すべてリセット", "全部重置", "全部重設"}
 var msgTblCustom = [4]string{"Custom", "カスタム", "自定义", "自訂"}
 var msgTblClearShortcut = [4]string{"Clear Shortcut", "ショートカットを消去", "清除快捷键", "清除快速鍵"}
@@ -2704,7 +2711,7 @@ func WritingEnvironmentDescriptionText() i18n.Text {
 	return i18n.Dynamic(func(_loc string) string { return In(_loc).WritingEnvironmentDescription() })
 }
 
-// WritingEnvironmentKeywords returns "Presentation Document Text Size Spacing".
+// WritingEnvironmentKeywords returns "Presentation Document Text Size Spacing Line Width Column Measure".
 // Words Settings' search finds the Writing Environment section by, beside its title, description and settings: add the language's own.
 func WritingEnvironmentKeywords() string { return In(i18n.Locale()).WritingEnvironmentKeywords() }
 func (msgs Messages) WritingEnvironmentKeywords() string {
@@ -2724,7 +2731,7 @@ func DocumentTextSizeText() i18n.Text {
 	return i18n.Dynamic(func(_loc string) string { return In(_loc).DocumentTextSize() })
 }
 
-// DocumentTextSizeDescription returns "Prose, headings and column scale together in every window.".
+// DocumentTextSizeDescription returns "Prose and headings scale together in every window.".
 func DocumentTextSizeDescription() string { return In(i18n.Locale()).DocumentTextSizeDescription() }
 func (msgs Messages) DocumentTextSizeDescription() string {
 	return catalogStatic(msgs.locale, &msgTblDocumentTextSizeDescription)
@@ -2748,6 +2755,70 @@ func (msgs Messages) SpacingDescription() string {
 }
 func SpacingDescriptionText() i18n.Text {
 	return i18n.Dynamic(func(_loc string) string { return In(_loc).SpacingDescription() })
+}
+
+// LineWidth returns "Line Width".
+// A setting: the writing column's width, independent of text size.
+func LineWidth() string                 { return In(i18n.Locale()).LineWidth() }
+func (msgs Messages) LineWidth() string { return catalogStatic(msgs.locale, &msgTblLineWidth) }
+func LineWidthText() i18n.Text {
+	return i18n.Dynamic(func(_loc string) string { return In(_loc).LineWidth() })
+}
+
+// LineWidthDescription returns "The writing column's width, independent of text size.".
+func LineWidthDescription() string { return In(i18n.Locale()).LineWidthDescription() }
+func (msgs Messages) LineWidthDescription() string {
+	return catalogStatic(msgs.locale, &msgTblLineWidthDescription)
+}
+func LineWidthDescriptionText() i18n.Text {
+	return i18n.Dynamic(func(_loc string) string { return In(_loc).LineWidthDescription() })
+}
+
+// LineWidthNarrow returns "Narrow".
+// A line width preset: narrow writing column.
+func LineWidthNarrow() string { return In(i18n.Locale()).LineWidthNarrow() }
+func (msgs Messages) LineWidthNarrow() string {
+	return catalogStatic(msgs.locale, &msgTblLineWidthNarrow)
+}
+func LineWidthNarrowText() i18n.Text {
+	return i18n.Dynamic(func(_loc string) string { return In(_loc).LineWidthNarrow() })
+}
+
+// LineWidthStandard returns "Standard".
+// A line width preset: standard writing column.
+func LineWidthStandard() string { return In(i18n.Locale()).LineWidthStandard() }
+func (msgs Messages) LineWidthStandard() string {
+	return catalogStatic(msgs.locale, &msgTblLineWidthStandard)
+}
+func LineWidthStandardText() i18n.Text {
+	return i18n.Dynamic(func(_loc string) string { return In(_loc).LineWidthStandard() })
+}
+
+// LineWidthWide returns "Wide".
+// A line width preset: wide writing column.
+func LineWidthWide() string                 { return In(i18n.Locale()).LineWidthWide() }
+func (msgs Messages) LineWidthWide() string { return catalogStatic(msgs.locale, &msgTblLineWidthWide) }
+func LineWidthWideText() i18n.Text {
+	return i18n.Dynamic(func(_loc string) string { return In(_loc).LineWidthWide() })
+}
+
+// CustomLineWidth returns "Custom Width".
+// A setting: exact writing column width in pixels when Custom line width is chosen.
+func CustomLineWidth() string { return In(i18n.Locale()).CustomLineWidth() }
+func (msgs Messages) CustomLineWidth() string {
+	return catalogStatic(msgs.locale, &msgTblCustomLineWidth)
+}
+func CustomLineWidthText() i18n.Text {
+	return i18n.Dynamic(func(_loc string) string { return In(_loc).CustomLineWidth() })
+}
+
+// CustomLineWidthDescription returns "Set an exact writing column width in pixels.".
+func CustomLineWidthDescription() string { return In(i18n.Locale()).CustomLineWidthDescription() }
+func (msgs Messages) CustomLineWidthDescription() string {
+	return catalogStatic(msgs.locale, &msgTblCustomLineWidthDescription)
+}
+func CustomLineWidthDescriptionText() i18n.Text {
+	return i18n.Dynamic(func(_loc string) string { return In(_loc).CustomLineWidthDescription() })
 }
 
 // Pixels returns "{size} px".
@@ -15085,6 +15156,13 @@ var staticKeyTables = map[string]*[4]string{
 	"documentTextSizeDescription":            &msgTblDocumentTextSizeDescription,
 	"spacing":                                &msgTblSpacing,
 	"spacingDescription":                     &msgTblSpacingDescription,
+	"lineWidth":                              &msgTblLineWidth,
+	"lineWidthDescription":                   &msgTblLineWidthDescription,
+	"lineWidthNarrow":                        &msgTblLineWidthNarrow,
+	"lineWidthStandard":                      &msgTblLineWidthStandard,
+	"lineWidthWide":                          &msgTblLineWidthWide,
+	"customLineWidth":                        &msgTblCustomLineWidth,
+	"customLineWidthDescription":             &msgTblCustomLineWidthDescription,
 	"resetAll":                               &msgTblResetAll,
 	"custom":                                 &msgTblCustom,
 	"clearShortcut":                          &msgTblClearShortcut,

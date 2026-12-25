@@ -40,6 +40,8 @@ func (s *State) interfaceInfo() sectionInfo {
 // by: its title, description and rows.
 func (s *State) appearanceSections() []sectionInfo {
 	environment := locales.WritingEnvironment() + " " + locales.WritingEnvironmentKeywords() + " " +
+		locales.LineWidth() + " " + locales.LineWidthDescription() + " " +
+		locales.CustomLineWidth() + " " + locales.CustomLineWidthDescription() + " " +
 		locales.HighlightEmphasis() + " " + locales.HighlightEmphasisDescription() + " " +
 		locales.CaretMotion() + " " + locales.CaretMotionDescription()
 	for _, setting := range s.Data.Appearance {
@@ -88,6 +90,7 @@ func (s *State) appearanceSection(c *ui.Ctx, semantic theme.Theme, sec Section) 
 					s.spacingStepper(c, semantic)
 				},
 			}.View(c, semantic)
+			s.lineWidthRows(c, semantic)
 			for _, setting := range s.Data.Appearance {
 				setting := setting
 				components.SettingRow{
@@ -107,6 +110,79 @@ func (s *State) appearanceSection(c *ui.Ctx, semantic theme.Theme, sec Section) 
 			s.caretMotionRow(c, semantic)
 		})
 	}
+}
+
+// lineWidthRows chooses the writing column's width preset (Narrow, Standard,
+// Wide, or Custom), unfolding a pixel stepper when Custom is selected.
+func (s *State) lineWidthRows(c *ui.Ctx, semantic theme.Theme) {
+	animate := s.motion(c)
+	active := s.Data.AppearanceValues.LineWidth
+	components.SettingRow{
+		Label:       locales.LineWidth(),
+		Description: locales.LineWidthDescription(),
+		Control: func() {
+			choices := []struct {
+				key, label string
+				width      appsettings.LineWidth
+			}{
+				{"narrow", locales.LineWidthNarrow(), appsettings.LineWidthNarrow},
+				{"standard", locales.LineWidthStandard(), appsettings.LineWidthStandard},
+				{"wide", locales.LineWidthWide(), appsettings.LineWidthWide},
+				{"custom", locales.Custom(), appsettings.LineWidthCustom},
+			}
+			options := make([]components.SegmentOption, 0, len(choices))
+			for _, ch := range choices {
+				options = append(options, components.SegmentOption{
+					Key:      "line-width-" + ch.key,
+					Label:    ch.label,
+					Selected: active == ch.width,
+					Action: func() {
+						s.apply(appsettings.NewAppearanceChange(appsettings.AppearanceChange{
+							Kind:      appsettings.SetLineWidth,
+							LineWidth: ch.width,
+						}))
+					},
+				})
+			}
+			components.Segmented{
+				Key:     "line-width-choice",
+				Label:   locales.LineWidth(),
+				Options: options,
+				Animate: animate,
+			}.View(c, semantic)
+		},
+	}.View(c, semantic)
+	components.Fold{
+		Key:     "line-width-custom-fold",
+		Open:    active == appsettings.LineWidthCustom,
+		Animate: animate,
+	}.View(c, func() {
+		value := s.Data.AppearanceValues.ResolvedLineWidth()
+		step := appsettings.LineWidthStep
+		set := func(px float32) {
+			s.apply(appsettings.NewAppearanceChange(appsettings.AppearanceChange{
+				Kind:        appsettings.SetCustomLineWidth,
+				LineWidthPx: px,
+			}))
+		}
+		components.SettingRow{
+			Label:       locales.CustomLineWidth(),
+			Description: locales.CustomLineWidthDescription(),
+			Indent:      theme.Space16.DIPs(s.Theme.UIFontSize),
+			Control: func() {
+				components.NumberField{
+					Key:         "number-line-width",
+					Label:       locales.CustomLineWidth(),
+					Value:       locales.Pixels(strconv.FormatFloat(float64(value), 'f', 0, 32)),
+					CanDecrease: value > appsettings.MinLineWidth+step/2,
+					CanIncrease: value < appsettings.MaxLineWidth-step/2,
+					Animate:     animate,
+					Decrease:    func() { set(value - step) },
+					Increase:    func() { set(value + step) },
+				}.View(c, semantic)
+			},
+		}.View(c, semantic)
+	})
 }
 
 // highlightEmphasisRow toggles whether bold and italic text are tinted with

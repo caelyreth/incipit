@@ -14,16 +14,18 @@ func TestSettingsRoundTrip(t *testing.T) {
 	state := DefaultState()
 	state.Presentation = PresentationState{Motion: true, Typewriter: true}
 	state.Appearance = AppearanceSettings{
-		Appearance:    Daybreak,
-		UIFontSize:    20,
-		ProseFontSize: 21,
-		LineSpacing:   2,
-		Typeface:      fonts.Sans,
-		ProseFont:     "Georgia",
-		CJKForms:      "jp",
-		DrawnMenus:    true,
-		CaretMotion:   CaretFast,
-		PlainEmphasis: true,
+		Appearance:      Daybreak,
+		UIFontSize:      20,
+		ProseFontSize:   21,
+		LineSpacing:     2,
+		LineWidth:       LineWidthCustom,
+		CustomLineWidth: 920,
+		Typeface:        fonts.Sans,
+		ProseFont:       "Georgia",
+		CJKForms:        "jp",
+		DrawnMenus:      true,
+		CaretMotion:     CaretFast,
+		PlainEmphasis:   true,
 	}
 	keys, err := state.Keymap.Remap(keymap.Typewriter, keymap.NewChord("y", keymap.ModifiersPrimary|keymap.ModifiersShift), "")
 	if err != nil {
