@@ -7,10 +7,12 @@ A quiet place to write, on your own computer.
 Local-first native writing workspace written in Go (`CGO_ENABLED=0` across macOS, Windows, and Linux), storing notebooks in SQLite and rendering directly through [Etch](https://github.com/ekesti/etch) without Electron or webviews.
 
 [Website](https://incipit.elm.fm) &middot; [Download](https://incipit.elm.fm/download) &middot; [Guide](https://incipit.elm.fm/docs) &middot; [FAQ](https://incipit.elm.fm/faq)
-#### Try Incipit
-1. Download Incipit for your computer: [Download](https://incipit.elm.fm/download)
+
+### Try Incipit
+
+1. Download Incipit: [Download](https://incipit.ekesti.world/download)
 2. Open it and make your first notebook. Your notebooks stay on your computer.
-3. New here? Read the [Guide](https://incipit.elm.fm/docs) first. It is short.
+3. New here? Read the short [Guide](https://incipit.ekesti.world/docs) first.
 
 > [!WARNING]
 > **Early Alpha:** Incipit is in early-stage testing. Expect breaking changes; keep backups of important writing.
