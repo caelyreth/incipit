@@ -154,6 +154,21 @@ type (
 	CancelComposition struct{}
 )
 
+// UnmarkComposition ends an active composition and writes its preedit as
+// typing, keeping the state before that write so ReplaceUnmarked can put
+// it back. With no composition it does nothing.
+type UnmarkComposition struct{}
+
+// ReplaceUnmarked restores the state UnmarkComposition kept and commits
+// Text as a composition still in progress would. With nothing kept it
+// does nothing.
+type ReplaceUnmarked struct{ Text string }
+
+var (
+	intentUnmarkComposition = NewIntentKind("UnmarkComposition")
+	intentReplaceUnmarked   = NewIntentKind("ReplaceUnmarked")
+)
+
 // Motion intents.
 type (
 	Move struct {
@@ -233,6 +248,8 @@ func (Paste) Kind() IntentKind             { return IntentPaste }
 func (Cut) Kind() IntentKind               { return IntentCut }
 func (Compose) Kind() IntentKind           { return IntentCompose }
 func (CancelComposition) Kind() IntentKind { return IntentCancelComposition }
+func (UnmarkComposition) Kind() IntentKind { return intentUnmarkComposition }
+func (ReplaceUnmarked) Kind() IntentKind   { return intentReplaceUnmarked }
 func (Move) Kind() IntentKind              { return IntentMove }
 func (VisualMove) Kind() IntentKind        { return IntentVisualMove }
 func (Place) Kind() IntentKind             { return IntentPlace }
@@ -259,6 +276,10 @@ type Input struct {
 func (in Input) ClassOf() doc.OriginClass {
 	if in.Class != 0 {
 		return in.Class
+	}
+	switch in.Intent.(type) {
+	case UnmarkComposition, ReplaceUnmarked:
+		return doc.OriginTyping
 	}
 	switch in.Intent.Kind() {
 	case IntentType, IntentDelete, IntentBreak, IntentSoftBreak, IntentCompose, IntentCancelComposition:

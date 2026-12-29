@@ -45,9 +45,11 @@ type toolsState struct {
 	dismissed bool
 	byTool    bool
 	// open is the choice whose menu shows. took is whether the tools took
-	// the last key, whose text they drop.
-	open string
-	took bool
+	// the last key, whose text they drop. noIME is whether the page's last
+	// View mounted TextInput with NoInputMethod (no client attached to Etch).
+	open  string
+	took  bool
+	noIME bool
 	// shown is whether they showed the frame before; settle holds their
 	// groups while what they are offered for keeps changing.
 	shown  bool
@@ -76,6 +78,7 @@ type drawnTools struct {
 // selection and arms them, or puts them away where they are armed.
 func (el *Element) ToggleSelectionTools() {
 	t := &el.tools
+	t.took = false
 	if t.shown && t.armed {
 		t.summoned, t.armed, t.dismissed, t.open = false, false, true, ""
 		el.wake()
@@ -227,6 +230,7 @@ func (el *Element) toolKey(ev *ui.InputEvent) bool {
 	}
 	t.took = true
 	if ev.Key == input.KeyEscape {
+		t.took = false
 		if t.open != "" {
 			t.open = ""
 		} else {
@@ -266,15 +270,20 @@ func (el *Element) toolKey(ev *ui.InputEvent) bool {
 // open.
 func (t *toolsState) keyed() bool { return t.shown && (t.armed || t.open != "") }
 
-// toolText is the text of a key while the tools read the keys: theirs
-// where they took the key, else typed, as the page takes text.
+// toolText handles TextInput events that Etch's input client will not:
+// it drops text from a key the tools already took, and forwards plain text
+// while the page is mounted with NoInputMethod (no client attached to Etch).
+// Otherwise it returns false so Etch delivers ReplaceText with its range intact.
 func (el *Element) toolText(text string) bool {
 	if el.tools.took {
 		el.tools.took = false
 		return true
 	}
-	el.client.ReplaceText(nil, text)
-	return true
+	if el.tools.noIME {
+		el.client.ReplaceText(nil, text)
+		return true
+	}
+	return false
 }
 
 // union is the least rectangle holding a and b.

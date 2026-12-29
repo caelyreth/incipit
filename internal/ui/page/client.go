@@ -1,17 +1,31 @@
 package page
 
 import (
-	"github.com/caelyreth/incipit/internal/editor/vocab"
-	"github.com/caelyreth/incipit/internal/ui/components"
 	"ekesti.dev/etch/gfx/geom"
 	"ekesti.dev/etch/gfx/text"
 	"ekesti.dev/etch/sys/input"
+	"github.com/caelyreth/incipit/internal/editor/vocab"
+	"github.com/caelyreth/incipit/internal/ui/components"
 )
+
+// lastUnmark is the temporary commit UnmarkText writes so a following
+// ReplaceText can roll it back: etch caches MarkedRange, unmarks, then
+// replaces that cached range, which policies may already have rewritten.
+type lastUnmark struct {
+	valid   bool
+	marked  input.TextRange
+	version uint64
+}
 
 // client is the page's text-input client: the system's input methods see
 // the surface the caret is in as their text, in UTF-16 indices of its
 // laid-out text, and edit it through intents.
-type client struct{ el *Element }
+type client struct {
+	el         *Element
+	lastUnmark lastUnmark
+}
+
+func (c *client) clearLastUnmark() { c.lastUnmark = lastUnmark{} }
 
 // surface is the laid-out surface holding the caret.
 func (c *client) surface() (*surfaceLayout, *unitLayout, *stopAt) {
@@ -91,9 +105,24 @@ func (c *client) selectRange(r input.TextRange) {
 	}
 }
 
+func (c *client) syncLayout() {
+	ed := c.el.Editor
+	if ed.layout == nil || ed.built.version != ed.Engine.Version() {
+		ed.Relayout()
+	}
+}
+
 func (c *client) ReplaceText(r *input.TextRange, text string) {
 	ed := c.el.Editor
-	composing := ed.deco.Composition != nil
+	c.syncLayout()
+	composing := ed.view().Composition != nil
+	lu := c.lastUnmark
+	c.clearLastUnmark()
+	if !composing && lu.valid && r != nil && *r == lu.marked && ed.Engine.Version() == lu.version {
+		ed.Do(vocab.ReplaceUnmarked{Text: text}, ed.now())
+		ed.Relayout()
+		return
+	}
 	if r != nil && !composing {
 		c.selectRange(*r)
 	}
@@ -113,15 +142,19 @@ func (c *client) ReplaceText(r *input.TextRange, text string) {
 }
 
 func (c *client) SetMarkedText(r *input.TextRange, text string, sel input.TextRange) {
+	c.el.tools.took = false
+	c.clearLastUnmark()
 	ed := c.el.Editor
+	c.syncLayout()
+	composing := ed.view().Composition != nil
 	if text == "" {
-		if ed.deco.Composition != nil {
+		if composing {
 			ed.Do(vocab.CancelComposition{}, ed.now())
 		}
 		ed.Relayout()
 		return
 	}
-	if r != nil && ed.deco.Composition == nil {
+	if r != nil && !composing {
 		c.selectRange(*r)
 	}
 	sel = clampRange(sel, utf16Len(text))
@@ -131,12 +164,17 @@ func (c *client) SetMarkedText(r *input.TextRange, text string, sel input.TextRa
 
 func (c *client) UnmarkText() {
 	ed := c.el.Editor
-	if comp := ed.deco.Composition; comp != nil {
-		text := comp.Text
-		ed.Do(vocab.CancelComposition{}, ed.now())
-		ed.Do(vocab.Type{Text: text}, ed.now())
-		ed.Relayout()
+	if ed.view().Composition == nil {
+		return
 	}
+	c.syncLayout()
+	marked, ok := c.MarkedRange()
+	if !ed.Do(vocab.UnmarkComposition{}, ed.now()) || !ok {
+		ed.Relayout()
+		return
+	}
+	ed.Relayout()
+	c.lastUnmark = lastUnmark{valid: true, marked: marked, version: ed.Engine.Version()}
 }
 
 func (c *client) BoundsForRange(r input.TextRange) (geom.RectF, input.TextRange, bool) {

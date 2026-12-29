@@ -4,9 +4,15 @@ import (
 	"testing"
 	"time"
 
+	"ekesti.dev/etch/sys/input"
+	"ekesti.dev/etch/ui/uitest"
 	"github.com/caelyreth/incipit/internal/app/manifest"
+	"github.com/caelyreth/incipit/internal/editor/doc"
+	"github.com/caelyreth/incipit/internal/editor/engine"
 	"github.com/caelyreth/incipit/internal/editor/policies/notation"
+	"github.com/caelyreth/incipit/internal/editor/policies/spelling"
 	"github.com/caelyreth/incipit/internal/editor/policy"
+	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 )
 
@@ -129,5 +135,181 @@ func TestAPreeditReplacesASelectedInfoString(t *testing.T) {
 	el.relayout()
 	if got := el.Editor.layout.units[0].surfaces[0].text; got != "```字\nx\n```" {
 		t.Fatalf("the commit over the info string shows %q", got)
+	}
+}
+
+func imeMountedPage(t *testing.T, before string) (*Element, *pageTester, input.TextInputClient) {
+	t.Helper()
+	el := newElement(t)
+	tt := newTester(t, el.View, 900, 600)
+	if before != "" {
+		typeText(el, before)
+	}
+	el.Focus()
+	tt.Frame()
+	st := tt.TextInputState()
+	if !st.Active || st.NoInputMethod || st.Client == nil {
+		t.Fatalf("expected active IME wrapper client, got active=%v noIME=%v client=%v", st.Active, st.NoInputMethod, st.Client)
+	}
+	return el, tt, st.Client
+}
+
+func viewClientUnmarkReplace(t *testing.T, tt *pageTester, c input.TextInputClient, preedit, commit string) {
+	t.Helper()
+	c.SetMarkedText(nil, preedit, ui16(utf16Len(preedit)))
+	r, ok := c.MarkedRange()
+	if !ok {
+		t.Fatalf("no marked range after SetMarkedText(%q)", preedit)
+	}
+	c.UnmarkText()
+	c.ReplaceText(&r, commit)
+	tt.Frame()
+}
+
+// End-to-end reproduction through Etch's real viewTextInputClient wrapper and
+// Element.OnTextInput: matches the Linux Wayland + ibus-rime commit sequence.
+func TestIMEThroughViewClientUnmarkThenReplace(t *testing.T) {
+	t.Parallel()
+	el, tt, c := imeMountedPage(t, "- 字")
+	viewClientUnmarkReplace(t, tt, c, "you de", "有的")
+	if got := pageText(el); got != "字有的" {
+		t.Fatalf("commit produced %q", got)
+	}
+	if el.Editor.Engine.Snapshot().Root().Slot(0).Child(0).Kind() != profile.List {
+		t.Fatal("commit lost the list")
+	}
+	el.Editor.Do(vocab.Undo{}, tt.Now().Add(time.Second))
+	tt.Frame()
+	if got := pageText(el); got != "字" {
+		t.Fatalf("one undo left %q", got)
+	}
+}
+
+func TestIMEThroughTextCompositionEventsUnmarkThenReplace(t *testing.T) {
+	t.Parallel()
+	el, tt, _ := imeMountedPage(t, "字")
+	tt.SendEvent(uitest.Event{Kind: uitest.TextComposition, Text: "you de", Caret: 6})
+	tt.SendEvent(uitest.Event{Kind: uitest.TextComposition})
+	tt.SendEvent(uitest.Event{Kind: uitest.TextInput, Text: "有的"})
+	tt.Frame()
+	if got := pageText(el); got != "字有的" {
+		t.Fatalf("commit produced %q", got)
+	}
+}
+
+func TestIMEEmptyCommitRestoresRedo(t *testing.T) {
+	t.Parallel()
+	el, tt, c := imeMountedPage(t, "x")
+	el.Editor.Do(vocab.Undo{}, tt.Now().Add(time.Second))
+	tt.Frame()
+	var last *doc.Snapshot
+	el.Editor.Changed = func(s *doc.Snapshot) { last = s }
+	viewClientUnmarkReplace(t, tt, c, "ni", "")
+	if pageText(el) != "" || last != el.Editor.Engine.Snapshot() {
+		t.Fatal("empty commit did not publish the restored document")
+	}
+	el.Editor.Do(vocab.Redo{}, tt.Now().Add(2*time.Second))
+	tt.Frame()
+	if got := pageText(el); got != "x" {
+		t.Fatalf("redo produced %q", got)
+	}
+}
+
+func TestIMESelectionHistory(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		budget int
+	}{{"default", 0}, {"eviction", 1}} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := func(unmark bool) [2]doc.Selection {
+				t.Helper()
+				el := newElementWith(t, engine.Options{HistoryBudget: tc.budget})
+				tt := newTester(t, el.View, 900, 600)
+				typeText(el, "abcd")
+				el.Focus()
+				tt.Frame()
+				ref, ok := vocab.FirstTextSlot(el.Editor.Engine.Snapshot().Root())
+				if !ok {
+					t.Fatal("no text slot")
+				}
+				selectSpan(t, el, ref, 1, 3)
+				tt.Frame()
+				before := el.Editor.Selection()
+				c := tt.TextInputState().Client
+				if unmark {
+					viewClientUnmarkReplace(t, tt, c, "you", "有")
+				} else {
+					c.SetMarkedText(nil, "you", ui16(3))
+					c.ReplaceText(nil, "有")
+					tt.Frame()
+				}
+				after := el.Editor.Selection()
+				if got := pageText(el); got != "a 有 d" {
+					t.Fatalf("commit = %q", got)
+				}
+				el.Editor.Do(vocab.Undo{}, tt.Now().Add(time.Second))
+				tt.Frame()
+				if got := pageText(el); got != "abcd" || el.Editor.Selection() != before {
+					t.Fatalf("undo = %q, selection %v, want %v", got, el.Editor.Selection(), before)
+				}
+				el.Editor.Do(vocab.Redo{}, tt.Now().Add(2*time.Second))
+				tt.Frame()
+				if got := pageText(el); got != "a 有 d" {
+					t.Fatalf("redo = %q", got)
+				}
+				return [2]doc.Selection{after, el.Editor.Selection()}
+			}
+			// Compare both caret positions with a direct IME commit under the same history policy.
+			if got, want := run(true), run(false); got != want {
+				t.Fatalf("commit/redo selections = %v, direct commit = %v", got, want)
+			}
+		})
+	}
+}
+
+type imeCorrector struct{}
+
+func (imeCorrector) Check(string, bool) []spelling.Issue { return nil }
+func (imeCorrector) Correction(text string, from, to int) string {
+	if text[from:to] == "teh" {
+		return "the"
+	}
+	return ""
+}
+
+func TestIMEReplacesTemporaryTypingEffects(t *testing.T) {
+	spelling.Use(imeCorrector{})
+	t.Cleanup(func() { spelling.Use(nil) })
+	prog, err := manifest.Compile(policy.Values{spelling.ID + ".correct": true}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, preedit, temporary, commit, want string
+		list                                   bool
+	}{
+		{"pairs", "(", "()", "（", "（）", false},
+		{"markdown", "- ", "", "—", "—", true},
+		{"autocorrect", "teh ", "the ", "你", "你", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			el, tt, c := imeMountedPage(t, "")
+			el.Editor.Engine.SetProgram(prog)
+			c.SetMarkedText(nil, tc.preedit, ui16(utf16Len(tc.preedit)))
+			r, ok := c.MarkedRange()
+			if !ok {
+				t.Fatal("no marked range")
+			}
+			c.UnmarkText()
+			isList := func() bool { return el.Editor.Engine.Snapshot().Root().Slot(0).Child(0).Kind() == profile.List }
+			if got := pageText(el); got != tc.temporary || isList() != tc.list {
+				t.Fatalf("temporary text = %q, list = %v", got, isList())
+			}
+			c.ReplaceText(&r, tc.commit)
+			tt.Frame()
+			if got := pageText(el); got != tc.want || isList() {
+				t.Fatalf("commit = %q, list = %v, want %q", got, isList(), tc.want)
+			}
+		})
 	}
 }

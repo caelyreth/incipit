@@ -4,13 +4,14 @@ import (
 	"testing"
 	"time"
 
+	"ekesti.dev/etch/gfx/text"
+	"ekesti.dev/etch/sys/input"
+	"ekesti.dev/etch/ui/uitest"
 	"github.com/caelyreth/incipit/internal/app/keymap"
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 	"github.com/caelyreth/incipit/locales"
-	"ekesti.dev/etch/gfx/text"
-	"ekesti.dev/etch/sys/input"
 )
 
 // toolsPage is a focused page holding text, under a tester.
@@ -367,4 +368,97 @@ func TestSelectionToolsAnimateInAndOut(t *testing.T) {
 	if _, ok := tt.Find(locales.SelectionTools()); ok {
 		t.Fatal("expected selection tools to unmount after exit settled")
 	}
+}
+
+// Armed tools mount NoInputMethod (no Etch client): late TextInput for a taken
+// tool key is still dropped, non-tool keys still type cleanly,
+// and normal IME (with range) resumes once the tools disarm or dismiss.
+func TestArmedToolsTextInputAndIMEResume(t *testing.T) {
+	t.Parallel()
+
+	t.Run("late TextInput after taken tool key is dropped", func(t *testing.T) {
+		t.Parallel()
+		el, tt, ref := toolsPage(t, "hello world")
+		selectSpan(t, el, ref, 0, 11)
+		el.ToggleSelectionTools()
+		rest(tt)
+		if st := tt.TextInputState(); !st.NoInputMethod || st.Client != nil {
+			t.Fatalf("expected NoInputMethod with nil client while armed, got %+v", st)
+		}
+		// Press B (consumed by Strong tool), advance past Etch's 50ms
+		// suppressNextTextInput window, then deliver a delayed TextInput("b").
+		tt.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyB, Text: "b"})
+		tt.Advance(100 * time.Millisecond)
+		tt.SendEvent(uitest.Event{Kind: uitest.TextInput, Text: "b"})
+		tt.SendEvent(uitest.Event{Kind: uitest.KeyReleased, Key: input.KeyB})
+		tt.Frame()
+		if !toolOn(el, "formats.strong") {
+			t.Fatal("B armed did not toggle Strong")
+		}
+		if got := pageText(el); got != "hello world" {
+			t.Fatalf("late TextInput for taken tool key typed into page: got %q", got)
+		}
+	})
+
+	t.Run("disarming by typing then IME commit works", func(t *testing.T) {
+		t.Parallel()
+		el, tt, ref := toolsPage(t, "hello world")
+		selectSpan(t, el, ref, 0, 11)
+		el.ToggleSelectionTools()
+		rest(tt)
+		tt.TypeKey(0, input.KeyX, "x")
+		tt.Frame()
+		if got := pageText(el); got != "x" {
+			t.Fatalf("non-tool key while armed: got %q, want %q", got, "x")
+		}
+		st := tt.TextInputState()
+		if st.NoInputMethod || st.Client == nil {
+			t.Fatalf("expected IME client restored after disarming, got %+v", st)
+		}
+		viewClientUnmarkReplace(t, tt, st.Client, "you", "有")
+		if got := pageText(el); got != "x 有" {
+			t.Fatalf("IME commit after disarming tools: got %q, want %q", got, "x 有")
+		}
+	})
+
+	t.Run("dismissing armed tools with Escape does not swallow next IME commit", func(t *testing.T) {
+		t.Parallel()
+		el, tt, ref := toolsPage(t, "字")
+		selectSpan(t, el, ref, 0, len("字"))
+		el.ToggleSelectionTools()
+		rest(tt)
+		// Take a tool key (sets took=true, suppressed by Etch), then dismiss with Escape.
+		tt.TypeKey(0, input.KeyB, "b")
+		tt.Key(0, input.KeyEscape)
+		rest(tt)
+		el.Editor.Do(vocab.Move{Unit: vocab.ToSlotEdge, Dir: vocab.Forward}, tt.Now())
+		tt.Frame()
+		st := tt.TextInputState()
+		if st.NoInputMethod || st.Client == nil {
+			t.Fatalf("expected IME client active after Escape, got %+v", st)
+		}
+		// Direct IME commit without any intervening KeyPressed (Wayland zwp_text_input_v3).
+		viewClientUnmarkReplace(t, tt, st.Client, "you", "有")
+		if got := pageText(el); got != "字有" {
+			t.Fatalf("IME commit after Escape was corrupted or swallowed: got %q, want %q", got, "字有")
+		}
+	})
+
+	t.Run("unarmed floating selection tools allow direct IME replacement", func(t *testing.T) {
+		t.Parallel()
+		el, tt, ref := toolsPage(t, "abcd")
+		selectSpan(t, el, ref, 1, 3)
+		rest(tt)
+		if _, ok := tt.Find("Strong"); !ok {
+			t.Fatal("expected selection tools to show over resting selection")
+		}
+		st := tt.TextInputState()
+		if st.NoInputMethod || st.Client == nil {
+			t.Fatalf("expected IME client active for unarmed tools, got %+v", st)
+		}
+		viewClientUnmarkReplace(t, tt, st.Client, "you", "有")
+		if got := pageText(el); got != "a 有 d" {
+			t.Fatalf("IME commit over selection with unarmed tools: got %q, want %q", got, "a 有 d")
+		}
+	})
 }

@@ -240,7 +240,7 @@ func (ed *Editor) DoInput(in vocab.Input) bool {
 		ed.reveal = true
 	}
 	switch in.Intent.(type) {
-	case vocab.Type, vocab.Delete:
+	case vocab.Type, vocab.Delete, vocab.UnmarkComposition, vocab.ReplaceUnmarked:
 		ed.typed = true
 	default:
 		ed.typed = false

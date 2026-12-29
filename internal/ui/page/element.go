@@ -543,11 +543,14 @@ func (el *Element) View(c *ui.Ctx) {
 					// While the tools read the keys, the page takes their text itself,
 					// with no input method composing it (toolKey, toolText).
 					if el.tools.keyed() {
+						el.tools.noIME = true
 						box = box.TextInput(ui.TextInputOpts{
 							Purpose:       input.TextPurposeMultiline,
 							NoInputMethod: true,
 						})
 					} else {
+						el.tools.noIME = false
+						el.tools.took = false
 						box = box.TextInput(ui.TextInputOpts{
 							Client:  el.client,
 							Purpose: input.TextPurposeMultiline,
@@ -556,8 +559,12 @@ func (el *Element) View(c *ui.Ctx) {
 					box = box.OnFocus(func(bool) {
 						reqFrame()
 					}).OnBlur(func() {
+						el.tools.took = false
 						reqFrame()
 					})
+				} else {
+					el.tools.noIME = false
+					el.tools.took = false
 				}
 				el.takeDrops(box)
 				// The objects' controls follow the pointer; what they open moves
@@ -589,6 +596,7 @@ func (el *Element) View(c *ui.Ctx) {
 					OnPointerDown: func(ev *ui.InputEvent) {
 						at := el.eventTimeFor(ev)
 						el.menuOffers, el.menuChosen = false, false
+						el.tools.took = false
 						el.pointer = components.PtF{X: ev.LocalX, Y: ev.LocalY}
 						x, y := el.toPage(ev.LocalX, ev.LocalY)
 						secondary := ev.Button == input.ButtonSecondary || (runtime.GOOS == "darwin" && ev.Button == input.ButtonPrimary && ev.Mods&input.ModCtrl != 0)
@@ -929,6 +937,7 @@ func (el *Element) handle(ev *ui.InputEvent) bool {
 	case ui.EventPointerLookUp:
 		return el.lookUpAt(ev.LocalX, ev.LocalY)
 	case ui.EventPointerDown:
+		el.tools.took = false
 		el.pointer = components.PtF{X: ev.LocalX, Y: ev.LocalY}
 		x, y := el.toPage(ev.LocalX, ev.LocalY)
 		if ev.Button == input.ButtonSecondary {
