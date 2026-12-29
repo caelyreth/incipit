@@ -80,13 +80,6 @@ type Engine struct {
 	version uint64
 	// grouping: whether the newest entry may still take typing.
 	groupOpen bool
-	// pendingUnmark is the state before the last UnmarkComposition, kept
-	// until a matching ReplaceUnmarked restores it, the holder view closes,
-	// or any other intent drops it.
-	pendingUnmark *unmarkHold
-	// holdSweep skips store.Sweep for an inner step of a composite intent,
-	// so a later failure can roll the generation back by never advancing it.
-	holdSweep bool
 	log       []Logged
 	last      *Published
 	// at is the time of the last intent processed: previews the engine
@@ -174,13 +167,6 @@ func (e *Engine) OpenView(id uint64) policy.View {
 func (e *Engine) CloseView(id uint64) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.pendingUnmark != nil {
-		if e.pendingUnmark.view == id {
-			e.pendingUnmark = nil
-		} else {
-			delete(e.pendingUnmark.views, id)
-		}
-	}
 	delete(e.views, id)
 	delete(e.presenters, id)
 	delete(e.offers, id)
@@ -195,7 +181,6 @@ func (e *Engine) SetProgram(p *policy.Program) {
 	defer e.mu.Unlock()
 	e.prog = p
 	e.version++
-	e.pendingUnmark = nil
 	// Presenters read the program's profile.
 	clear(e.presenters)
 	for _, v := range e.views {
@@ -231,7 +216,7 @@ func (e *Engine) Do(view uint64, in vocab.Input) (*Published, error) {
 	if e.opts.Log {
 		e.log = append(e.log, Logged{View: view, Input: in})
 	}
-	out, err := e.run(view, in, true)
+	out, err := e.process(view, in, true)
 	if err != nil {
 		return nil, err
 	}
@@ -263,7 +248,7 @@ type Outcome struct {
 func (e *Engine) Preview(view uint64, in vocab.Input) (Outcome, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	out, err := e.run(view, in, false)
+	out, err := e.process(view, in, false)
 	if err != nil {
 		return Outcome{}, err
 	}
@@ -274,7 +259,6 @@ type processed struct {
 	published *Published
 	preview   Outcome
 	snap      *doc.Snapshot
-	view      policy.View
 }
 
 // process runs one transaction. With commit false nothing is kept. A
@@ -463,7 +447,7 @@ func (e *Engine) process(viewID uint64, in vocab.Input, commit bool) (result pro
 			Available: out.Available() && (changed || view.Selection != before || plan != nil || res.History == nil),
 			Rule:      out.Rule, Selection: view.Selection, Steps: allSteps,
 			Records: slices.Clone(tx.Journal().Records), Makes: res.Makes, Trace: trace,
-		}, snap: next, view: view}, nil
+		}, snap: next}, nil
 	}
 	if view.Selection != before {
 		tx.Note(doc.Record{Kind: doc.RecordSelection})
@@ -560,9 +544,7 @@ func (e *Engine) process(viewID uint64, in vocab.Input, commit bool) (result pro
 	*cur = view
 	e.seq = seq
 	e.version++
-	if !e.holdSweep {
-		e.store.Sweep(16)
-	}
+	e.store.Sweep(16)
 
 	pub := &Published{
 		Seq: seq, Snapshot: next, Views: map[uint64]policy.View{},

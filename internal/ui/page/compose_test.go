@@ -7,7 +7,6 @@ import (
 	"ekesti.dev/etch/sys/input"
 	"ekesti.dev/etch/ui/uitest"
 	"github.com/caelyreth/incipit/internal/app/manifest"
-	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/engine"
 	"github.com/caelyreth/incipit/internal/editor/policies/notation"
 	"github.com/caelyreth/incipit/internal/editor/policies/spelling"
@@ -154,24 +153,23 @@ func imeMountedPage(t *testing.T, before string) (*Element, *pageTester, input.T
 	return el, tt, st.Client
 }
 
-func viewClientUnmarkReplace(t *testing.T, tt *pageTester, c input.TextInputClient, preedit, commit string) {
+func viewClientAtomicCommit(t *testing.T, tt *pageTester, c input.TextInputClient, preedit, commit string) {
 	t.Helper()
 	c.SetMarkedText(nil, preedit, ui16(utf16Len(preedit)))
-	r, ok := c.MarkedRange()
-	if !ok {
+	if _, ok := c.MarkedRange(); !ok {
 		t.Fatalf("no marked range after SetMarkedText(%q)", preedit)
 	}
-	c.UnmarkText()
-	c.ReplaceText(&r, commit)
+	c.ReplaceText(nil, commit)
 	tt.Frame()
 }
 
 // End-to-end reproduction through Etch's real viewTextInputClient wrapper and
-// Element.OnTextInput: matches the Linux Wayland + ibus-rime commit sequence.
-func TestIMEThroughViewClientUnmarkThenReplace(t *testing.T) {
+// Element.OnTextInput: matches the atomic IME commit path across macOS,
+// Windows, and Linux Wayland (zwp_text_input_v3).
+func TestIMEThroughViewClientAtomicCommit(t *testing.T) {
 	t.Parallel()
 	el, tt, c := imeMountedPage(t, "- 字")
-	viewClientUnmarkReplace(t, tt, c, "you de", "有的")
+	viewClientAtomicCommit(t, tt, c, "you de", "有的")
 	if got := pageText(el); got != "字有的" {
 		t.Fatalf("commit produced %q", got)
 	}
@@ -185,11 +183,10 @@ func TestIMEThroughViewClientUnmarkThenReplace(t *testing.T) {
 	}
 }
 
-func TestIMEThroughTextCompositionEventsUnmarkThenReplace(t *testing.T) {
+func TestIMEThroughTextCompositionAndInputEvents(t *testing.T) {
 	t.Parallel()
 	el, tt, _ := imeMountedPage(t, "字")
 	tt.SendEvent(uitest.Event{Kind: uitest.TextComposition, Text: "you de", Caret: 6})
-	tt.SendEvent(uitest.Event{Kind: uitest.TextComposition})
 	tt.SendEvent(uitest.Event{Kind: uitest.TextInput, Text: "有的"})
 	tt.Frame()
 	if got := pageText(el); got != "字有的" {
@@ -197,16 +194,14 @@ func TestIMEThroughTextCompositionEventsUnmarkThenReplace(t *testing.T) {
 	}
 }
 
-func TestIMEEmptyCommitRestoresRedo(t *testing.T) {
+func TestIMEEmptyCommitPreservesRedo(t *testing.T) {
 	t.Parallel()
 	el, tt, c := imeMountedPage(t, "x")
 	el.Editor.Do(vocab.Undo{}, tt.Now().Add(time.Second))
 	tt.Frame()
-	var last *doc.Snapshot
-	el.Editor.Changed = func(s *doc.Snapshot) { last = s }
-	viewClientUnmarkReplace(t, tt, c, "ni", "")
-	if pageText(el) != "" || last != el.Editor.Engine.Snapshot() {
-		t.Fatal("empty commit did not publish the restored document")
+	viewClientAtomicCommit(t, tt, c, "ni", "")
+	if pageText(el) != "" {
+		t.Fatalf("empty commit produced %q", pageText(el))
 	}
 	el.Editor.Do(vocab.Redo{}, tt.Now().Add(2*time.Second))
 	tt.Frame()
@@ -221,47 +216,32 @@ func TestIMESelectionHistory(t *testing.T) {
 		budget int
 	}{{"default", 0}, {"eviction", 1}} {
 		t.Run(tc.name, func(t *testing.T) {
-			run := func(unmark bool) [2]doc.Selection {
-				t.Helper()
-				el := newElementWith(t, engine.Options{HistoryBudget: tc.budget})
-				tt := newTester(t, el.View, 900, 600)
-				typeText(el, "abcd")
-				el.Focus()
-				tt.Frame()
-				ref, ok := vocab.FirstTextSlot(el.Editor.Engine.Snapshot().Root())
-				if !ok {
-					t.Fatal("no text slot")
-				}
-				selectSpan(t, el, ref, 1, 3)
-				tt.Frame()
-				before := el.Editor.Selection()
-				c := tt.TextInputState().Client
-				if unmark {
-					viewClientUnmarkReplace(t, tt, c, "you", "有")
-				} else {
-					c.SetMarkedText(nil, "you", ui16(3))
-					c.ReplaceText(nil, "有")
-					tt.Frame()
-				}
-				after := el.Editor.Selection()
-				if got := pageText(el); got != "a 有 d" {
-					t.Fatalf("commit = %q", got)
-				}
-				el.Editor.Do(vocab.Undo{}, tt.Now().Add(time.Second))
-				tt.Frame()
-				if got := pageText(el); got != "abcd" || el.Editor.Selection() != before {
-					t.Fatalf("undo = %q, selection %v, want %v", got, el.Editor.Selection(), before)
-				}
-				el.Editor.Do(vocab.Redo{}, tt.Now().Add(2*time.Second))
-				tt.Frame()
-				if got := pageText(el); got != "a 有 d" {
-					t.Fatalf("redo = %q", got)
-				}
-				return [2]doc.Selection{after, el.Editor.Selection()}
+			el := newElementWith(t, engine.Options{HistoryBudget: tc.budget})
+			tt := newTester(t, el.View, 900, 600)
+			typeText(el, "abcd")
+			el.Focus()
+			tt.Frame()
+			ref, ok := vocab.FirstTextSlot(el.Editor.Engine.Snapshot().Root())
+			if !ok {
+				t.Fatal("no text slot")
 			}
-			// Compare both caret positions with a direct IME commit under the same history policy.
-			if got, want := run(true), run(false); got != want {
-				t.Fatalf("commit/redo selections = %v, direct commit = %v", got, want)
+			selectSpan(t, el, ref, 1, 3)
+			tt.Frame()
+			before := el.Editor.Selection()
+			c := tt.TextInputState().Client
+			viewClientAtomicCommit(t, tt, c, "you", "有")
+			if got := pageText(el); got != "a 有 d" {
+				t.Fatalf("commit = %q", got)
+			}
+			el.Editor.Do(vocab.Undo{}, tt.Now().Add(time.Second))
+			tt.Frame()
+			if got := pageText(el); got != "abcd" || el.Editor.Selection() != before {
+				t.Fatalf("undo = %q, selection %v, want %v", got, el.Editor.Selection(), before)
+			}
+			el.Editor.Do(vocab.Redo{}, tt.Now().Add(2*time.Second))
+			tt.Frame()
+			if got := pageText(el); got != "a 有 d" {
+				t.Fatalf("redo = %q", got)
 			}
 		})
 	}
@@ -277,7 +257,7 @@ func (imeCorrector) Correction(text string, from, to int) string {
 	return ""
 }
 
-func TestIMEReplacesTemporaryTypingEffects(t *testing.T) {
+func TestIMECommitAppliesPoliciesOnlyToCommittedText(t *testing.T) {
 	spelling.Use(imeCorrector{})
 	t.Cleanup(func() { spelling.Use(nil) })
 	prog, err := manifest.Compile(policy.Values{spelling.ID + ".correct": true}, true)
@@ -285,30 +265,19 @@ func TestIMEReplacesTemporaryTypingEffects(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		name, preedit, temporary, commit, want string
-		list                                   bool
+		name, preedit, commit, want string
 	}{
-		{"pairs", "(", "()", "（", "（）", false},
-		{"markdown", "- ", "", "—", "—", true},
-		{"autocorrect", "teh ", "the ", "你", "你", false},
+		{"pairs", "(", "（", "（）"},
+		{"markdown", "- ", "—", "—"},
+		{"autocorrect", "teh ", "你", "你"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			el, tt, c := imeMountedPage(t, "")
 			el.Editor.Engine.SetProgram(prog)
-			c.SetMarkedText(nil, tc.preedit, ui16(utf16Len(tc.preedit)))
-			r, ok := c.MarkedRange()
-			if !ok {
-				t.Fatal("no marked range")
-			}
-			c.UnmarkText()
-			isList := func() bool { return el.Editor.Engine.Snapshot().Root().Slot(0).Child(0).Kind() == profile.List }
-			if got := pageText(el); got != tc.temporary || isList() != tc.list {
-				t.Fatalf("temporary text = %q, list = %v", got, isList())
-			}
-			c.ReplaceText(&r, tc.commit)
-			tt.Frame()
-			if got := pageText(el); got != tc.want || isList() {
-				t.Fatalf("commit = %q, list = %v, want %q", got, isList(), tc.want)
+			viewClientAtomicCommit(t, tt, c, tc.preedit, tc.commit)
+			isList := el.Editor.Engine.Snapshot().Root().Slot(0).Child(0).Kind() == profile.List
+			if got := pageText(el); got != tc.want || isList {
+				t.Fatalf("commit = %q, list = %v, want %q", got, isList, tc.want)
 			}
 		})
 	}

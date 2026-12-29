@@ -415,7 +415,7 @@ func TestArmedToolsTextInputAndIMEResume(t *testing.T) {
 		if st.NoInputMethod || st.Client == nil {
 			t.Fatalf("expected IME client restored after disarming, got %+v", st)
 		}
-		viewClientUnmarkReplace(t, tt, st.Client, "you", "有")
+		viewClientAtomicCommit(t, tt, st.Client, "you", "有")
 		if got := pageText(el); got != "x 有" {
 			t.Fatalf("IME commit after disarming tools: got %q, want %q", got, "x 有")
 		}
@@ -438,7 +438,7 @@ func TestArmedToolsTextInputAndIMEResume(t *testing.T) {
 			t.Fatalf("expected IME client active after Escape, got %+v", st)
 		}
 		// Direct IME commit without any intervening KeyPressed (Wayland zwp_text_input_v3).
-		viewClientUnmarkReplace(t, tt, st.Client, "you", "有")
+		viewClientAtomicCommit(t, tt, st.Client, "you", "有")
 		if got := pageText(el); got != "字有" {
 			t.Fatalf("IME commit after Escape was corrupted or swallowed: got %q, want %q", got, "字有")
 		}
@@ -456,7 +456,7 @@ func TestArmedToolsTextInputAndIMEResume(t *testing.T) {
 		if st.NoInputMethod || st.Client == nil {
 			t.Fatalf("expected IME client active for unarmed tools, got %+v", st)
 		}
-		viewClientUnmarkReplace(t, tt, st.Client, "you", "有")
+		viewClientAtomicCommit(t, tt, st.Client, "you", "有")
 		if got := pageText(el); got != "a 有 d" {
 			t.Fatalf("IME commit over selection with unarmed tools: got %q, want %q", got, "a 有 d")
 		}
