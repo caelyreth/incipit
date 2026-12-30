@@ -1,3 +1,12 @@
+### 1.0.0-alpha.24
+
+Decouples writing line width from font size with configurable presets and custom width, fixes Linux/Wayland IME composition commits and Markdown paste headings, and refines scrolling and text rendering via an updated Etch runtime.
+
+- **Independent writing line width:** Adds a **Line Width** option under **Settings → Writing Environment** with Narrow (580 px), Standard (700 px), Wide (860 px), and Custom (480–1120 px in 20 px steps) choices so the writing column width stays independent of Document Text Size. Thanks to qinzq96-design for the suggestion.
+- **Clean IME commits next to CJK text & on Wayland:** Preserves IME replacement ranges when selection tools are active, closes typing undo groups cleanly on composition start, and updates Etch's Wayland `zwp_text_input_v3` backend to replace active preedit atomically on commit so stray pinyin letters are no longer left behind. Thanks to 6078HITHEDAY for reporting and contributing the fix.
+- **Safer Markdown pasting:** Disables Setext underline heading parsing on clipboard paste so pasting a paragraph followed by a bare `-` or `=` line no longer promotes the preceding text into an unintended H2/H1 heading, while keeping ATX `#` headings, `---` dividers, and lists intact. Thanks to ywxzm03 for the report.
+- **Smoother scrolling & crisper rendering:** Defers Desk vertical pixel snapping during trackpad momentum and pulls in Etch runtime fixes for slow-scroll pacing, end-of-scroll snap stability, backdrop blur culling, Linux desktop font settings and variable font weights, and Metal swapchain buffer age handling.
+
 ### 1.0.0-alpha.23
 
 Updates to Etch `v1.0.0-alpha.6` with wide-gamut color accuracy on macOS, faster rendering and lower idle usage, steadier IME and trackpad scrolling across platforms, and updated release infrastructure.
