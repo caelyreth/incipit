@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"slices"
@@ -20,6 +21,7 @@ import (
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
 	extast "github.com/yuin/goldmark/extension/ast"
+	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/text"
 	"github.com/yuin/goldmark/util"
 )
@@ -44,7 +46,28 @@ type LocalPicture struct {
 	Alt    string
 }
 
+// newMarkdownParser builds Goldmark's default parser without Setext headings.
+// Incipit only uses ATX (#) headings; Setext underlines turn a pasted paragraph
+// followed by a bare "-" or "=" line into an unintended heading (#72).
+func newMarkdownParser() parser.Parser {
+	setextType := reflect.TypeOf(parser.NewSetextHeadingParser())
+	defaults := parser.DefaultBlockParsers()
+	blocks := make([]util.PrioritizedValue, 0, len(defaults))
+	for _, bp := range defaults {
+		if reflect.TypeOf(bp.Value) == setextType {
+			continue
+		}
+		blocks = append(blocks, bp)
+	}
+	return parser.NewParser(
+		parser.WithBlockParsers(blocks...),
+		parser.WithInlineParsers(parser.DefaultInlineParsers()...),
+		parser.WithParagraphTransformers(parser.DefaultParagraphTransformers()...),
+	)
+}
+
 var mdParser = goldmark.New(
+	goldmark.WithParser(newMarkdownParser()),
 	goldmark.WithExtensions(
 		extension.Table,
 		extension.Strikethrough,

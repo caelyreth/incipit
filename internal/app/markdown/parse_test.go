@@ -173,6 +173,42 @@ func TestMarkdownReaderEdgeCasesAndNormalization(t *testing.T) {
 	pasteAndValidate(t, deepSlice)
 }
 
+func TestMarkdownParseDoesNotPromoteSetextUnderlinesToHeadings(t *testing.T) {
+	t.Parallel()
+	// Bare "-" or "=" lines after text must stay plain text, not Setext H2/H1 (#72).
+	for _, raw := range []string{
+		"test1\ntest2\n-",
+		"test1\ntest2\n=",
+		"test1\ntest2\n===",
+	} {
+		if sl, formatted := Parse(raw); formatted {
+			t.Fatalf("Parse(%q) unexpectedly formatted as %q", raw, Slice(sl))
+		}
+	}
+
+	// Heading followed by body lines and a bare "-" must keep the body as a paragraph,
+	// not promote it to an H2 heading (#72).
+	for _, tc := range []struct {
+		in   string
+		want string
+	}{
+		{"#\ntest1\ntest2\n-", "# \n\ntest1\ntest2\n-"},
+		{"## \ntest1\ntest2\n-", "## \n\ntest1\ntest2\n-"},
+		{"## test\ntest1\ntest2\n-", "## test\n\ntest1\ntest2\n-"},
+		{"test1\ntest2\n---", "test1\ntest2\n\n---"},
+		{"test1\n- item", "test1\n\n- item"},
+	} {
+		sl, ok := Parse(tc.in)
+		if !ok {
+			t.Fatalf("Parse(%q) returned formatted=false", tc.in)
+		}
+		pasteAndValidate(t, sl)
+		if got := Slice(sl); got != tc.want {
+			t.Fatalf("Parse(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
 func TestMarkdownLocalPictures(t *testing.T) {
 	t.Parallel()
 	home, _ := os.UserHomeDir()
