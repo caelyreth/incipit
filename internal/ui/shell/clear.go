@@ -1,12 +1,12 @@
 package shell
 
 import (
-	"github.com/caelyreth/incipit/internal/ui/components"
-	"github.com/caelyreth/incipit/internal/ui/theme"
-	"github.com/caelyreth/incipit/locales"
 	"ekesti.dev/etch/gfx/text"
 	"ekesti.dev/etch/sys/input"
 	"ekesti.dev/etch/ui"
+	"github.com/caelyreth/incipit/internal/ui/components"
+	"github.com/caelyreth/incipit/internal/ui/theme"
+	"github.com/caelyreth/incipit/locales"
 )
 
 // statsClear ends the counts beside the pill while a query is written, or
@@ -24,7 +24,8 @@ func (s *State) statsClear(c *ui.Ctx, semantic theme.Theme, size, lineH float32,
 		ui.Scope(c, func(c *ui.Ctx) {
 			shownCh := components.SpringChannel(c, "shown", target, components.MotionPanel, animate)
 			shown := max(0, min(1, shownCh.Observe(c)))
-			sec := ui.Row(c).H(ui.Px(lineH)).Shrink(0).Align(ui.AlignStart, ui.AlignCenter).Clip(ui.ClipRect)
+			clipH := components.ClipLineHeight(c, size, lineH)
+			sec := ui.Row(c).H(ui.Px(clipH)).Shrink(0).Align(ui.AlignStart, ui.AlignCenter).Clip(ui.ClipRect)
 			sec.Bind().Opacity(shownCh.Clamp(c, 0, 1))
 			if shown <= 0.001 {
 				sec.W(ui.Px(0))
@@ -38,7 +39,7 @@ func (s *State) statsClear(c *ui.Ctx, semantic theme.Theme, size, lineH float32,
 					LineHeight: lineH / max(size, 1),
 				}).Fg(ink).NoWrap().Shrink(0).PadXY(2*spaceW, 0)
 
-				btn := ui.Row(c).H(ui.Px(lineH)).Shrink(0).Align(ui.AlignStart, ui.AlignCenter).
+				btn := ui.Row(c).H(ui.Px(clipH)).Shrink(0).Align(ui.AlignStart, ui.AlignCenter).
 					PreserveFocus().Cursor(input.CursorDefault).
 					Access(ui.Access{
 						Role:    input.RoleButton,

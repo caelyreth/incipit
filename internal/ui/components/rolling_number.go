@@ -1,6 +1,8 @@
 package components
 
 import (
+	"math"
+
 	"ekesti.dev/etch/gfx/text"
 	"ekesti.dev/etch/i18n"
 	"ekesti.dev/etch/ui"
@@ -84,7 +86,9 @@ func (n *RollingNumber) View(c *ui.Ctx, key string, value int, size, lineH float
 		n.entries = []rollEntry{{seq: n.seq, value: n.current, active: true}}
 	}
 
-	targetW := measureTextWidth(c, Thousands(n.current), "tnum", size)
+	size = SnapFontSize(c, size)
+	clipH := ClipLineHeight(c, size, lineH)
+	targetW := float32(math.Ceil(float64(measureTextWidth(c, Thousands(n.current), "tnum", size)))) + 1
 	spring := Settle(MotionPanel)
 	var w float32
 	ui.Key(c, key, func() {
@@ -104,7 +108,7 @@ func (n *RollingNumber) View(c *ui.Ctx, key string, value int, size, lineH float
 			defer func() { inBuild = false }()
 
 			kept := n.entries[:0]
-			ui.Box(c).Size(ui.Px(curW), ui.Px(lineH)).Shrink(0).Clip(ui.ClipRect).Body(func() {
+			ui.Box(c).Size(ui.Px(curW), ui.Px(clipH)).Shrink(0).Clip(ui.ClipRect).Body(func() {
 				for i := range n.entries {
 					e := n.entries[i]
 					yTarget := float32(0)
@@ -140,9 +144,9 @@ func (n *RollingNumber) View(c *ui.Ctx, key string, value int, size, lineH float
 						ui.Text(c, Thousands(e.value), ui.TextStyle{
 							Family:     theme.UIFontFamily,
 							Size:       size,
-							LineHeight: lineH / max(size, 1),
+							LineHeight: clipH / max(size, 1),
 							Features:   "tnum",
-						}).NoWrap().Fg(ink).Pos(0, 0).Bind().TranslateY(ui.Lerp(c, 0, lineH, y)).Opacity(a)
+						}).NoWrap().Fg(ink).Pos(0, 0).Bind().TranslateY(ui.Lerp(c, 0, clipH, y)).Opacity(a)
 					})
 
 					if e.active || (animate && !settled) {
@@ -159,7 +163,9 @@ func (n *RollingNumber) View(c *ui.Ctx, key string, value int, size, lineH float
 // AnimatedText renders a single-line label inside a spring-animated width
 // clip box and returns the current animated width.
 func AnimatedText(c *ui.Ctx, key, txt string, size, lineH float32, ink ui.Color, animate bool) float32 {
-	targetW := measureTextWidth(c, txt, "", size)
+	size = SnapFontSize(c, size)
+	clipH := ClipLineHeight(c, size, lineH)
+	targetW := float32(math.Ceil(float64(measureTextWidth(c, txt, "", size)))) + 1
 	var w float32
 	ui.Key(c, key, func() {
 		wSpec := Settle(MotionPanel)
@@ -170,11 +176,11 @@ func AnimatedText(c *ui.Ctx, key, txt string, size, lineH float32, ink ui.Color,
 		w = max(0, wCh.Value())
 		ui.Scope(c, func(c *ui.Ctx) {
 			curW := max(0, wCh.Observe(c))
-			ui.Box(c).Size(ui.Px(curW), ui.Px(lineH)).Shrink(0).Clip(ui.ClipRect).Body(func() {
+			ui.Box(c).Size(ui.Px(curW), ui.Px(clipH)).Shrink(0).Clip(ui.ClipRect).Body(func() {
 				ui.Text(c, txt, ui.TextStyle{
 					Family:     theme.UIFontFamily,
 					Size:       size,
-					LineHeight: lineH / max(size, 1),
+					LineHeight: clipH / max(size, 1),
 				}).NoWrap().Fg(ink).Pos(0, 0)
 			})
 		})

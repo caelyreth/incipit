@@ -75,7 +75,7 @@ func (s *State) horizonStats(c *ui.Ctx, semantic theme.Theme, r stageRect, pillW
 		return
 	}
 	st := s.field.found.stats
-	size := theme.TextXSmall.Size(s.Settings.UIFontSize)
+	size := components.SnapFontSize(c, theme.TextXSmall.Size(s.Settings.UIFontSize))
 	lineH := theme.TextXSmall.LineHeight(s.Settings.UIFontSize)
 	ink := semantic.Text.Muted
 	spaceGapW, _ := measureText(c, 0, "0 0", text.Style{Family: theme.UIFontFamily, Size: size})
@@ -105,9 +105,10 @@ func (s *State) horizonStats(c *ui.Ctx, semantic theme.Theme, r stageRect, pillW
 		needed += 4*spaceW + sepW + measure(locales.ClearWord(), "")
 	}
 	lift := components.UIOpticalLift(c, s.Settings.UIFontSize)
+	clipH := components.ClipLineHeight(c, size, lineH)
 	wrap := ui.Box(c).Absolute().
-		InsetLeft(w/2 + gap).H(ui.Px(r.H)).
-		TranslateY(r.Y)
+		InsetLeft(float32(math.Round(float64(w/2 + gap)))).H(ui.Px(r.H)).
+		TranslateY(float32(math.Round(float64(r.Y))))
 	if !s.queryWritten() {
 		wrap.PassThrough()
 	}
@@ -138,7 +139,7 @@ func (s *State) horizonStats(c *ui.Ctx, semantic theme.Theme, r stageRect, pillW
 					ui.Scope(c, func(c *ui.Ctx) {
 						shownCh := components.SpringChannel(c, "shown", targetShown, components.MotionPanel, animate)
 						shown := max(0, min(1, shownCh.Observe(c)))
-						sec := ui.Row(c).H(ui.Px(lineH)).Shrink(0).Align(ui.AlignStart, ui.AlignCenter).Clip(ui.ClipRect)
+						sec := ui.Row(c).H(ui.Px(clipH)).Shrink(0).Align(ui.AlignStart, ui.AlignCenter).Clip(ui.ClipRect)
 						sec.Bind().Opacity(shownCh.Clamp(c, 0, 1))
 						var wordsW, wordUnitW float32
 						if shown > 0.001 {
@@ -213,8 +214,8 @@ func (s *State) pillView(c *ui.Ctx, semantic theme.Theme, r stageRect, pillWCh u
 				Access(ui.Access{Role: input.RoleSearch, Label: locales.Search()})
 
 			var inputRef *ui.Ref
-			textSize := theme.TextDefault.Size(s.Settings.UIFontSize)
-			lineH := theme.TextDefault.LineHeight(s.Settings.UIFontSize)
+			textSize := components.SnapFontSize(c, theme.TextDefault.Size(s.Settings.UIFontSize))
+			lineH := components.ClipLineHeight(c, textSize, theme.TextDefault.LineHeight(s.Settings.UIFontSize))
 			pillStyle := text.Style{
 				Family:     theme.UIFontFamily,
 				Size:       textSize,

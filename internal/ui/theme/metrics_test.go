@@ -1,6 +1,9 @@
 package theme
 
-import "testing"
+import (
+	"math"
+	"testing"
+)
 
 func TestChromeMetricsScaleFromOneUIFontSize(t *testing.T) {
 	t.Parallel()
@@ -19,5 +22,19 @@ func TestChromeMetricsScaleFromOneUIFontSize(t *testing.T) {
 	}
 	if NewProseStyle(20).LineHeight() <= DefaultControls.Height {
 		t.Fatal("prose line height collided with chrome geometry")
+	}
+}
+
+func TestProseInsetSnapsToWholeDIP(t *testing.T) {
+	t.Parallel()
+	p := NewProseStyle(18)
+	for _, vp := range []float32{900, 901, 1280, 1281, 1441, 1921} {
+		inset := p.Inset(vp)
+		if inset < 0 {
+			t.Fatalf("Inset(%v) = %v, want >= 0", vp, inset)
+		}
+		if float64(inset) != math.Floor(float64(inset)) {
+			t.Fatalf("Inset(%v) = %v, want whole DIP boundary", vp, inset)
+		}
 	}
 }

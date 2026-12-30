@@ -74,9 +74,48 @@ func GlyphCenterBaseline(centerY, glyphSize float32) float32 {
 	return centerY + 0.36*glyphSize
 }
 
+// SnapFontSize aligns a scaled chrome font size to the physical pixel grid
+// (whole pixels at 1x DPI, half DIPs at 2x DPI) so non-16px UI font sizes keep
+// crisp hinted horizontal stems on 100%-150% DPI Windows/Linux displays.
+func SnapFontSize(c *ui.Ctx, pt float32) float32 {
+	if pt <= 0 {
+		return pt
+	}
+	dpr := float32(1)
+	if c != nil && c.Env().Scale > 0 {
+		dpr = float32(c.Env().Scale)
+	}
+	snapped := float32(math.Round(float64(pt*dpr))) / dpr
+	if snapped <= 0 {
+		return pt
+	}
+	return snapped
+}
+
+// ClipLineHeight returns a clip-box height that comfortably clears the UI
+// face's ascent and descent (including taller Windows Segoe UI metrics) so
+// single-line clipped labels never slice ascenders or descenders when the UI
+// font size changes.
+func ClipLineHeight(c *ui.Ctx, size, lineH float32) float32 {
+	minH := float32(math.Ceil(float64(size*1.45))) + 2
+	var sys *text.System
+	if c != nil && c.TextSystem() != nil {
+		sys = c.TextSystem()
+	} else {
+		sys = text.Shared()
+	}
+	if sys != nil && size > 0 {
+		asc, desc, _ := sys.Metrics(text.Style{Family: theme.UIFontFamily, Size: size})
+		if asc+desc > 0 {
+			minH = max(minH, float32(math.Ceil(float64(asc+desc)))+2)
+		}
+	}
+	return max(float32(math.Ceil(float64(lineH))), minH)
+}
+
 func labelStyled(c *ui.Ctx, text string, size theme.TextSize, color ui.Color, features string) ui.Node {
 	scale := UIFontSize(c)
-	pt := size.Size(scale)
+	pt := SnapFontSize(c, size.Size(scale))
 	return ui.Text(c, text, ui.TextStyle{
 		Family:     theme.UIFontFamily,
 		Size:       pt,
@@ -125,7 +164,7 @@ func CenteredLabel(
 	color ui.Color,
 ) ui.Node {
 	scale := UIFontSize(c)
-	return Lift(Label(c, text, size, color).NoWrap(), capLift(c, size.Size(scale)))
+	return Lift(Label(c, text, size, color).NoWrap(), capLift(c, SnapFontSize(c, size.Size(scale))))
 }
 
 // TabularCenteredLabel is CenteredLabel with tabular numerals ("tnum") enabled.
@@ -136,7 +175,7 @@ func TabularCenteredLabel(
 	color ui.Color,
 ) ui.Node {
 	scale := UIFontSize(c)
-	return Lift(TabularLabel(c, text, size, color).NoWrap(), capLift(c, size.Size(scale)))
+	return Lift(TabularLabel(c, text, size, color).NoWrap(), capLift(c, SnapFontSize(c, size.Size(scale))))
 }
 
 // BaselineRow returns a horizontal row that aligns mixed-size chrome labels on
@@ -164,7 +203,7 @@ func Headline(
 	scale := UIFontSize(c)
 	return ui.Text(c, text, ui.TextStyle{
 		Family:     theme.UIFontFamily,
-		Size:       size.Size(scale),
+		Size:       SnapFontSize(c, size.Size(scale)),
 		LineHeight: theme.HeadlineLineHeight,
 	}).Fg(color)
 }

@@ -92,9 +92,9 @@ func (p ProseStyle) Measure(viewport float32) float32 {
 	return min(p.Column(), max(viewport-2*p.FontSize, p.FontSize*8))
 }
 
-// Inset centers the text measure in a viewport.
+// Inset centers the text measure in a viewport on a whole DIP boundary.
 func (p ProseStyle) Inset(viewport float32) float32 {
-	return max((viewport-p.Measure(viewport))/2, 0)
+	return float32(math.Floor(float64(max((viewport-p.Measure(viewport))/2, 0))))
 }
 
 func (p ProseStyle) LineHeight() float32 {
