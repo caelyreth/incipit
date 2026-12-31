@@ -13,14 +13,17 @@ import (
 	"time"
 
 	"github.com/caelyreth/incipit/internal/app/export"
+	"github.com/caelyreth/incipit/internal/app/markdown"
 	"github.com/caelyreth/incipit/internal/app/themes"
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/profile"
+	"github.com/caelyreth/incipit/internal/editor/vocab"
 	"github.com/caelyreth/incipit/internal/ui/pdf"
 	"github.com/caelyreth/incipit/internal/ui/shell"
 	"github.com/caelyreth/incipit/locales"
 	"ekesti.dev/etch/sys/input"
 	"ekesti.dev/etch/sys/paths"
+	"ekesti.dev/etch/ui/uitest"
 )
 
 // A group exports as a folder of its sheets, its groups folders within,
@@ -499,5 +502,128 @@ func TestExportPreviewPagesDoesNotCullPage2WhenScrolled(t *testing.T) {
 	}
 	if !haveP1 {
 		t.Fatal("page 2 (index 1) was never requested/rasterized after scrolling past page 1 (wrongly culled)")
+	}
+}
+
+func TestExportPreviewPage2RendersTextOnL1ScrollWithoutRootRebuild(t *testing.T) {
+	t.Parallel()
+	app := openNotebookApp(t, t.TempDir())
+	app.exportPDF = true
+
+	var sb strings.Builder
+	sb.WriteString("# Title\n\n")
+	for i := range 12 {
+		fmt.Fprintf(&sb, "## Section %d\n\nParagraph %d: The quick brown fox jumps over the lazy dog across several lines of body copy to force two pages.\n\n", i+1, i+1)
+	}
+	el := app.pageElement()
+	if el == nil {
+		t.Fatal("active page element not found")
+	}
+	slice, _ := markdown.Parse(sb.String())
+	if !el.Editor.Do(vocab.Paste{Slice: slice, Text: sb.String()}, time.Now()) {
+		t.Fatal("paste failed")
+	}
+	session, _, ok := app.activeSession()
+	if !ok {
+		t.Fatal("active session not found")
+	}
+	sheet := app.exportSheet(session)
+	dir := t.TempDir()
+	plan, err := export.PlanSheet(dir, sheet, nil, app.exportTypeset())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Files) == 0 || plan.Files[0].Pages != 2 {
+		t.Fatalf("expected 2-page PDF plan, got %+v", plan.Files)
+	}
+	app.exporting = &exportJob{
+		name:   "TwoPage",
+		sheet:  sheet,
+		sheets: 1,
+		dir:    dir,
+		plan:   &plan,
+		shown:  plan.Files[0].Path,
+	}
+	defer app.exporting.dropPages()
+
+	// Use uitest.NewTestRoot directly without forced root rev.Touch() or accessibility enabled,
+	// matching a live production export window scrolling under the L1 overscan threshold.
+	tv, err := uitest.NewTestRoot(app.exportView, uitest.TestRootOpts{
+		Width:   880,
+		Height:  720,
+		Scale:   2,
+		Backend: "noop",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tv.Close()
+	on := true
+	tv.OverrideEnv(uitest.EnvOverride{Focused: &on, Active: &on})
+	tv.StepFrame(16 * time.Millisecond)
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		tv.StepFrame(16 * time.Millisecond)
+		if app.exporting.pages != nil {
+			app.exporting.pages.mu.Lock()
+			_, haveP0 := app.exporting.pages.drawn[0]
+			app.exporting.pages.mu.Unlock()
+			if haveP0 {
+				break
+			}
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	tv.StepFrame(16 * time.Millisecond)
+
+	var previewX, previewY float64
+	for _, n := range tv.Root().Dev().TreeSnapshot() {
+		if n.Role == input.RoleImage && n.Bounds.W > 100 && n.Bounds.H > 100 {
+			previewX = n.Bounds.X + n.Bounds.W/2
+			previewY = n.Bounds.Y + min(n.Bounds.H/2, 120)
+			break
+		}
+	}
+	if previewX == 0 {
+		t.Fatal("PDF preview page 1 box not found")
+	}
+
+	// Scroll 600 DIPs (< 1024 DIP overscan) in realistic increments so page 2 enters view.
+	for range 15 {
+		tv.Scroll(previewX, previewY, 0, 40)
+		tv.StepFrame(16 * time.Millisecond)
+	}
+
+	haveP1 := false
+	deadline = time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		tv.StepFrame(16 * time.Millisecond)
+		app.exporting.pages.mu.Lock()
+		_, haveP1 = app.exporting.pages.drawn[1]
+		app.exporting.pages.mu.Unlock()
+		if haveP1 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !haveP1 {
+		t.Fatal("page 2 was never requested/rasterized after L1 scroll without forced root rebuild")
+	}
+	// Step one frame so wake() -> invalidateExport() composites the rasterized page 2 image.
+	tv.StepFrame(16 * time.Millisecond)
+
+	shot := tv.Screenshot()
+	dark := 0
+	for y := 400; y < 1100; y++ {
+		for x := 760; x < 1680; x++ {
+			c := shot.NRGBAAt(x, y)
+			if c.R < 160 && c.G < 160 && c.B < 160 {
+				dark++
+			}
+		}
+	}
+	if dark < 1000 {
+		t.Fatalf("page 2 rendered without visible text ink in screenshot (dark pixels=%d)", dark)
 	}
 }
