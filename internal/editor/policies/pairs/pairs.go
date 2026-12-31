@@ -345,13 +345,39 @@ func wrapMarks(c *policy.Ctx, in *doc.Inline, from, to doc.Pos) *doc.MarkSet {
 	if doc.Compare(c.Doc(), sel.Head, sel.Anchor) < 0 {
 		selStart = sel.Head
 	}
-	if selStart.Stop > 0 && from.Offset < to.Offset {
-		return in.MarksAt(from.Offset + 1)
+	empty := c.Doc().Marks().Empty()
+	before := empty
+	if from.Offset > 0 {
+		if ms := vocab.InheritedMarks(c.Doc().Schema(), in, from.Offset); ms != nil {
+			before = ms
+		}
 	}
-	if from.Offset == 0 {
-		return c.Doc().Marks().Empty()
+	after := empty
+	if from.Offset < to.Offset {
+		if it, _, ok := in.ItemAt(from.Offset); ok && it.Node == nil && it.Marks != nil {
+			after = it.Marks
+		}
 	}
-	return vocab.InheritedMarks(c.Doc().Schema(), in, from.Offset)
+	first, last := c.Stops().Around(from)
+	switch {
+	case selStart.Stop > 0 && from.Offset < to.Offset:
+		return after
+	case selStart.Stop < 0:
+		return before
+	case last > 0 && first < 0:
+		if ms := vocab.CommonMarks(before, after); ms != nil {
+			return ms
+		}
+		return empty
+	case last > 0:
+		return before
+	case first < 0:
+		return after
+	case from.Offset == 0:
+		return empty
+	default:
+		return before
+	}
 }
 
 func wrap(k kind) func(*policy.Ctx, vocab.Type, policy.At[doc.SlotRef]) policy.Result {

@@ -127,7 +127,10 @@ func graphemeOffset(s string, k int) int {
 	return off
 }
 
-// nearest is the surface's stop nearest a UTF-16 index.
+// nearest is the surface's stop nearest a UTF-16 index. When multiple stops
+// share the exact UTF-16 index (hidden mark notation), the boundary stop 0
+// outside the marks wins so clicking or jumping to a mark's edge lands outside
+// its styling.
 func (sl *surfaceLayout) nearest(u int) *stopAt {
 	var best *stopAt
 	bd := math.MaxInt
@@ -136,7 +139,7 @@ func (sl *surfaceLayout) nearest(u int) *stopAt {
 		if d < 0 {
 			d = -d
 		}
-		if d < bd {
+		if d < bd || (d == 0 && bd == 0 && sl.stops[i].caret().Stop == 0) {
 			best, bd = &sl.stops[i], d
 		}
 	}

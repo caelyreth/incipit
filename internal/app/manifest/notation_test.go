@@ -3,8 +3,10 @@ package manifest
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/caelyreth/incipit/internal/editor/doc"
+	"github.com/caelyreth/incipit/internal/editor/engine"
 	"github.com/caelyreth/incipit/internal/editor/policies/notation"
 	"github.com/caelyreth/incipit/internal/editor/policy"
 	"github.com/caelyreth/incipit/internal/editor/present"
@@ -537,5 +539,141 @@ func TestSteppingMarkEdgesFromEitherSide(t *testing.T) {
 	twoAt := strings.Index(slot.Text(), "two")
 	if ms := slot.MarksAt(twoAt + 1); ms == nil || !ms.Has(profile.Strong) || !ms.Has(profile.Emphasis) {
 		t.Fatalf("nested marks lost on *: got %v", ms)
+	}
+}
+
+func TestTypingOutsideMarksOnOpenAndSetProgramStaysUnmarked(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		typed string
+		want  string
+	}{
+		{"strong", "**bold**", "page(paragraph(x<bold>))"},
+		{"emphasis", "*em*", "page(paragraph(x<em>))"},
+		{"heading strong", "# **bold**", "page(heading(x<bold>))"},
+	} {
+		t.Run("open-"+tc.name, func(t *testing.T) {
+			seed := open(t)
+			seed.typeText(tc.typed)
+			snap := seed.e.Snapshot()
+			prog, err := Compile(nil, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			e := engine.New(snap, prog, engine.Options{Trace: true})
+			e.OpenView(1)
+			p := &page{t: t, e: e, now: seed.now}
+			// Clicking the already-active start caret must not clear stop marks either.
+			p.do(vocab.Place{Stop: p.head(), Clicks: 1})
+			p.typeText("x")
+			p.want(tc.want)
+		})
+	}
+
+	// SetProgram refreshes stop marks for views parked outside mark signs.
+	p := open(t)
+	p.typeText("**bold**")
+	p.wantShown("[**]bold[**]|")
+	prog, err := Compile(policy.Values{notation.ID + ".reveal": notation.RevealHidden}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.e.SetProgram(prog)
+	p.typeText("x")
+	p.want("page(paragraph(<bold>x))")
+
+	// A second view parked at the end of a word learns stop marks when another
+	// view formats that word, so typing after the closing sign stays unmarked.
+	p = open(t)
+	p.typeText("bold")
+	p.e.OpenView(2)
+	p.now = p.now.Add(time.Second)
+	if _, err := p.e.Do(2, vocab.Input{Intent: vocab.Move{Unit: vocab.ToPageEdge, Dir: vocab.Forward}, At: p.now}); err != nil {
+		t.Fatal(err)
+	}
+	p.do(vocab.SelectScope{})
+	p.do(profile.Format{Mark: profile.Strong})
+	p.now = p.now.Add(time.Second)
+	if _, err := p.e.Do(2, vocab.Input{Intent: vocab.Type{Text: "x"}, At: p.now}); err != nil {
+		t.Fatal(err)
+	}
+	p.want("page(paragraph(<bold>x))")
+}
+
+func TestReplacingSelectionOutsideMarksStaysUnmarked(t *testing.T) {
+	t.Parallel()
+	// Replacing plain text right before opening ** stays unmarked.
+	p := open(t)
+	p.typeText("foo **bold** bar")
+	p.do(vocab.Move{Unit: vocab.ToPageEdge, Dir: vocab.Backward})
+	for range len("foo ") {
+		p.do(extend(right))
+	}
+	p.typeText("x")
+	p.want("page(paragraph(x<bold> bar))")
+	p.wantShown("x|[**]bold[**] bar")
+
+	// Replacing plain text right after closing ** stays unmarked.
+	p = open(t)
+	p.typeText("foo **bold** bar")
+	for range len(" bar") {
+		p.do(extend(left))
+	}
+	p.typeText("x")
+	p.want("page(paragraph(foo <bold>x))")
+	p.wantShown("foo [**]bold[**]x|")
+
+	// Replacing |**bold**| including its signs stays unmarked.
+	p = open(t)
+	p.typeText("foo **bold** bar")
+	for range len(" bar") {
+		p.do(left)
+	}
+	p.wantShown("foo [**]bold[**]| bar")
+	for range len("**bold**") {
+		p.do(extend(left))
+	}
+	p.typeText("x")
+	p.want("page(paragraph(foo x bar))")
+
+	// Replacing **|bold|** inside its signs keeps Strong.
+	p = open(t)
+	p.typeText("foo **bold** bar")
+	for range len(" bar") + 2 {
+		p.do(left)
+	}
+	p.wantShown("foo [**]bold|[**] bar")
+	for range len("bold") {
+		p.do(extend(left))
+	}
+	p.typeText("x")
+	p.want("page(paragraph(foo <x> bar))")
+
+	// Wrapping plain text right after a closed mark stays unmarked.
+	p = open(t)
+	p.typeText("a *bc*d")
+	p.do(extend(left))
+	p.typeText("(")
+	p.want("page(paragraph(a <bc>(d)))")
+}
+
+func TestAutoSpacingAtMarkBoundaryStaysOutsideMark(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		typed string
+		want  string
+	}{
+		{"cjk after strong", "**bold**中文", "page(paragraph(<bold> 中文))"},
+		{"latin after cjk strong", "**中文**abc", "page(paragraph(<中文> abc))"},
+		{"latin after strong comma", "**bold,**a", "page(paragraph(<bold,> a))"},
+		{"cjk latin inside strong", "**中文abc**", "page(paragraph(<中文 abc>))"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := open(t)
+			p.typeText(tc.typed)
+			p.want(tc.want)
+		})
 	}
 }

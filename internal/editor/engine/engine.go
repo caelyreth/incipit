@@ -159,6 +159,8 @@ func (e *Engine) OpenView(id uint64) policy.View {
 	}
 	v := &policy.View{ID: id, Selection: startSelection(e.snap), GoalX: -1}
 	e.views[id] = v
+	v.Selection = e.settleSelection(id, e.snap, v)
+	e.syncViewObservers(id, e.snap, v)
 	e.version++
 	return *v
 }
@@ -183,8 +185,11 @@ func (e *Engine) SetProgram(p *policy.Program) {
 	e.version++
 	// Presenters read the program's profile.
 	clear(e.presenters)
-	for _, v := range e.views {
+	for id, v := range e.views {
 		v.Annotations = v.Annotations.Drop(func(a policy.Annotation) bool { return !p.HasAnnotationKind(a.Kind) })
+		v.Selection = e.settleSelection(id, e.snap, v)
+		v.Pending = nil
+		e.syncViewObservers(id, e.snap, v)
 	}
 	// A configuration change ends the typing group.
 	e.groupOpen = false
@@ -544,6 +549,13 @@ func (e *Engine) process(viewID uint64, in vocab.Input, commit bool) (result pro
 	*cur = view
 	e.seq = seq
 	e.version++
+	if changed {
+		for id, v := range e.views {
+			if id != viewID {
+				e.syncViewObservers(id, e.snap, v)
+			}
+		}
+	}
 	e.store.Sweep(16)
 
 	pub := &Published{
@@ -567,6 +579,25 @@ func (e *Engine) process(viewID uint64, in vocab.Input, commit bool) (result pro
 		pub.Trace = trace
 	}
 	return processed{published: pub}, nil
+}
+
+// syncViewObservers runs selection observers for a view outside an active
+// transaction (on OpenView, SetProgram, or after another view edits the
+// document) so stop-dependent view state such as notation's pending marks
+// matches the settled caret immediately.
+func (e *Engine) syncViewObservers(viewID uint64, r *doc.Snapshot, v *policy.View) {
+	records := []doc.Record{{Kind: doc.RecordSelection}}
+	octx := policy.NewCtx(e.prog, e.store, r, v, vocab.Input{At: e.at}, e.stopsFor(viewID)).InTx(e.seq)
+	for _, o := range e.prog.Observers() {
+		if !slices.ContainsFunc(records, o.Trigger().Matches) {
+			continue
+		}
+		ores := o.Run(octx, records)
+		if len(ores.Edits) > 0 || ores.Selection != nil || ores.History != nil {
+			continue
+		}
+		e.applyView(v, ores, o.Policy(), e.seq)
+	}
 }
 
 // settleSuggestion ends the suggestion a transaction left: the one it

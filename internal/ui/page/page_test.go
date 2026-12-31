@@ -11,6 +11,8 @@ import (
 	"github.com/caelyreth/incipit/internal/app/manifest"
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/engine"
+	"github.com/caelyreth/incipit/internal/editor/policies/notation"
+	"github.com/caelyreth/incipit/internal/editor/policy"
 	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 	"github.com/caelyreth/incipit/internal/ui/theme"
@@ -735,5 +737,71 @@ func TestMacOSEmacsBindingsAndShiftExtensions(t *testing.T) {
 		if !ok || in != tc.want {
 			t.Errorf("%s: got (%#v, %v), want (%#v, true)", tc.name, in, ok, tc.want)
 		}
+	}
+}
+
+func TestClickingAndLineEdgesAroundMarksStayOutside(t *testing.T) {
+	t.Parallel()
+	for _, reveal := range []string{notation.RevealShown, notation.RevealHidden} {
+		t.Run(reveal, func(t *testing.T) {
+			for _, tc := range []struct {
+				name  string
+				typed string
+				mark  doc.MarkKind
+			}{
+				{"strong", "**bold**", profile.Strong},
+				{"emphasis", "*em*", profile.Emphasis},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					el := newElement(t)
+					prog, err := manifest.Compile(policy.Values{notation.ID + ".reveal": reveal}, true)
+					if err != nil {
+						t.Fatal(err)
+					}
+					el.Editor.Engine.SetProgram(prog)
+					typeText(el, tc.typed)
+					el.relayout()
+
+					// Click far past the line end: lands outside the closing mark.
+					u := el.Editor.layout.units[0]
+					s := u.surfaces[0]
+					ox, oy := u.origin(s)
+					line := s.layout.Lines()[0].Rect
+					el.Editor.place(ox+line.X+line.W+40, oy+line.Y+line.H/2, 1, false, time.Unix(700, 0))
+					el.Editor.Do(vocab.Type{Text: "z"}, time.Unix(701, 0))
+					el.relayout()
+					content := el.Editor.Engine.Snapshot().Root().Slot(0).Child(0).Slot(0).Content()
+					if ms := content.MarksAt(content.Len()); ms != nil && ms.Has(tc.mark) {
+						t.Fatalf("after clicking end (%s/%s): trailing text got marked %v in %q", reveal, tc.name, ms, content.Text())
+					}
+
+					// LineStart jumps before the opening mark; typing stays unmarked.
+					if in, ok := el.Editor.resolve(vocab.VisualMove{Dir: vocab.LineStart}, 600); ok {
+						el.Editor.Do(in, time.Unix(702, 0))
+					}
+					el.Editor.Do(vocab.Type{Text: "a"}, time.Unix(703, 0))
+					el.relayout()
+					content = el.Editor.Engine.Snapshot().Root().Slot(0).Child(0).Slot(0).Content()
+					if ms := content.MarksAt(1); ms != nil && ms.Has(tc.mark) {
+						t.Fatalf("after LineStart (%s/%s): leading text got marked %v in %q", reveal, tc.name, ms, content.Text())
+					}
+
+					// LineEnd after deleting the trailing 'z' still lands outside the closing mark.
+					if in, ok := el.Editor.resolve(vocab.VisualMove{Dir: vocab.LineEnd}, 600); ok {
+						el.Editor.Do(in, time.Unix(704, 0))
+					}
+					el.Editor.Do(vocab.Delete{Unit: vocab.ByGrapheme, Dir: vocab.Backward}, time.Unix(705, 0))
+					el.relayout()
+					if in, ok := el.Editor.resolve(vocab.VisualMove{Dir: vocab.LineEnd}, 600); ok {
+						el.Editor.Do(in, time.Unix(706, 0))
+					}
+					el.Editor.Do(vocab.Type{Text: "y"}, time.Unix(707, 0))
+					content = el.Editor.Engine.Snapshot().Root().Slot(0).Child(0).Slot(0).Content()
+					if ms := content.MarksAt(content.Len()); ms != nil && ms.Has(tc.mark) {
+						t.Fatalf("after LineEnd (%s/%s): trailing text got marked %v in %q", reveal, tc.name, ms, content.Text())
+					}
+				})
+			}
+		})
 	}
 }

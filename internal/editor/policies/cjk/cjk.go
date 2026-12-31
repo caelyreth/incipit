@@ -256,7 +256,7 @@ func cjkLatinSpacing(cells vocab.Runes, at, deferSpaceAt int, urls []span) vocab
 		}
 		next := cells[i+1].R
 		if cjkLetter(cell.R) && latinLike(next) || latinLike(cell.R) && cjkLetter(next) {
-			out = append(out, vocab.StyledRune{R: ' ', Marks: cell.Marks})
+			out = append(out, vocab.StyledRune{R: ' ', Marks: vocab.CommonMarks(cell.Marks, cells[i+1].Marks)})
 		}
 	}
 	return out

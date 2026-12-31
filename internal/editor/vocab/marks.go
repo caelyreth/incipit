@@ -187,6 +187,24 @@ func WithMark(s *doc.Schema, set *doc.MarkSet, m doc.Mark) *doc.MarkSet {
 	return set.With(m)
 }
 
+// CommonMarks returns the marks shared by both a and b, or nil when either
+// side is unmarked.
+func CommonMarks(a, b *doc.MarkSet) *doc.MarkSet {
+	if a == nil || b == nil || a.Len() == 0 || b.Len() == 0 {
+		return nil
+	}
+	if a == b {
+		return a
+	}
+	out := a
+	for _, m := range a.Marks() {
+		if !b.Has(m.Kind) {
+			out = out.Without(m.Kind)
+		}
+	}
+	return out
+}
+
 // ClearMark removes marks of kind k over spans.
 func ClearMark(spans []Span, k doc.MarkKind) Edit {
 	return func(tx *doc.Tx) error {

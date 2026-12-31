@@ -196,9 +196,14 @@ func typeText(c *policy.Ctx, in vocab.Type, _ policy.At[doc.SlotRef]) policy.Res
 		return res
 	}
 	// Pending marks belong to the caret typed at; text takes them once.
+	// Replacing a text range keeps the marks at the range's start before
+	// deleting it, so replacing unmarked text beside a mark never pulls
+	// the new text inside the adjacent mark.
 	var pending *doc.MarkSet
 	if p := c.Pending(); p != nil {
 		pending, res.DropPending = p.Marks, true
+	} else if ms, has := replacedMarks(c, c.Selection()); has {
+		pending = ms
 	}
 	o := &opening{gap: pos}
 	edits = append(edits, insertText(pos, text, pending, pending != nil, o))
@@ -208,6 +213,56 @@ func typeText(c *policy.Ctx, in vocab.Type, _ policy.At[doc.SlotRef]) policy.Res
 	}
 	res.Effects = []policy.Effect{{Kind: policy.EffectReveal}}
 	return res
+}
+
+// replacedMarks are the marks text replacing a text range takes, read at the
+// range's start before deletion.
+func replacedMarks(c *policy.Ctx, sel doc.Selection) (*doc.MarkSet, bool) {
+	if sel.Kind != doc.SelectText || sel.IsCollapsed() {
+		return nil, false
+	}
+	from, to := sel.Ordered(c.Doc())
+	spec, ok := vocab.SlotSpec(c.Doc(), from.Pos.Ref())
+	if !ok || spec.Blocks || spec.Literal {
+		return nil, false
+	}
+	in, ok := c.Inline(from.Pos.Ref())
+	if !ok {
+		return nil, false
+	}
+	empty := c.Doc().Marks().Empty()
+	before := empty
+	if from.Pos.Offset > 0 && in.FlatRange(from.Pos.Offset-1, from.Pos.Offset) != "\n" {
+		if ms := vocab.InheritedMarks(c.Doc().Schema(), in, from.Pos.Offset); ms != nil {
+			before = ms
+		}
+	}
+	after := empty
+	if from.Pos.Offset < in.Len() && in.FlatRange(from.Pos.Offset, from.Pos.Offset+1) != "\n" {
+		if it, _, ok := in.ItemAt(from.Pos.Offset); ok && it.Node == nil && it.Marks != nil {
+			after = it.Marks
+		}
+	}
+	first, last := c.Stops().Around(from.Pos)
+	switch {
+	case from.Stop > 0:
+		return after, true
+	case from.Stop < 0:
+		return before, true
+	case last > 0 && first < 0:
+		if ms := vocab.CommonMarks(before, after); ms != nil {
+			return ms, true
+		}
+		return empty, true
+	case last > 0:
+		return before, true
+	case first < 0:
+		return after, true
+	case from.Pos != to.Pos && from.Pos.Offset < in.Len():
+		return after, true
+	default:
+		return before, true
+	}
 }
 
 // insertText inserts text at a position that may have moved under earlier

@@ -180,7 +180,7 @@ func spacePunctuation(cells vocab.Runes) vocab.Runes {
 			continue
 		}
 		if isLatinLetter(cells[i+1].R) {
-			out = append(out, vocab.StyledRune{R: ' ', Marks: cell.Marks})
+			out = append(out, vocab.StyledRune{R: ' ', Marks: vocab.CommonMarks(cell.Marks, cells[i+1].Marks)})
 		}
 	}
 	return out
