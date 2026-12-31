@@ -7,8 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/caelyreth/incipit/internal/ui/theme"
 	"ekesti.dev/etch/ui"
+	"ekesti.dev/etch/ui/uitest"
+	"github.com/caelyreth/incipit/internal/ui/theme"
 )
 
 // onDesk is the shell with a sheet open on the desk.
@@ -606,5 +607,94 @@ func TestEmptyDeskAndHorizonStatsVisibleInBounds(t *testing.T) {
 	}
 	if !deskNodeInRest {
 		t.Fatalf("expected visible empty desk preview node inside deskRest %+v", rest)
+	}
+}
+
+// Dragging across the top title line in desk mode (over a column head, a column
+// divider, or an empty desk) must be recognized as a window drag region and
+// must NOT be hijacked by the strip's horizontal OnPan handler, while buttons
+// in the head stay interactive and dragging below the title line still pans.
+func TestDeskTopAreaDragsWindowInsteadOfPanningStrip(t *testing.T) {
+	t.Parallel()
+	state, _, tester := onDesk(t)
+	state.Sheet = func(c *ui.Ctx, page Page, _ SheetFrame) { ui.Text(c, "Body of "+page.ID, ui.TextStyle{}) }
+	state.SelectColumn = func(id string) { inFront(state, id) }
+	tester.SetTitleBar(ui.TitleBar{Height: 40, Left: 76})
+	joining(state, tester, sheetPages("7", "8", "9", "10")...)
+	inFront(state, "10")
+	tester.Frame()
+	settle(tester)
+
+	before := state.stripX()
+	if before <= 0 {
+		t.Fatalf("expected strip scrolled right to test pan suppression, got %v", before)
+	}
+
+	// 1. Middle of a column head (y=20 inside 40px title bar) must be a drag region
+	//    and dragging there must NOT capture/pan the strip.
+	headX, headY := float32(300), float32(20)
+	if out := tester.tv.SendEvent(uitest.Event{Kind: uitest.DragRegionAt, X: float64(headX), Y: float64(headY)}); out != uitest.OutcomeHandled {
+		t.Fatalf("DragRegionAt on desk column head (%.0f,%.0f) = %v, want OutcomeHandled", headX, headY, out)
+	}
+	tester.Press(headX, headY)
+	for i := 1; i <= 6; i++ {
+		tester.Move(headX+float32(i)*25, headY)
+		tester.Advance(16 * time.Millisecond)
+		tester.Frame()
+	}
+	if state.desk.stripDragging || abs(state.stripX()-before) > 0.5 {
+		t.Fatalf("dragging on desk column head hijacked strip pan: stripDragging=%v stripX=%v (want %v)",
+			state.desk.stripDragging, state.stripX(), before)
+	}
+	tester.Release(headX+150, headY)
+	tester.Frame()
+
+	// 2. Top of a column divider (gapAfter at y=20) must also drag the window, not pan.
+	divX := gapAfter(state, 3)
+	if out := tester.tv.SendEvent(uitest.Event{Kind: uitest.DragRegionAt, X: float64(divX), Y: float64(headY)}); out != uitest.OutcomeHandled {
+		t.Fatalf("DragRegionAt on desk column divider top (%.0f,%.0f) = %v, want OutcomeHandled", divX, headY, out)
+	}
+	tester.Press(divX, headY)
+	for i := 1; i <= 6; i++ {
+		tester.Move(divX+float32(i)*25, headY)
+		tester.Advance(16 * time.Millisecond)
+		tester.Frame()
+	}
+	if state.desk.stripDragging || abs(state.stripX()-before) > 0.5 {
+		t.Fatalf("dragging on desk divider top hijacked strip pan: stripDragging=%v stripX=%v (want %v)",
+			state.desk.stripDragging, state.stripX(), before)
+	}
+	tester.Release(divX+150, headY)
+	tester.Frame()
+
+	// 3. Interactive buttons in the column head must NOT be treated as window drag regions.
+	if back, ok := tester.Find("Back to the Field"); ok {
+		bx, by := float64(back.X+back.W/2), float64(back.Y+back.H/2)
+		if out := tester.tv.SendEvent(uitest.Event{Kind: uitest.DragRegionAt, X: bx, Y: by}); out != uitest.OutcomeIgnored {
+			t.Fatalf("DragRegionAt on Back button = %v, want OutcomeIgnored", out)
+		}
+	}
+
+	// 4. Dragging below the title line on the divider still pans the strip.
+	tester.Press(divX, 400)
+	for i := 1; i <= 10; i++ {
+		tester.Move(divX+float32(i)*30, 400)
+		tester.Advance(16 * time.Millisecond)
+		tester.Frame()
+	}
+	if moved := before - state.stripX(); moved < 200 {
+		t.Fatalf("dragging below title line on divider moved strip %v, want >= 200", moved)
+	}
+	tester.Release(divX+300, 400)
+	tester.Frame()
+
+	// 5. Empty desk top area must also be draggable.
+	state.Open = nil
+	state.ActiveColumn = ""
+	state.ActivePage = ""
+	tester.Frame()
+	settle(tester)
+	if out := tester.tv.SendEvent(uitest.Event{Kind: uitest.DragRegionAt, X: 600, Y: 20}); out != uitest.OutcomeHandled {
+		t.Fatalf("DragRegionAt on empty desk top = %v, want OutcomeHandled", out)
 	}
 }

@@ -261,6 +261,9 @@ func (s *State) deskEmpty(c *ui.Ctx, semantic theme.Theme, hovered bool, w, h, k
 		hoverCh := hoverHandle(c, box, hovered, animate)
 		box.Pad(ui.Edge{Right: max(0, w-visible)}).Align(ui.AlignCenter, ui.AlignCenter)
 		box.Body(func() {
+			if s.OnDesk() {
+				ui.Box(c).Absolute().InsetTop(0).InsetLeft(0).InsetRight(0).H(ui.Px(titleLine(c))).DragWindow()
+			}
 			ui.Key(c, "desk-empty-outline", func() {
 				ui.Scope(c, func(c *ui.Ctx) {
 					hover := hoverCh.Observe(c)
@@ -360,7 +363,6 @@ func (s *State) deskStrip(c *ui.Ctx, semantic theme.Theme, interactive, animate 
 				s.markDeskDirty()
 			}
 		})
-		s.pan(flow)
 		if s.desk.pages == nil {
 			s.desk.pages = make(map[string]Page, len(s.Open))
 		} else {
@@ -396,18 +398,23 @@ func (s *State) deskStrip(c *ui.Ctx, semantic theme.Theme, interactive, animate 
 func (s *State) room(c *ui.Ctx, semantic theme.Theme, key string, at int, last bool) {
 	room := ui.Box(c).W(ui.Px(columnGap)).Shrink(0).H(ui.Pct(1)).Access(ui.Access{Label: locales.Desk()})
 	line := semantic.Border.Variant
+	barH := titleLine(c)
 	switch {
 	case last:
 		// Its title line is the window's title bar, as the columns' heads
-		// are.
+		// are; panning stays below it so dragging the top edge moves the window.
 		room.W(ui.Flex(1)).Bg(semantic.Surface.Background).Body(func() {
 			if at > 0 {
-				ui.Box(c).W(ui.Px(columnGap)).H(ui.Pct(1)).Bg(line)
+				ui.Box(c).W(ui.Px(columnGap)).H(ui.Pct(1)).Bg(line).PassThrough()
 			}
-			ui.Box(c).Absolute().InsetTop(0).InsetLeft(0).InsetRight(0).H(ui.Px(titleLine(c))).DragWindow()
+			s.pan(ui.Box(c).Absolute().InsetTop(barH).InsetBottom(0).InsetLeft(0).InsetRight(0))
+			ui.Box(c).Absolute().InsetTop(0).InsetLeft(0).InsetRight(0).H(ui.Px(barH)).DragWindow()
 		})
 	default:
-		room.Bg(line)
+		room.Bg(line).Body(func() {
+			s.pan(ui.Box(c).Absolute().InsetTop(barH).InsetBottom(0).InsetLeft(0).InsetRight(0))
+			ui.Box(c).Absolute().InsetTop(0).InsetLeft(0).InsetRight(0).H(ui.Px(barH)).DragWindow()
+		})
 	}
 }
 

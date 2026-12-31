@@ -8,12 +8,13 @@ import (
 	"testing"
 	"time"
 
+	"ekesti.dev/etch/sys/input"
+	"ekesti.dev/etch/ui"
+	"ekesti.dev/etch/ui/uitest"
 	"github.com/caelyreth/incipit/internal/app/keymap"
 	"github.com/caelyreth/incipit/internal/app/library"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 	"github.com/caelyreth/incipit/internal/ui/shell"
-	"ekesti.dev/etch/sys/input"
-	"ekesti.dev/etch/ui"
 )
 
 // deskApp is an app with two sheets open on the desk, its motion on.
@@ -300,5 +301,35 @@ func TestASheetOpenedAlongsideHoldsStillOnceTheDeskIsUp(t *testing.T) {
 	}
 	if rest == nil {
 		t.Fatal("The sheet never came up on the desk.")
+	}
+}
+
+// In desk mode with the live sheet editor mounted, the top title bar area
+// across the window must remain a window drag region (both at rest and after
+// scrolling the sheet) and must not be swallowed by strip panning.
+func TestDeskModeTopAreaIsWindowDraggableWithLiveEditor(t *testing.T) {
+	t.Parallel()
+	app, err := NewAppState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = app.Close() })
+	tester := atTheDesk(t, app)
+	tester.SetTitleBar(ui.TitleBar{Height: 40, Left: 76})
+	tester.Frame()
+	run(tester, time.Second)
+
+	for _, x := range []float64{450, 720, 1000} {
+		if out := tester.tv.SendEvent(uitest.Event{Kind: uitest.DragRegionAt, X: x, Y: 20}); out != uitest.OutcomeHandled {
+			t.Fatalf("DragRegionAt on single-sheet desk top (%.0f, 20) = %v, want OutcomeHandled", x, out)
+		}
+		if out := tester.tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: x, Y: 20, Button: 0, Buttons: 1}); out != uitest.OutcomeHandled {
+			t.Fatalf("PointerDown on desk top (%.0f, 20) = %v, want OutcomeHandled (from StartWindowDrag)", x, out)
+		}
+		tester.tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: x + 30, Y: 20, Buttons: 1})
+		if got := tester.tv.Cursor(); got == input.CursorGrabbing {
+			t.Fatalf("dragging on desk top (%.0f, 20) entered OnPan grabbing cursor instead of dragging window", x)
+		}
+		tester.tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: x + 30, Y: 20, Button: 0, Buttons: 0})
 	}
 }

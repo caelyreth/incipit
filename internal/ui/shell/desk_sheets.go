@@ -3,12 +3,12 @@ package shell
 import (
 	"time"
 
-	"github.com/caelyreth/incipit/internal/ui/components"
-	"github.com/caelyreth/incipit/internal/ui/theme"
-	"github.com/caelyreth/incipit/locales"
 	"ekesti.dev/etch/gfx/geom"
 	"ekesti.dev/etch/sys/input"
 	"ekesti.dev/etch/ui"
+	"github.com/caelyreth/incipit/internal/ui/components"
+	"github.com/caelyreth/incipit/internal/ui/theme"
+	"github.com/caelyreth/incipit/locales"
 )
 
 // The strip holds a column for each open sheet, each a page written in
@@ -58,7 +58,9 @@ func (s *State) openColumn(c *ui.Ctx, semantic theme.Theme, page Page, w, settle
 	}
 	col.Body(func() {
 		showsCh, showsTarget := s.columnShows(c, col, front, animate)
-		ui.Col(c).W(ui.Px(settled)).Shrink(0).AlignSelf(ui.AlignCenter).H(ui.Flex(1)).MinH(ui.Px(0)).PadXY(side, 0).Body(func() {
+		body := ui.Col(c).W(ui.Px(settled)).Shrink(0).AlignSelf(ui.AlignCenter).H(ui.Flex(1)).MinH(ui.Px(0)).PadXY(side, 0)
+		s.pan(body)
+		body.Body(func() {
 			if s.Sheet != nil {
 				s.Sheet(c, page, frame)
 			}
@@ -135,7 +137,7 @@ func (s *State) sheetHead(c *ui.Ctx, semantic theme.Theme, page Page, k, lead, t
 // whenever what it holds changes, so a change in its last frames would
 // stall it just short of its place.
 func (s *State) deskColumnCulled(c *ui.Ctx, colRef *ui.Ref, column string, shown geom.RectF) bool {
-	if shown.W <= 0 || s.desk.viewport.W <= 0 || column == s.ActiveColumn || colRef.FocusWithin(c) {
+	if shown.W <= 0 || s.desk.viewport.W <= 0 || column == s.ActiveColumn || s.desk.stripDragging || colRef.FocusWithin(c) {
 		return false
 	}
 	vw := float32(s.desk.viewport.W)
