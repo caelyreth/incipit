@@ -1,3 +1,12 @@
+### 1.0.0-alpha.25
+
+Sharpens low-DPI text and TeX math rendering on Windows and Linux, fixes missing text on page 2+ of the PDF export preview, keeps edits outside inline mark boundaries unmarked, and polishes Desk top-bar window dragging and submenu transitions.
+
+- **Sharper low-DPI text & TeX math rendering:** Brings end-to-end ClearType / LCD RGB subpixel text blending, screen-space glyph snapping, and low-DPI vector curve contrast for TeX math glyphs via Etch, alongside pixel-grid chrome font snapping and taller single-line text boxes so Windows Segoe UI ascenders and descenders never clip. Thanks to Yaeshir for the report.
+- **Reliable multi-page PDF export preview:** Updates Etch to compute live clipped visibility during L1 scrolling and scope-local relayout so scrolling to the second and subsequent pages in the PDF export preview always rasterizes and displays their text.
+- **Clean boundaries around bold/italic marks:** Typing or replacing text immediately outside `**`, `*`, and other inline formatting marks no longer inherits the mark's styling, including when syntax notation is hidden.
+- **Instant submenu transitions & Desk window dragging:** Moving vertically off a submenu trigger (such as **Move To**) now closes the flyout and updates hover state immediately without lag, and the Desk mode top bar is once again draggable to move the window.
+
 ### 1.0.0-alpha.24
 
 Decouples writing line width from font size with configurable presets and custom width, fixes Linux/Wayland IME composition commits and Markdown paste headings, and refines scrolling and text rendering via an updated Etch runtime.
