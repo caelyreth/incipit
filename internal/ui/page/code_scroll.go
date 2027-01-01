@@ -5,7 +5,6 @@ import (
 
 	"github.com/caelyreth/incipit/internal/ui/components"
 	"github.com/caelyreth/incipit/internal/ui/motion"
-	"github.com/caelyreth/incipit/internal/ui/page/table"
 	"ekesti.dev/etch/ui"
 )
 
@@ -18,11 +17,11 @@ import (
 // click, the caret, the selection, the input method's, reads one place.
 
 // codeScroll is how far u's text is scrolled across, nil while it never was.
-func (el *Element) codeScroll(u *unitLayout, create bool) *table.Scroll {
+func (el *Element) codeScroll(u *unitLayout, create bool) *acrossScroll {
 	if !create {
-		return recalled[table.Scroll](el, u.pres.Unit, "across")
+		return recalled[acrossScroll](el, u.pres.Unit, "across")
 	}
-	return memo(el, u.pres.Unit, "across", func() *table.Scroll { return &table.Scroll{} })
+	return memo(el, u.pres.Unit, "across", func() *acrossScroll { return &acrossScroll{} })
 }
 
 // settleAcross scrolls a text unit on a panel across as the page keeps it,
@@ -37,15 +36,15 @@ func (el *Element) settleAcross(u *unitLayout, frame bool) bool {
 	var prev float32
 	moving := false
 	if frame {
-		prev = sc.X - sc.Axis.Overscroll()
+		prev = sc.x - sc.axis.Overscroll()
 		var scrolling, gliding bool
-		sc.X, scrolling = components.OverscrollPanel.Step(&sc.Axis,
-			sc.X, 0, u.across, u.view.W, el.UIFontSize, el.springs.now, el.springs.animate)
-		sc.X, gliding = sc.Glide.Step(sc.X, el.springs.now, el.springs.animate)
+		sc.x, scrolling = components.OverscrollPanel.Step(&sc.axis,
+			sc.x, 0, u.across, u.view.W, el.UIFontSize, el.springs.now, el.springs.animate)
+		sc.x, gliding = sc.glide.Step(sc.x, el.springs.now, el.springs.animate)
 		moving = scrolling || gliding
 	}
-	sc.X = max(0, min(sc.X, u.across))
-	offset := sc.X - sc.Axis.Overscroll()
+	sc.x = max(0, min(sc.x, u.across))
+	offset := sc.x - sc.axis.Overscroll()
 	if frame && offset != prev {
 		el.acrossDirty = true
 	}
@@ -64,7 +63,7 @@ func placeAcross(u *unitLayout, x float32) {
 
 // canPanCode reports whether u can scroll further across in dir.
 func (el *Element) canPanCode(u *unitLayout, dir float32) bool {
-	return el.codeScroll(u, false).CanPan(dir, u.across)
+	return el.codeScroll(u, false).canPan(dir, u.across)
 }
 
 // panCode shifts u's horizontal scroll directly by dx, stopping any wheel
@@ -74,10 +73,10 @@ func (el *Element) panCode(u *unitLayout, dx float32) bool {
 		return false
 	}
 	sc := el.codeScroll(u, true)
-	if !sc.Pan(dx, u.across) {
+	if !sc.pan(dx, u.across) {
 		return false
 	}
-	placeAcross(u, sc.X)
+	placeAcross(u, sc.x)
 	el.acrossDirty = true
 	return true
 }
@@ -93,9 +92,9 @@ func (el *Element) wheelCode(u *unitLayout, x, y float32, ev ui.InputEvent, dx f
 		at = el.eventTime()
 	}
 	sc := el.codeScroll(u, true)
-	sc.Glide.Cancel()
-	sc.X = components.OverscrollPanel.ScrollAt(&sc.Axis, sc.X, dx, 0, u.across, u.view.W, el.UIFontSize, ev, at)
-	placeAcross(u, sc.X-sc.Axis.Overscroll())
+	sc.glide.Cancel()
+	sc.x = components.OverscrollPanel.ScrollAt(&sc.axis, sc.x, dx, 0, u.across, u.view.W, el.UIFontSize, ev, at)
+	placeAcross(u, sc.x-sc.axis.Overscroll())
 	el.acrossDirty = true
 	return true
 }
@@ -110,13 +109,13 @@ func (el *Element) revealAcross(pc place, now time.Time) {
 	sc := el.codeScroll(u, true)
 	room := el.Editor.metrics.Body * 2
 	at := s.caretRect(pc.stop.u).X
-	target, changed := motion.Reveal(sc.X, u.view.W, at-room, 2*room, false, false)
+	target, changed := motion.Reveal(sc.x, u.view.W, at-room, 2*room, false, false)
 	if !changed {
 		return
 	}
 	target = max(0, min(target, u.across))
-	if target != sc.X || sc.Glide.Moving() {
-		sc.Axis.CancelWheel(sc.X)
-		sc.Glide.To(sc.X, target, now)
+	if target != sc.x || sc.glide.Moving() {
+		sc.axis.CancelWheel(sc.x)
+		sc.glide.To(sc.x, target, now)
 	}
 }

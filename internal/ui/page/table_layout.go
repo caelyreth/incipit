@@ -1,22 +1,53 @@
-package table
+package page
 
 import (
 	"math"
 	"slices"
 
+	"ekesti.dev/etch/gfx/text"
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/policy"
 	"github.com/caelyreth/incipit/internal/editor/present"
 	"github.com/caelyreth/incipit/internal/editor/profile"
-	"ekesti.dev/etch/gfx/text"
 )
 
-// Kind draws a table: its cells in a grid.
+func (tableKind) lay(lc *layoutCache, u *unitLayout, p *present.Presentation, comp *policy.Composition, th present.Theme, m Metrics, width float32, in objectIn) {
+	if !lc.layTable(u, p, comp, th, m, width, in.table, false) {
+		stackKind{}.lay(lc, u, p, comp, th, m, width, in)
+		return
+	}
+	if over := u.table.overflow; lc.print != nil && over > 0 {
+		// Printed, a table wider than the column is set smaller, and what
+		// is still too wide for it narrower.
+		m.Body *= max(width/(width+over), printTableLeast)
+		u.surfaces = nil
+		lc.layTable(u, p, comp, th, m, width, in.table, true)
+	}
+	u.view = u.box
+	u.frame = objectRadius(m)
+	left, right := max(u.box.X, 0), min(u.box.X+u.box.W, width)
+	if right <= left {
+		left, right = 0, width
+	}
+	y := u.h
+	for _, s := range u.surfaces {
+		if !s.card || !s.shown {
+			continue
+		}
+		owner, _ := cardOwner(u, s.anchor)
+		reserve := float32(0)
+		if s.cardFormula != 0 {
+			reserve = cardPillRoom(m)
+		}
+		fitCardIn(s, owner, m, left, right, reserve)
+		y += cardPad(m) / 2
+		s.y = y + cardPad(m)/2
+		y += s.h + cardPad(m)*1.5
+	}
+	u.h = y
+}
 
-// margins: a table wider than the column shows into the margins.
-func (Kind) Margins() bool { return true }
-
-func (Kind) Lay(lc Layouter, u *Unit, p *present.Presentation, comp *policy.Composition, th present.Theme, m Metrics, width float32, tin In) bool {
+func (lc *layoutCache) layTable(u *unitLayout, p *present.Presentation, comp *policy.Composition, th present.Theme, m Metrics, width float32, tin tableIn, fit bool) bool {
 	g, ok := profile.GridNode(profile.Schema(), p.Node)
 	if !ok {
 		return false
@@ -30,14 +61,20 @@ func (Kind) Lay(lc Layouter, u *Unit, p *present.Presentation, comp *policy.Comp
 			at[g.Cell(cc).ID()] = cc
 		}
 	}
-	line := m.Line()
+	line := m.Body * m.Spacing
 	padX := float32(math.Round(float64(line * cellPadX)))
 	padY := float32(math.Round(float64(line * cellPadY)))
-	t := &Layout{header: shape.Header, cells: make([]profile.CellCoord, len(p.Surfaces)),
-		base: make([]float32, len(p.Surfaces)), baseY: make([]float32, len(p.Surfaces)),
-		rows: make([]float32, rows), heights: make([]float32, rows), in: tin}
+	t := &tableLayout{
+		header:  shape.Header,
+		cells:   make([]profile.CellCoord, len(p.Surfaces)),
+		base:    make([]float32, len(p.Surfaces)),
+		baseY:   make([]float32, len(p.Surfaces)),
+		rows:    make([]float32, rows),
+		heights: make([]float32, rows),
+		in:      tin,
+	}
 	if tin.width > 0 && tin.sized < len(shape.Columns) {
-		// A column's width as its border's Drag sets it.
+		// A column's width as its border's drag sets it.
 		shape.Columns = slices.Clone(shape.Columns)
 		shape.Columns[tin.sized].Width, shape.Columns[tin.sized].Fit = int(math.Round(float64(tin.width))), false
 	}
@@ -53,12 +90,12 @@ func (Kind) Lay(lc Layouter, u *Unit, p *present.Presentation, comp *policy.Comp
 			continue
 		}
 		t.cells[i] = cc
-		_, wide := lc.LayCell(i, s, p, comp, th, m, TextShape{}, false, false)
-		_, narrow := lc.LayCell(i, s, p, comp, th, m, TextShape{Width: 1, NoBreakWords: true}, false, false)
+		wide := lc.laySurface(i, s, p, comp, th, m, textShape{})
+		narrow := lc.laySurface(i, s, p, comp, th, m, textShape{Width: 1, NoBreakWords: true})
 		// A line asks at most the room the table may show in, in whole
 		// DIPs, so set at what it asks it keeps to its line.
-		natural[cc.Column] = max(natural[cc.Column], min(ceil(longestLine(wide.Lines))+2*padX, width+2*m.Reach))
-		least[cc.Column] = max(least[cc.Column], min(ceil(longestLine(narrow.Lines))+2*padX, width))
+		natural[cc.Column] = max(natural[cc.Column], min(ceil(longestLine(wide.layout.ensure().Lines))+2*padX, width+2*m.Reach))
+		least[cc.Column] = max(least[cc.Column], min(ceil(longestLine(narrow.layout.ensure().Lines))+2*padX, width))
 	}
 	// Room between two columns, an area's or a carry's, is taken from the
 	// others; each column as far as it has come in.
@@ -68,7 +105,7 @@ func (Kind) Lay(lc Layouter, u *Unit, p *present.Presentation, comp *policy.Comp
 	}
 	apart := float32(0)
 	for c := range columns + 1 {
-		apart += tin.ApartAt(false, c)
+		apart += tin.apartAt(false, c)
 		for _, g := range tin.lines.goneAfter(1, c-1) {
 			apart += g.room
 		}
@@ -78,7 +115,7 @@ func (Kind) Lay(lc Layouter, u *Unit, p *present.Presentation, comp *policy.Comp
 		shares[c] = tin.share(c)
 	}
 	t.widths = columnWidths(shape.Columns, width-columnRoom-apart, 2*m.Reach, natural, least, line*readColumn, shares)
-	if m.Fit {
+	if fit {
 		fitColumns(t.widths, width)
 	}
 	grid := float32(0)
@@ -98,7 +135,7 @@ func (Kind) Lay(lc Layouter, u *Unit, p *present.Presentation, comp *policy.Comp
 			grid += columnRoom
 		}
 		if c < columns {
-			t.columns = append(t.columns, grid+tin.lines.OffsetOf(1, c))
+			t.columns = append(t.columns, grid+tin.lines.offsetOf(1, c))
 			grid += t.widths[c]
 		}
 	}
@@ -109,8 +146,23 @@ func (Kind) Lay(lc Layouter, u *Unit, p *present.Presentation, comp *policy.Comp
 	for i, s := range p.Surfaces {
 		cc := t.cells[i]
 		if cc.Row < 0 {
-			sl, _ := lc.LayCell(i, s, p, comp, th, m, TextShape{Width: width}, true, s.Card && s.Open)
-			u.Surfaces = append(u.Surfaces, sl)
+			var formulaNode *doc.Node
+			sh := textShape{Width: width}
+			if s.Card {
+				w := width - 2*cardPad(m)
+				formulaNode = inlineFormulaNode(u, s.Anchor)
+				if formulaNode != nil {
+					w = max(w-cardPillRoom(m), m.Body*4)
+				}
+				sh = textShape{Width: w}
+			}
+			sl := lc.laySurface(i, s, p, comp, th, m, sh)
+			sl.shown = s.Card && s.Open
+			if formulaNode != nil {
+				sl.cardFormula = formulaNode.ID()
+				sl.cardDialect = profile.MathDialectOf(formulaNode)
+			}
+			u.surfaces = append(u.surfaces, sl)
 			continue
 		}
 		align := text.Start
@@ -122,10 +174,11 @@ func (Kind) Lay(lc Layouter, u *Unit, p *present.Presentation, comp *policy.Comp
 				align = text.End
 			}
 		}
-		sl, _ := lc.LayCell(i, s, p, comp, th, m, TextShape{Width: max(1, t.widths[cc.Column]-2*padX), Align: align}, true, true)
+		sl := lc.laySurface(i, s, p, comp, th, m, textShape{Width: max(1, t.widths[cc.Column]-2*padX), Align: align})
 		// A cell shows always: the grid is its room, held or not.
-		t.heights[cc.Row] = max(t.heights[cc.Row], sl.H+2*padY)
-		u.Surfaces = append(u.Surfaces, sl)
+		sl.shown = true
+		t.heights[cc.Row] = max(t.heights[cc.Row], sl.h+2*padY)
+		u.surfaces = append(u.surfaces, sl)
 	}
 	// Down the grid, each row as far as it has come in, and the rooms
 	// between them.
@@ -147,14 +200,14 @@ func (Kind) Lay(lc Layouter, u *Unit, p *present.Presentation, comp *policy.Comp
 			y += tin.rowRoom
 		}
 		if r < rows {
-			if e, ok := tin.lines.ExtentOf(0, r); ok {
+			if e, ok := tin.lines.extentOf(0, r); ok {
 				t.heights[r] = e
 			}
-			t.rows[r] = y + tin.lines.OffsetOf(0, r)
+			t.rows[r] = y + tin.lines.offsetOf(0, r)
 			y += t.heights[r]
 		}
 	}
-	for i, sl := range u.Surfaces {
+	for i, sl := range u.surfaces {
 		if cc := t.cells[i]; cc.Row >= 0 {
 			share := float32(1)
 			if n := t.natural[cc.Row]; n > 0 {
@@ -162,11 +215,7 @@ func (Kind) Lay(lc Layouter, u *Unit, p *present.Presentation, comp *policy.Comp
 			}
 			t.base[i] = t.left + t.columns[cc.Column] + padX
 			t.baseY[i] = t.rows[cc.Row] + padY*share
-			sl.X, sl.Y = t.base[i], t.baseY[i]
-			u.Surfaces[i] = sl
-			if sl.SetPos != nil {
-				sl.SetPos(sl.X, sl.Y)
-			}
+			sl.x, sl.y = t.base[i], t.baseY[i]
 		}
 	}
 	// Rooms across stand down the whole grid.
@@ -184,27 +233,21 @@ func (Kind) Lay(lc Layouter, u *Unit, p *present.Presentation, comp *policy.Comp
 		t.gone[1][k].room.X += t.left
 		t.gone[1][k].room.H = y
 	}
-	u.Table = t
-	u.H = y
-	u.Box = text.Rect{X: t.left, W: shows, H: y}
+	u.table = t
+	u.h = y
+	u.box = text.Rect{X: t.left, W: shows, H: y}
 	if tin.below > 0 {
 		// Under the table, the room of an area that makes a row.
 		t.below = text.Rect{X: t.left, Y: y, W: shows, H: tin.below}
-		u.H += tin.below
+		u.h += tin.below
 	}
 	return true
-}
-
-// across is a room across the grid as it is scrolled.
-func (t *Layout) across(r text.Rect) text.Rect {
-	r.X -= t.scroll
-	return r
 }
 
 // parts are the frames the grid is drawn in, in the unit: its box, parted
 // by each room open enough within it. A line that left closes within the
 // frame, so the frame and its controls close with it.
-func (t *Layout) Parts(box text.Rect) []text.Rect {
+func (t *tableLayout) parts(box text.Rect) []text.Rect {
 	var downs, acrosses [][2]float32
 	if g := t.rowGap; g.H > 0 {
 		downs = append(downs, [2]float32{g.Y, g.H})
@@ -232,7 +275,7 @@ func (t *Layout) Parts(box text.Rect) []text.Rect {
 
 // tableSpans are the stretches from start over size that gaps leave, each
 // gap where it opens and how far, and each stretch a start and an end:
-// the whole, until a gap is open enough to Part it.
+// the whole, until a gap is open enough to part it.
 func tableSpans(start, size float32, gaps [][2]float32) [][2]float32 {
 	spans := [][2]float32{{start, start + size}}
 	for _, gap := range gaps {
@@ -407,17 +450,11 @@ func levelled(open []bool, share func(int) float32, room float32, low, high []fl
 }
 
 // scrollTo draws the grid scrolled across by x: its cells move with it.
-func (t *Layout) scrollTo(u *Unit, x float32) {
+func (t *tableLayout) scrollTo(u *unitLayout, x float32) {
 	t.scroll = x
-	for i, s := range u.Surfaces {
+	for i, s := range u.surfaces {
 		if cc := t.cells[i]; cc.Row >= 0 {
-			// The unit's surfaces are the page's, seen through copies: the
-			// page's own moves with them (SetPos), as laying out sets it.
-			s.X, s.Y = t.base[i]-x, t.baseY[i]
-			u.Surfaces[i] = s
-			if s.SetPos != nil {
-				s.SetPos(s.X, s.Y)
-			}
+			s.x, s.y = t.base[i]-x, t.baseY[i]
 		}
 	}
 }

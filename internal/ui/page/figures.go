@@ -12,7 +12,6 @@ import (
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 	"github.com/caelyreth/incipit/internal/ui/components"
 	"github.com/caelyreth/incipit/internal/ui/motion"
-	"github.com/caelyreth/incipit/internal/ui/page/table"
 	"github.com/caelyreth/incipit/internal/ui/pdf"
 	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/caelyreth/incipit/locales"
@@ -147,7 +146,7 @@ func (lc *layoutCache) layFigure(u *unitLayout, p *present.Presentation, comp *p
 	u.box = text.Rect{X: x, W: w, H: h}
 	u.h = h
 	for i, s := range p.Surfaces {
-		sl := lc.laySurface(i, s, p, comp, th, m, table.TextShape{Width: width, Align: align})
+		sl := lc.laySurface(i, s, p, comp, th, m, textShape{Width: width, Align: align})
 		sl.y = u.h + captionGap(m)
 		u.surfaces = append(u.surfaces, sl)
 		// A caption with text shows; an empty one only while the figure
@@ -436,8 +435,7 @@ func (el *Element) captionRoom(u *unitLayout) float32 {
 // ink it is painted in: a span's color faded to nothing reads as none, and
 // would paint in the ink at full strength.
 func (el *Element) hintOf(u *unitLayout, th present.Theme, m Metrics) (*textLayout, float32) {
-	sp := span(locales.CaptionHint(), th.Resolve([]vocab.Group{u.pres.Group}), m)
-	lay := shapeRichText(el.textSys(), []textSpan{sp}, text.Style{Family: sp.Family, Size: sp.Size, Weight: sp.Weight, Italic: sp.Italic}, table.TextShape{})
+	lay := shapeSpan(el.textSys(), locales.CaptionHint(), textStyleFor(th.Resolve([]vocab.Group{u.pres.Group}), m))
 	w, _ := lay.Size()
 	x := u.surfaces[0].caretRect(0).X
 	switch u.figure.Align {

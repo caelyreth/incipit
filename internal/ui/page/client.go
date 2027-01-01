@@ -2,7 +2,6 @@ package page
 
 import (
 	"ekesti.dev/etch/gfx/geom"
-	"ekesti.dev/etch/gfx/text"
 	"ekesti.dev/etch/sys/input"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 	"github.com/caelyreth/incipit/internal/ui/components"
@@ -180,5 +179,3 @@ func (c *client) IndexForPoint(x, y float64) (int, bool) {
 	}
 	return s.layout.IndexAt(components.PtF{X: px - sx, Y: py - sy}), true
 }
-
-var _ = text.Start

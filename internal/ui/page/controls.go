@@ -10,7 +10,6 @@ import (
 	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 	"github.com/caelyreth/incipit/internal/ui/components"
-	"github.com/caelyreth/incipit/internal/ui/page/table"
 	"github.com/caelyreth/incipit/internal/ui/theme"
 	"ekesti.dev/etch/gfx/text"
 	"ekesti.dev/etch/sys/input"
@@ -422,11 +421,6 @@ func (el *Element) controlMetrics() theme.ControlMetrics {
 	return theme.DefaultControls.Scaled(el.chromeSize())
 }
 
-// controlLane is how far out from what it moves a control stands in the
-// gutter, in DIPs at the default UI size: a grip set off its line, as wide
-// as it is short. What else stands in the gutter stands past it.
-const controlLane = table.ControlLane
-
 // controlReach is how near an object the pointer calls up its controls,
 // in DIPs at the default UI size.
 const controlReach = 28
@@ -436,10 +430,6 @@ const controlReach = 28
 // leaves them.
 func (el *Element) controlGutter() float32 {
 	return controlReach*el.chromeScale() + el.controlMetrics().Height
-}
-
-func (el *Element) paintChipOf(p components.VectorPainter, label string, place func(text.Rect) (text.Rect, bool)) {
-	el.paintChip(p, label, place)
 }
 
 func contains(r text.Rect, x, y float32) bool {

@@ -595,53 +595,18 @@ func (el *Element) View(c *ui.Ctx) {
 						reqFrame()
 					},
 					OnPointerDown: func(ev *ui.InputEvent) {
-						at := el.eventTimeFor(ev)
-						el.menuOffers, el.menuChosen = false, false
-						el.tools.took = false
-						el.pointer = components.PtF{X: ev.LocalX, Y: ev.LocalY}
-						x, y := el.toPage(ev.LocalX, ev.LocalY)
-						secondary := ev.Button == input.ButtonSecondary || (runtime.GOOS == "darwin" && ev.Button == input.ButtonPrimary && ev.Mods&input.ModCtrl != 0)
-						if secondary {
-							// A secondary click readies the menu for where it is;
-							// let it bubble to ContextMenu's target wrapper.
-							el.readyMenu(x, y, at)
-							reqFrame()
-							return
+						if el.onPointerDown(ev, reqFrame, func() {
+							ev.SetCapture()
+							if !el.Inactive {
+								editorRef.Focus(ui.FocusOpts{PreventScroll: true})
+							}
+						}) {
+							ev.StopPropagation()
 						}
-						if ev.Button != input.ButtonPrimary {
-							return
-						}
-						if !el.press(x, y, ev.Clicks, ev.Mods&input.ModShift != 0, at) {
-							return
-						}
-						ev.SetCapture()
-						if !el.Inactive {
-							editorRef.Focus(ui.FocusOpts{PreventScroll: true})
-						}
-						reqFrame()
-						ev.StopPropagation()
 					},
 					OnPointerMove: func(ev *ui.InputEvent) {
-						at := el.eventTimeFor(ev)
-						el.pointer = components.PtF{X: ev.LocalX, Y: ev.LocalY}
-						x, y := el.toPage(ev.LocalX, ev.LocalY)
-						if el.drag != nil {
-							el.drag.move(x, y, at)
-							reqFrame()
+						if el.onPointerMove(ev, reqFrame) {
 							ev.StopPropagation()
-							return
-						}
-						was := el.near
-						el.near = el.nearAt(x, y)
-						var nextCur input.Cursor
-						if !el.Inactive {
-							nextCur = input.CursorText
-						}
-						if c, ok := el.cursorAt(x, y); ok {
-							nextCur = c
-						}
-						if was != 0 || el.near != 0 || nextCur != el.cursor {
-							reqFrame()
 						}
 					},
 					OnPointerUp: func(ev *ui.InputEvent) {
@@ -676,45 +641,8 @@ func (el *Element) View(c *ui.Ctx) {
 						}
 					},
 					OnKeyDown: func(ev *ui.InputEvent) {
-						at := el.eventTimeFor(ev)
-						el.menuOffers, el.menuChosen = false, false
-						el.tools.took = false
-						if ev.Key == input.KeyEscape && el.letGo(true, at) {
-							reqFrame()
+						if el.onKeyDown(ev, reqFrame) {
 							ev.StopPropagation()
-							return
-						}
-						if el.toolKey(ev) {
-							reqFrame()
-							ev.StopPropagation()
-							return
-						}
-						if ev.Key == input.KeyEscape && el.tools.shown {
-							// Escape puts the selection's tools away before it does
-							// anything to the selection.
-							el.tools.summoned, el.tools.dismissed = false, true
-							reqFrame()
-							ev.StopPropagation()
-							return
-						}
-						if ed.deco.Composition != nil {
-							return
-						}
-						if el.tagKeys(ev, at) || el.slashKeys(ev, at) {
-							reqFrame()
-							ev.StopPropagation()
-							return
-						}
-						if in, ok := el.keyIntent(ev); ok && el.run(in, at) {
-							reqFrame()
-							ev.StopPropagation()
-							return
-						}
-						if !menu.AppMenuSupported() {
-							if cmd, ok := systemKeyCommand(ev, keymap.PlatformCurrent); ok && el.command(cmd, at) {
-								reqFrame()
-								ev.StopPropagation()
-							}
 						}
 					},
 					OnCommand: func(ev *ui.InputEvent) {
@@ -928,40 +856,115 @@ func (el *Element) caretShape(cm caretMetric) text.Rect {
 
 // --- input ----------------------------------------------------------------
 
-func (el *Element) handle(ev *ui.InputEvent) bool {
-	ed := el.Editor
+func (el *Element) onPointerDown(ev *ui.InputEvent, reqFrame, onPrimary func()) bool {
 	at := el.eventTimeFor(ev)
-	if ev.Kind == ui.EventPointerDown || ev.Kind == ui.EventKeyDown {
-		el.menuOffers, el.menuChosen = false, false
+	el.menuOffers, el.menuChosen = false, false
+	el.tools.took = false
+	el.pointer = components.PtF{X: ev.LocalX, Y: ev.LocalY}
+	x, y := el.toPage(ev.LocalX, ev.LocalY)
+	secondary := ev.Button == input.ButtonSecondary || (runtime.GOOS == "darwin" && ev.Button == input.ButtonPrimary && ev.Mods&input.ModCtrl != 0)
+	if secondary {
+		// A secondary click readies the menu for where it is;
+		// let it bubble to ContextMenu's target wrapper.
+		el.readyMenu(x, y, at)
+		if reqFrame != nil {
+			reqFrame()
+		}
+		return false
 	}
+	if ev.Button != input.ButtonPrimary {
+		return false
+	}
+	if !el.press(x, y, ev.Clicks, ev.Mods&input.ModShift != 0, at) {
+		return false
+	}
+	if onPrimary != nil {
+		onPrimary()
+	}
+	if reqFrame != nil {
+		reqFrame()
+	}
+	return true
+}
+
+func (el *Element) onPointerMove(ev *ui.InputEvent, reqFrame func()) bool {
+	at := el.eventTimeFor(ev)
+	el.pointer = components.PtF{X: ev.LocalX, Y: ev.LocalY}
+	x, y := el.toPage(ev.LocalX, ev.LocalY)
+	if el.drag != nil {
+		el.drag.move(x, y, at)
+		if reqFrame != nil {
+			reqFrame()
+		}
+		return true
+	}
+	was := el.near
+	el.near = el.nearAt(x, y)
+	var nextCur input.Cursor
+	if !el.Inactive {
+		nextCur = input.CursorText
+	}
+	if c, ok := el.cursorAt(x, y); ok {
+		nextCur = c
+	}
+	changed := was != 0 || el.near != 0 || nextCur != el.cursor
+	if changed && reqFrame != nil {
+		reqFrame()
+	}
+	return false
+}
+
+func (el *Element) onKeyDown(ev *ui.InputEvent, reqFrame func()) bool {
+	at := el.eventTimeFor(ev)
+	el.menuOffers, el.menuChosen = false, false
+	el.tools.took = false
+	handled := func() bool {
+		if reqFrame != nil {
+			reqFrame()
+		}
+		return true
+	}
+	if ev.Key == input.KeyEscape && el.letGo(true, at) {
+		return handled()
+	}
+	if el.toolKey(ev) {
+		return handled()
+	}
+	if ev.Key == input.KeyEscape && el.tools.shown {
+		// Escape puts the selection's tools away before it does
+		// anything to the selection.
+		el.tools.summoned, el.tools.dismissed = false, true
+		return handled()
+	}
+	if el.Editor.deco.Composition != nil {
+		return false
+	}
+	if el.tagKeys(ev, at) || el.slashKeys(ev, at) {
+		return handled()
+	}
+	if in, ok := el.keyIntent(ev); ok && el.run(in, at) {
+		return handled()
+	}
+	if !menu.AppMenuSupported() {
+		if cmd, ok := systemKeyCommand(ev, keymap.PlatformCurrent); ok && el.command(cmd, at) {
+			return handled()
+		}
+	}
+	return false
+}
+
+func (el *Element) handle(ev *ui.InputEvent) bool {
+	at := el.eventTimeFor(ev)
 	switch ev.Kind {
 	case ui.EventPointerLookUp:
 		return el.lookUpAt(ev.LocalX, ev.LocalY)
 	case ui.EventPointerDown:
-		el.tools.took = false
-		el.pointer = components.PtF{X: ev.LocalX, Y: ev.LocalY}
-		x, y := el.toPage(ev.LocalX, ev.LocalY)
-		if ev.Button == input.ButtonSecondary {
-			el.readyMenu(x, y, at)
-			return false
-		}
-		if ev.Button != input.ButtonPrimary {
-			return false
-		}
-		if !el.press(x, y, ev.Clicks, ev.Mods&input.ModShift != 0, at) {
-			return false
-		}
-		el.Focus()
-		return true
+		return el.onPointerDown(ev, nil, el.Focus)
 	case ui.EventPointerMove:
-		el.pointer = components.PtF{X: ev.LocalX, Y: ev.LocalY}
-		x, y := el.toPage(ev.LocalX, ev.LocalY)
-		if el.drag != nil {
-			el.drag.move(x, y, at)
+		was := el.near
+		if el.onPointerMove(ev, nil) {
 			return true
 		}
-		was := el.near
-		el.near = el.nearAt(x, y)
 		return was != 0 || el.near != 0
 	case ui.EventPointerUp:
 		return el.letGo(false, at)
@@ -972,32 +975,7 @@ func (el *Element) handle(ev *ui.InputEvent) bool {
 	case ui.EventTextInput:
 		return el.toolText(ev.Text)
 	case ui.EventKeyDown:
-		el.tools.took = false
-		if ev.Key == input.KeyEscape && el.letGo(true, at) {
-			return true
-		}
-		if el.toolKey(ev) {
-			return true
-		}
-		if ev.Key == input.KeyEscape && el.tools.shown {
-			el.tools.summoned, el.tools.dismissed = false, true
-			return true
-		}
-		if ed.deco.Composition != nil {
-			return false
-		}
-		if el.tagKeys(ev, at) {
-			return true
-		}
-		if in, ok := el.keyIntent(ev); ok && el.run(in, at) {
-			return true
-		}
-		if !menu.AppMenuSupported() {
-			if cmd, ok := systemKeyCommand(ev, keymap.PlatformCurrent); ok {
-				return el.command(cmd, at)
-			}
-		}
-		return false
+		return el.onKeyDown(ev, nil)
 	case ui.EventCommand:
 		return el.command(ev.Text, at)
 	}

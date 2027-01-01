@@ -156,18 +156,28 @@ func unpack(v uint32) ui.Color {
 	return ui.RGBA(float32(uint8(v>>24))/255, float32(uint8(v>>16))/255, float32(uint8(v>>8))/255, float32(uint8(v))/255)
 }
 
-var _ text.Style
+// textStyleFor returns the Etch text.Style for s under m.
+func textStyleFor(s present.Style, m Metrics) text.Style {
+	return text.Style{
+		Family: family(s.Font, m),
+		Size:   m.Body * s.Size,
+		Weight: s.Weight,
+		Italic: s.Italic,
+	}
+}
 
-// span is a style's span of text under m, at its body size.
+// textSpanFor returns a rich text.Span template for s under m (End filled by caller).
 // Colors are resolved at paint time so theme transitions do not invalidate text shaping.
-func span(content string, s present.Style, m Metrics) textSpan {
-	return textSpan{
-		Text:          content,
-		Family:        family(s.Font, m),
-		Size:          m.Body * s.Size,
-		Weight:        s.Weight,
-		Italic:        s.Italic,
-		Strikethrough: s.Strike,
+func textSpanFor(s present.Style, m Metrics) text.Span {
+	fs := text.StyleNormal
+	if s.Italic {
+		fs = text.StyleItalic
+	}
+	return text.Span{
+		Family:    family(s.Font, m),
+		Size:      m.Body * s.Size,
+		Weight:    s.Weight,
+		FontStyle: fs,
 	}
 }
 
@@ -184,7 +194,7 @@ func styleColor(s present.Style) ui.Color {
 
 const layoutStyleMask = present.SetFont | present.SetSize | present.SetWeight | present.SetItalic |
 	present.SetLine | present.SetStrike | present.SetSpace | present.SetAfter |
-	present.SetBackground | present.SetOutline
+	present.SetBackground | present.SetOutline | present.SetPanel
 
 func sameLayoutStyle(a, b present.Style) bool {
 	if a.Set&layoutStyleMask != b.Set&layoutStyleMask {
@@ -192,6 +202,7 @@ func sameLayoutStyle(a, b present.Style) bool {
 	}
 	return a.Font == b.Font && a.Size == b.Size && a.Weight == b.Weight && a.Italic == b.Italic &&
 		a.Line == b.Line && a.Strike == b.Strike && a.Space == b.Space && a.After == b.After &&
+		a.Panel == b.Panel &&
 		(a.Background != 0) == (b.Background != 0) && (a.Outline != 0) == (b.Outline != 0)
 }
 

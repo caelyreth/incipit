@@ -19,7 +19,6 @@ import (
 	"ekesti.dev/etch/gfx/text"
 	sysclip "ekesti.dev/etch/sys/clipboard"
 	"ekesti.dev/etch/sys/transfer"
-	"ekesti.dev/etch/ui"
 )
 
 // Editor is one page's view of an engine: it runs intents, keeps the
@@ -137,8 +136,6 @@ func (ed *Editor) SetTextSystem(sys *text.System) {
 		ed.cache.textSystem = sys
 	}
 }
-
-var _ = ui.AlignStart
 
 // SetStyle sets the theme and the measures the next layout uses.
 func (ed *Editor) SetStyle(key any, th present.Theme, m Metrics) {

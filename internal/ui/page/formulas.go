@@ -8,7 +8,6 @@ import (
 	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 	"github.com/caelyreth/incipit/internal/ui/components"
-	"github.com/caelyreth/incipit/internal/ui/page/table"
 	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/caelyreth/incipit/locales"
 	"github.com/caelyreth/untie"
@@ -241,8 +240,7 @@ func (el *Element) paintInline(p components.VectorPainter, sg seg, o text.Rect) 
 		// The hint as the layout shaped it, or, fading as math comes, anew.
 		lay := sg.shaped
 		if lay == nil {
-			face := sg.face
-			lay = shapeRichText(el.textSys(), []textSpan{{Text: face.Text, Family: face.Family, Size: face.Size, Weight: face.Weight, Italic: face.Italic}}, text.Style{Family: face.Family, Size: face.Size, Italic: true}, table.TextShape{})
+			lay = shapeSpan(el.textSys(), sg.hint, sg.face)
 		}
 		w, h := lay.Size()
 		paintText(p, lay, cx-w/2, base-h*0.78, el.hintInk(sg.text, sg.open, lk.hint))
@@ -270,9 +268,9 @@ func (el *Element) paintMath(p components.VectorPainter, u *unitLayout, ux, uy f
 			// Shaped once for the layout, whose theme and measures it reads.
 			hm := m
 			hm.Body *= displayScale
-			sp := span(locales.MathHint(), el.Editor.theme.Resolve(nil), hm)
-			sp.Italic = true
-			ml.hint = shapeRichText(el.textSys(), []textSpan{sp}, text.Style{Family: sp.Family, Size: sp.Size, Italic: true}, table.TextShape{})
+			st := textStyleFor(el.Editor.theme.Resolve(nil), hm)
+			st.Italic = true
+			ml.hint = shapeSpan(el.textSys(), locales.MathHint(), st)
 		}
 		lay := ml.hint
 		w, h := lay.Size()
@@ -326,7 +324,7 @@ func (el *Element) dialectPillLayout(dialect profile.MathDialect) (*textLayout, 
 		}
 	}
 	style := text.Style{Family: theme.UIFontFamily, Size: size, Weight: 500}
-	lay := shapeRichText(el.textSys(), []textSpan{{Text: dialect.Label(), Family: style.Family, Size: style.Size, Weight: style.Weight}}, style, table.TextShape{})
+	lay := shapeSpan(el.textSys(), dialect.Label(), style)
 	w, h := lay.Size()
 	if int(dialect) >= 0 && int(dialect) < len(el.dialectPills) {
 		el.dialectPills[dialect] = dialectPillCache{size: size, lay: lay, w: w, h: h}

@@ -13,7 +13,6 @@ import (
 	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 	"github.com/caelyreth/incipit/internal/ui/components"
-	"github.com/caelyreth/incipit/internal/ui/page/table"
 	"github.com/caelyreth/incipit/internal/ui/pdf"
 	"github.com/caelyreth/incipit/internal/ui/theme"
 	"ekesti.dev/etch/gfx/svg"
@@ -151,8 +150,7 @@ func Folios(pages int, colors theme.Theme, prose theme.ProseStyle, width float32
 	sys := text.Shared()
 	rec := pdf.NewRecorder()
 	for i := range pages {
-		lay := shapeRichText(sys, []textSpan{{Text: strconv.Itoa(i + 1), Family: prose.Family, Size: size}},
-			text.Style{Family: prose.Family, Size: size}, table.TextShape{})
+		lay := shapeSpan(sys, strconv.Itoa(i+1), text.Style{Family: prose.Family, Size: size})
 		w, h := lay.Size()
 		paintText(rec, lay, (width-w)/2, row*float32(i)+(row-h)/2, ink)
 	}
@@ -216,7 +214,7 @@ func (pr *printing) text(p *present.Presentation, th present.Theme, m Metrics) M
 }
 
 // shape is how text unit p's lines are set within shape.
-func (pr *printing) shape(p *present.Presentation, shape table.TextShape) table.TextShape {
+func (pr *printing) shape(p *present.Presentation, shape textShape) textShape {
 	switch p.Role {
 	case "paragraph", "listitem":
 		shape.Justify = true
@@ -280,8 +278,7 @@ func (el *Element) paintMarker(p components.VectorPainter, u *unitLayout, ux, uy
 	case ctx.Depth%2 == 0:
 		label = "–"
 	}
-	sp := span(label, present.Style{Size: 1, Weight: 400}, m)
-	lay := shapeRichText(el.textSys(), []textSpan{sp}, text.Style{Family: sp.Family, Size: sp.Size}, table.TextShape{})
+	lay := shapeSpan(el.textSys(), label, textStyleFor(present.Style{Size: 1, Weight: 400}, m))
 	w, _ := lay.Size()
 	if ll := lay.Lines(); len(ll) > 0 {
 		paintText(p, lay, end-w, base-ll[0].Baseline, ink)
@@ -327,7 +324,7 @@ func flowOf(pl *pageLayout) pdf.Flow {
 			f.Marks = append(f.Marks, pdf.Mark{Title: u.pres.Node.Text(), Level: u.pres.Level, Y: u.y})
 		}
 		if u.table != nil {
-			if tops := u.table.Rows(); u.table.Header() && len(tops) > 1 {
+			if tops := u.table.rows; u.table.header && len(tops) > 1 {
 				f.Heads = append(f.Heads, pdf.Again{Top: u.y + tops[0], Bottom: u.y + tops[1],
 					From: u.y + tops[1], To: u.y + u.h})
 			}
@@ -431,10 +428,10 @@ func breakBetween(above, u *unitLayout) float32 {
 func breaksWithin(u *unitLayout) []pdf.Break {
 	var out []pdf.Break
 	if u.table != nil {
-		tops := u.table.Rows()
+		tops := u.table.rows
 		for r := 1; r < len(tops); r++ {
 			cost := float32(breakRow)
-			if r == 1 && u.table.Header() {
+			if r == 1 && u.table.header {
 				cost = pdf.Keep
 			}
 			// Short of the line between them, which the next page has.

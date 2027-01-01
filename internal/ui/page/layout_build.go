@@ -1,11 +1,11 @@
 package page
 
 import (
-	"fmt"
 	"math"
 	"slices"
 	"strings"
 	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/policies/spelling"
@@ -13,7 +13,6 @@ import (
 	"github.com/caelyreth/incipit/internal/editor/present"
 	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
-	"github.com/caelyreth/incipit/internal/ui/page/table"
 	"ekesti.dev/etch/gfx/text"
 	"ekesti.dev/etch/sys/input"
 )
@@ -88,10 +87,10 @@ func (lc *layoutCache) build(pres []*present.Presentation, hint []*unitLayout, d
 			}
 		}
 		if c := deco.Composition; c != nil && holdsSlot(p, c.At.Ref()) {
-			key.comp = fmt.Sprintf("%v|%s|%v", c.At, c.Text, c.Selected)
+			key.comp = compKey{at: c.At, text: c.Text, selected: c.Selected, active: true}
 		}
 		if s := sugg; s != nil && deco.Composition == nil && holdsSlot(p, s.At.Ref()) {
-			key.sugg = fmt.Sprintf("%v|%s", s.At, s.Text)
+			key.sugg = suggKey{at: s.At, text: s.Text, active: true}
 		}
 		size := float32(0)
 		if !p.Object && len(p.Surfaces) > 0 {
@@ -401,7 +400,7 @@ func (lc *layoutCache) layStack(u *unitLayout, p *present.Presentation, comp *po
 				w = max(w-cardPillRoom(m), m.Body*4)
 			}
 		}
-		shape := table.TextShape{Width: w}
+		shape := textShape{Width: w}
 		// A text unit on a panel, as a code block, keeps its lines whole:
 		// they run past the panel, which scrolls across them.
 		unwrapped := panel && !p.Object && !s.Card && lc.print == nil
@@ -527,15 +526,16 @@ func utf16Len(s string) int {
 
 // laySurface shapes one surface's flow as shape sets it, and maps its
 // stops.
-func (lc *layoutCache) laySurface(index int, s present.Surface, p *present.Presentation, comp *policy.Composition, th present.Theme, m Metrics, shape table.TextShape) *surfaceLayout {
+func (lc *layoutCache) laySurface(index int, s present.Surface, p *present.Presentation, comp *policy.Composition, th present.Theme, m Metrics, shape textShape) *surfaceLayout {
 	sl := &surfaceLayout{index: index, card: s.Card, unit: p.Unit, anchor: s.Anchor, slot: s.Flow.Slot, w: shape.Width, open: s.Open, shown: s.Open}
 	base := th.Resolve([]vocab.Group{s.Group})
-	var spans []textSpan
+	tspans := make([]text.Span, 0, len(s.Flow.Items)+1)
+	var objSpecs []objSpanSpec
 	var textBuf strings.Builder
-	u := 0
-	add := func(sg seg, sp textSpan, st present.Style, groups []vocab.Group) {
+	u, runePos := 0, 0
+	add := func(sg seg, content string, sp text.Span, st present.Style, groups []vocab.Group) {
 		sg.u0 = u
-		u += utf16Len(sp.Text)
+		u += utf16Len(content)
 		sg.u1 = u
 		if sg.groups == nil {
 			sg.groups = groups
@@ -547,9 +547,20 @@ func (lc *layoutCache) laySurface(index int, s present.Surface, p *present.Prese
 				sl.decos = append(sl.decos, decoSpec{rg: d.rg, groups: groups, hash: groupsHash(groups)})
 			}
 		}
+		if sp.ObjectWidth > 0 {
+			objSpecs = append(objSpecs, objSpanSpec{
+				cluster: runePos,
+				height:  sp.ObjectHeight,
+				descent: sp.ObjectDescent,
+			})
+		}
+		runePos += utf8.RuneCountInString(content)
+		if content != "" {
+			sp.End = runePos
+			tspans = append(tspans, sp)
+		}
 		sl.segs = append(sl.segs, sg)
-		spans = append(spans, sp)
-		textBuf.WriteString(sp.Text)
+		textBuf.WriteString(content)
 	}
 	// The composition stands where the caret at its stop is drawn: a
 	// ghost at its offset holding the stop, its edges included, holds it,
@@ -572,7 +583,7 @@ func (lc *layoutCache) laySurface(index int, s present.Surface, p *present.Prese
 		compGroups := append(slices.Clone(groups), vocab.GroupComposition)
 		cs := th.Resolve(compGroups)
 		start := u
-		add(seg{kind: segComposition, from: compAt, to: compAt}, span(comp.Text, cs, m), cs, compGroups)
+		add(seg{kind: segComposition, from: compAt, to: compAt}, comp.Text, textSpanFor(cs, m), cs, compGroups)
 		sl.marked = input.TextRange{Start: start, End: u}
 		sl.hasMarked = true
 		sl.compSel = start + utf16Len(comp.Text[:min(max(comp.Selected[1], 0), len(comp.Text))])
@@ -590,10 +601,9 @@ func (lc *layoutCache) laySurface(index int, s present.Surface, p *present.Prese
 		}
 		suggGroups := append(slices.Clone(groups), profile.GroupSuggestion)
 		ss := th.Resolve(suggGroups)
-		sp := span(suggText, ss, m)
-		face := sp
-		lay := shapeRichText(lc.textSystem, []textSpan{face}, text.Style{Family: face.Family, Size: face.Size, Weight: face.Weight, Italic: face.Italic}, table.TextShape{})
-		add(seg{kind: segSuggestion, from: suggAt, to: suggAt, text: suggText, segFace: &segFace{face: face, shaped: lay}}, sp, ss, suggGroups)
+		face := textStyleFor(ss, m)
+		lay := shapeSpan(lc.textSystem, suggText, face)
+		add(seg{kind: segSuggestion, from: suggAt, to: suggAt, text: suggText, segFace: &segFace{face: face, shaped: lay}}, suggText, textSpanFor(ss, m), ss, suggGroups)
 		sl.suggEnd = u
 		sl.hasSugg = true
 		suggAt = -1
@@ -607,25 +617,19 @@ func (lc *layoutCache) laySurface(index int, s present.Surface, p *present.Prese
 		// taking room, once the page can keep their stops visible.
 		// A line break in its spelling breaks the line, and each line
 		// of it is drawn where the line puts it.
-		sp := span(spelling, style, m)
 		first, rest, broken := strings.Cut(spelling, "\n")
-		face := span(first, style, m)
-		shapeLine := func(content string) *textLayout {
-			f := face
-			f.Text = content
-			return shapeRichText(lc.textSystem, []textSpan{f}, text.Style{Family: f.Family, Size: f.Size, Weight: f.Weight, Italic: f.Italic}, table.TextShape{})
-		}
-		sf := &segFace{face: face, shaped: shapeLine(first)}
+		face := textStyleFor(style, m)
+		sf := &segFace{face: face, shaped: shapeSpan(lc.textSystem, first, face)}
 		for at := u + utf16Len(first) + 1; broken; {
 			var line string
 			line, rest, broken = strings.Cut(rest, "\n")
 			if line != "" {
-				sf.lines = append(sf.lines, ghostLine{u: at, shaped: shapeLine(line)})
+				sf.lines = append(sf.lines, ghostLine{u: at, shaped: shapeSpan(lc.textSystem, line, face)})
 			}
 			at += utf16Len(line) + 1
 		}
 		add(seg{kind: segGhost, from: it.From, to: it.From, text: spelling, stopFrom: stopFrom, stops: stops,
-			segFace: sf}, sp, style, it.Groups)
+			segFace: sf}, spelling, textSpanFor(style, m), style, it.Groups)
 	}
 	// A segment per item, and one more where the composition or suggestion cuts one.
 	sl.segs = make([]seg, 0, len(s.Flow.Items)+1)
@@ -642,25 +646,27 @@ func (lc *layoutCache) laySurface(index int, s present.Surface, p *present.Prese
 			// the text before it.
 			if !compGhost && compAt >= it.From && compAt <= it.To {
 				cut := compAt - it.From
+				sp := textSpanFor(style, m)
 				if cut > 0 {
-					add(seg{kind: segText, from: it.From, to: compAt, text: it.Text[:cut]}, span(it.Text[:cut], style, m), style, it.Groups)
+					add(seg{kind: segText, from: it.From, to: compAt, text: it.Text[:cut]}, it.Text[:cut], sp, style, it.Groups)
 				}
 				addComp(it.Groups)
 				if cut < len(it.Text) {
-					add(seg{kind: segText, from: it.From + cut, to: it.To, text: it.Text[cut:]}, span(it.Text[cut:], style, m), style, it.Groups)
+					add(seg{kind: segText, from: it.From + cut, to: it.To, text: it.Text[cut:]}, it.Text[cut:], sp, style, it.Groups)
 				}
 				continue
 			}
 			if suggAt >= it.From && suggAt < it.To {
 				cut := suggAt - it.From
+				sp := textSpanFor(style, m)
 				if cut > 0 {
-					add(seg{kind: segText, from: it.From, to: suggAt, text: it.Text[:cut]}, span(it.Text[:cut], style, m), style, it.Groups)
+					add(seg{kind: segText, from: it.From, to: suggAt, text: it.Text[:cut]}, it.Text[:cut], sp, style, it.Groups)
 				}
 				addSugg(it.Groups)
-				add(seg{kind: segText, from: it.From + cut, to: it.To, text: it.Text[cut:]}, span(it.Text[cut:], style, m), style, it.Groups)
+				add(seg{kind: segText, from: it.From + cut, to: it.To, text: it.Text[cut:]}, it.Text[cut:], sp, style, it.Groups)
 				continue
 			}
-			add(seg{kind: segText, from: it.From, to: it.To, text: it.Text}, span(it.Text, style, m), style, it.Groups)
+			add(seg{kind: segText, from: it.From, to: it.To, text: it.Text}, it.Text, textSpanFor(style, m), style, it.Groups)
 		case present.BreakItem:
 			if !compGhost && compAt == it.From {
 				addComp(it.Groups)
@@ -668,7 +674,7 @@ func (lc *layoutCache) laySurface(index int, s present.Surface, p *present.Prese
 			if suggAt == it.From {
 				addSugg(it.Groups)
 			}
-			add(seg{kind: segBreak, from: it.From, to: it.To, text: "\n"}, span("\n", style, m), style, it.Groups)
+			add(seg{kind: segBreak, from: it.From, to: it.To, text: "\n"}, "\n", textSpanFor(style, m), style, it.Groups)
 		case present.GhostItem:
 			k := compStop - it.StopFrom
 			if !compGhost || compAt != it.From || k < 0 || k > it.StopTo-it.StopFrom {
@@ -686,8 +692,7 @@ func (lc *layoutCache) laySurface(index int, s present.Surface, p *present.Prese
 			}
 		case present.HintItem:
 			if n := len(sl.segs); n > 0 && sl.segs[n-1].kind == segGhost && strings.HasSuffix(sl.segs[n-1].text, "\n") {
-				face := span(string(it.Spelling), style, m)
-				shaped := shapeRichText(lc.textSystem, []textSpan{face}, text.Style{Family: face.Family, Size: face.Size, Weight: face.Weight, Italic: face.Italic}, table.TextShape{})
+				shaped := shapeSpan(lc.textSystem, string(it.Spelling), textStyleFor(style, m))
 				sl.hints = append(sl.hints, surfaceHint{u: sl.segs[n-1].u1 - 1, shaped: shaped, groups: it.Groups})
 			}
 		case present.BoxItem:
@@ -699,29 +704,25 @@ func (lc *layoutCache) laySurface(index int, s present.Surface, p *present.Prese
 			}
 			if k, ok := inlineKinds[it.Node.Kind()]; ok {
 				sg, sp := k.lay(lc, seg{kind: segBox, from: it.From, to: it.To, node: it.Node, card: it.Surface, open: cardOpen(p, it.Surface), inline: k}, style, m)
-				add(sg, sp, style, it.Groups)
+				add(sg, "\uFFFC", sp, style, it.Groups)
 				continue
 			}
 			src := boxText(it.Node)
 			faceGroups := append(slices.Clone(it.Groups), it.Face)
 			bs := th.Resolve(faceGroups)
-			face := span(src, bs, m)
-			lay := shapeRichText(lc.textSystem, []textSpan{face}, text.Style{Family: face.Family, Size: face.Size}, table.TextShape{})
+			face := textStyleFor(bs, m)
+			lay := shapeSpan(lc.textSystem, src, text.Style{Family: face.Family, Size: face.Size})
 			w, h := lay.Size()
-			sp := span("\uFFFC", style, m)
+			sp := textSpanFor(style, m)
 			sp.ObjectWidth, sp.ObjectHeight = max(w, m.Body*0.6)+boxPad*2, max(h*0.8, m.Body)
-			add(seg{kind: segBox, from: it.From, to: it.To, text: src, node: it.Node, card: it.Surface, open: cardOpen(p, it.Surface), segFace: &segFace{face: face, shaped: lay}, groups: faceGroups}, sp, style, it.Groups)
+			add(seg{kind: segBox, from: it.From, to: it.To, text: src, node: it.Node, card: it.Surface, open: cardOpen(p, it.Surface), segFace: &segFace{face: face, shaped: lay}, groups: faceGroups}, "\uFFFC", sp, style, it.Groups)
 		}
 	}
 	addComp([]vocab.Group{s.Group})
 	addSugg([]vocab.Group{s.Group})
 	sl.text = textBuf.String()
 	font := text.Style{Family: family(base.Font, m), Size: m.Body * base.Size, Weight: base.Weight, Italic: base.Italic, LineHeight: m.Spacing}
-	if len(spans) == 0 {
-		// An empty surface lays out a line of nothing, for the caret.
-		spans = []textSpan{span("", base, m)}
-	}
-	sl.layout = shapeRichText(lc.textSystem, spans, font, shape)
+	sl.layout = shapeRichText(lc.textSystem, sl.text, tspans, objSpecs, runePos, u, font, shape)
 	sl.fontSize = font.Size
 	_, sl.h = sl.layout.Size()
 	sl.h = max(sl.h, lineHeight(m, m.Body*base.Size))

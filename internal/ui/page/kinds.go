@@ -8,7 +8,6 @@ import (
 	"github.com/caelyreth/incipit/internal/editor/present"
 	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/ui/components"
-	"github.com/caelyreth/incipit/internal/ui/page/table"
 	"github.com/caelyreth/incipit/locales"
 	"ekesti.dev/etch/gfx/text"
 	"ekesti.dev/etch/ui"
@@ -70,6 +69,8 @@ type objectKind interface {
 	reveal(el *Element, pc place, now time.Time)
 	// revealRegion brings a region selection's head into view within u.
 	revealRegion(el *Element, u *unitLayout, region doc.Region, now time.Time)
+	// regionRect returns the bounds of region's head in page coordinates, for vertical reveal.
+	regionRect(u *unitLayout, region doc.Region) (text.Rect, bool)
 	// anchor is how far the place it holds under the pointer moved from
 	// was, drawn at wasY, to u, as the page is laid out again: the page
 	// scrolls by it, so the place stays put.
@@ -106,6 +107,7 @@ func (baseKind) canPan(*Element, *unitLayout, float32) bool                  { r
 func (baseKind) pan(*Element, *unitLayout, float32) bool                     { return false }
 func (baseKind) reveal(*Element, place, time.Time)                           {}
 func (baseKind) revealRegion(*Element, *unitLayout, doc.Region, time.Time) {}
+func (baseKind) regionRect(*unitLayout, doc.Region) (text.Rect, bool)      { return text.Rect{}, false }
 func (baseKind) anchor(*Element, *unitLayout, float32, *unitLayout) (float32, bool) {
 	return 0, false
 }
@@ -115,7 +117,7 @@ func (baseKind) margins() bool { return false }
 type inlineKind interface {
 	// lay completes the object's segment and gives the span its box
 	// takes in the line.
-	lay(lc *layoutCache, sg seg, style present.Style, m Metrics) (seg, textSpan)
+	lay(lc *layoutCache, sg seg, style present.Style, m Metrics) (seg, text.Span)
 	// paint draws the object in its box o.
 	paint(el *Element, p components.VectorPainter, sg seg, o text.Rect)
 	// step moves what it moves on to the paint's time, before the page is
@@ -232,22 +234,23 @@ func (mathKind) holds(u *unitLayout) int {
 // formulaKind draws an inline formula as its math, on the baseline.
 type formulaKind struct{}
 
-func (formulaKind) lay(lc *layoutCache, sg seg, style present.Style, m Metrics) (seg, textSpan) {
+func (formulaKind) lay(lc *layoutCache, sg seg, style present.Style, m Metrics) (seg, text.Span) {
 	ms := lc.typeset(sg.node.ID(), sg.node.Text(), profile.MathDialectOf(sg.node), false, m.Body*style.Size, 0)
-	sp := span("￼", style, m)
+	sp := textSpanFor(style, m)
 	sg.text, sg.math = sg.node.Text(), ms
-	sg.segFace = &segFace{face: span(locales.FormulaHint(), style, m)}
-	sg.face.Italic = true
+	face := textStyleFor(style, m)
+	face.Italic = true
+	sg.segFace = &segFace{hint: locales.FormulaHint(), face: face}
 	if ms.box != nil {
 		sp.ObjectWidth = ms.to - ms.from + mathPad*2
 		sp.ObjectHeight, sp.ObjectDescent = ms.ascent, ms.descent
 	} else {
 		// No math yet: the formula stands as its hint, shaped once here.
-		lay := shapeRichText(lc.textSystem, []textSpan{sg.face}, text.Style{Family: sg.face.Family, Size: sg.face.Size, Italic: true}, table.TextShape{})
+		lay := shapeSpan(lc.textSystem, sg.hint, face)
 		sg.shaped = lay
 		w, _ := lay.Size()
 		sp.ObjectWidth = w + mathPad*2
-		sp.ObjectHeight, sp.ObjectDescent = sg.face.Size*0.75, sg.face.Size*0.25
+		sp.ObjectHeight, sp.ObjectDescent = face.Size*0.75, face.Size*0.25
 	}
 	return sg, sp
 }

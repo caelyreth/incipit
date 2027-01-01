@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/caelyreth/incipit/internal/editor/doc"
-	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/ui/components"
 	"github.com/caelyreth/incipit/internal/ui/motion"
 	"ekesti.dev/etch/gfx/text"
@@ -258,19 +257,9 @@ func (el *Element) revealCaret(pl *pageLayout, now time.Time) {
 	var r text.Rect
 	var ok bool
 	sel := el.Editor.Selection()
-	if cr, isCells := profile.CellRangeOf(sel); isCells {
-		if u := pl.unitOf(cr.Table); u != nil && u.table != nil {
-			if cr.WholeColumns {
-				r, ok = text.Rect{Y: u.y + u.box.Y, H: u.box.H}, true
-			} else if rows, cols := len(u.table.Rows()), len(u.table.Columns()); rows > 0 && cols > 0 {
-				cc := profile.CellCoord{
-					Row:    max(0, min(cr.Head.Row, rows-1)),
-					Column: max(0, min(cr.Head.Column, cols-1)),
-				}
-				r = u.table.CellRect(cc)
-				r.Y += u.y
-				ok = true
-			}
+	if sel.Kind == doc.SelectRegion && sel.Region != nil {
+		if u := pl.unitOf(sel.Region.Owner()); u != nil && u.kind != nil {
+			r, ok = u.kind.regionRect(u, sel.Region)
 		}
 	} else {
 		r, ok = pl.caretBox(sel.Head, el.Editor.metrics)

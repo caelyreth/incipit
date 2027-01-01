@@ -351,10 +351,10 @@ func TestDragSelectionPastCodeBlockEdgeScrollsAcross(t *testing.T) {
 
 	u := code()
 	sc := el.codeScroll(u, false)
-	if sc == nil || sc.X <= 0 {
+	if sc == nil || sc.x <= 0 {
 		t.Fatalf("after paste, code scroll = %+v, want scrolled right", sc)
 	}
-	scrolledRight := sc.X
+	scrolledRight := sc.x
 	s := u.surfaces[0]
 	line2 := s.layout.Lines()[1]
 	yLine2 := el.Top + u.y + s.y + line2.Rect.Y + line2.Rect.H/2
@@ -366,12 +366,12 @@ func TestDragSelectionPastCodeBlockEdgeScrollsAcross(t *testing.T) {
 	tt.Frame()
 	for range 80 {
 		tt.Advance(20 * time.Millisecond)
-		if el.codeScroll(code(), false).X == 0 {
+		if el.codeScroll(code(), false).x == 0 {
 			break
 		}
 	}
 	tt.Advance(time.Second)
-	if got := el.codeScroll(code(), false).X; got != 0 {
+	if got := el.codeScroll(code(), false).x; got != 0 {
 		t.Fatalf("after dragging past left edge, code scroll = %v, want 0 (started at %v)", got, scrolledRight)
 	}
 	if tt.FramePending() {
@@ -384,7 +384,7 @@ func TestDragSelectionPastCodeBlockEdgeScrollsAcross(t *testing.T) {
 	for range 80 {
 		tt.Advance(20 * time.Millisecond)
 	}
-	if got := el.codeScroll(code(), false).X; got <= 0 {
+	if got := el.codeScroll(code(), false).x; got <= 0 {
 		t.Fatalf("after dragging past right edge, code scroll = %v, want > 0", got)
 	}
 	sendPointer(el, ui.EventPointerUp, 0, xPastRight, yLine2, 1, 0, tt.Now())
@@ -402,7 +402,7 @@ func TestDragOntoShorterLineRevealsHeadAcross(t *testing.T) {
 
 	u := code()
 	sc := el.codeScroll(u, false)
-	if sc == nil || sc.X <= 0 {
+	if sc == nil || sc.x <= 0 {
 		t.Fatalf("code scroll = %+v, want > 0", sc)
 	}
 	// Plain click near the end should not reveal horizontally (Glance stays put).
@@ -410,12 +410,12 @@ func TestDragOntoShorterLineRevealsHeadAcross(t *testing.T) {
 	ox, oy := u.origin(s)
 	rEnd := s.caretRect(s.u16Of(len(longLine)-5, 0))
 	clickX, clickY := el.column+ox+rEnd.X, el.Top+oy+rEnd.Y+rEnd.H/2
-	scrolledBeforeClick := sc.X
+	scrolledBeforeClick := sc.x
 	sendPointer(el, ui.EventPointerDown, 0, clickX, clickY, 1, 0, tt.Now())
 	sendPointer(el, ui.EventPointerUp, 0, clickX, clickY, 1, 0, tt.Now())
 	tt.Frame()
 	tt.Advance(time.Second)
-	if got := el.codeScroll(code(), false).X; got != scrolledBeforeClick {
+	if got := el.codeScroll(code(), false).x; got != scrolledBeforeClick {
 		t.Fatalf("plain click changed code scroll from %v to %v", scrolledBeforeClick, got)
 	}
 
@@ -430,7 +430,7 @@ func TestDragOntoShorterLineRevealsHeadAcross(t *testing.T) {
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
-	if got := el.codeScroll(code(), false).X; got != 0 {
+	if got := el.codeScroll(code(), false).x; got != 0 {
 		t.Fatalf("drag release onto off-screen fence left code scroll = %v, want 0", got)
 	}
 }
@@ -450,8 +450,8 @@ func TestCodeRevealAcrossUsesViewCoordinatesAndWholeSelectionPanelWidth(t *testi
 
 	// With scroll at 0 and caret inside u.view.W - 2*Body - margin, revealAcross
 	// must not trigger a premature scroll just because s.left was added.
-	sc.X = 0
-	sc.Glide.Cancel()
+	sc.x = 0
+	sc.glide.Cancel()
 	placeAcross(code, 0)
 	s := code.surfaces[0]
 	room := el.Editor.metrics.Body * 2
@@ -471,8 +471,8 @@ func TestCodeRevealAcrossUsesViewCoordinatesAndWholeSelectionPanelWidth(t *testi
 	pos.Offset = chosenOff
 	el.Editor.Do(vocab.Place{Stop: doc.CaretAt(pos)}, time.Unix(400, 0))
 	el.follow(el.relayout(), time.Unix(401, 0))
-	if sc.Glide.Moving() || sc.X != 0 {
-		t.Fatalf("revealAcross scrolled at offset %d inside view.W=%v: sc.X=%v moving=%v", chosenOff, code.view.W, sc.X, sc.Glide.Moving())
+	if sc.glide.Moving() || sc.x != 0 {
+		t.Fatalf("revealAcross scrolled at offset %d inside view.W=%v: sc.x=%v moving=%v", chosenOff, code.view.W, sc.x, sc.glide.Moving())
 	}
 }
 
@@ -495,7 +495,7 @@ func TestSelectionToolsFollowHorizontalScroll(t *testing.T) {
 		t.Fatalf("selection tools did not appear: %v", tt.Texts())
 	}
 	sc := el.codeScroll(code(), true)
-	sc.Glide.To(sc.X, max(0, sc.X-120), tt.Now())
+	sc.glide.To(sc.x, max(0, sc.x-120), tt.Now())
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()

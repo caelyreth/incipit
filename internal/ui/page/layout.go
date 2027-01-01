@@ -9,7 +9,6 @@ import (
 	"github.com/caelyreth/incipit/internal/editor/present"
 	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
-	"github.com/caelyreth/incipit/internal/ui/page/table"
 	"ekesti.dev/etch/gfx/text"
 	"ekesti.dev/etch/sys/input"
 	"ekesti.dev/etch/ui"
@@ -80,7 +79,8 @@ type seg struct {
 // segFace is how a box's or a ghost's text is drawn, as it was measured,
 // and shaped is it shaped.
 type segFace struct {
-	face   textSpan
+	hint   string
+	face   text.Style
 	shaped *textLayout
 	// lines are a ghost's further lines, where its spelling breaks the
 	// line, as a code block's fence stands on its own.
@@ -269,7 +269,7 @@ type unitLayout struct {
 	math   *mathLayout
 	figure *profile.Shape
 	crop   float32
-	table  *table.Layout
+	table  *tableLayout
 	view   text.Rect
 	// across is how far a text unit on a panel, as a code block, whose
 	// lines are not wrapped, runs past what its panel shows: as far as it
@@ -288,15 +288,27 @@ type unitLayout struct {
 // bottom is the unit's lowest extent as drawn.
 func (u *unitLayout) bottom() float32 { return u.y + u.shown }
 
-// TODO(paint): layout and paint are one layer here. Colours are baked into
-// shaped spans and decorations, and the key carries a theme id, so a theme or
-// accent change reshapes every unit. Separate paint from layout (§13.7).
+// compKey compares an active IME composition without string formatting.
+type compKey struct {
+	at       doc.Caret
+	text     string
+	selected [2]int
+	active   bool
+}
+
+// suggKey compares an inline prediction without string formatting.
+type suggKey struct {
+	at     doc.Pos
+	text   string
+	active bool
+}
+
 type layoutKey struct {
 	pres    *present.Presentation
 	metrics Metrics
 	theme   uintptr
-	comp    string
-	sugg    string
+	comp    compKey
+	sugg    suggKey
 	// in is what the page asks of an object's layout besides its
 	// presentation.
 	in objectIn
@@ -310,7 +322,7 @@ type objectIn struct {
 	// span is a figure's span, or -1.
 	span       int
 	picW, picH int
-	table      table.In
+	table      tableIn
 	// size is the size a text unit is laid out at, over the body, and gap
 	// the room above it, in gaps, as its text resizes; 0 where it stands at
 	// its own (sizes.go).

@@ -1,8 +1,11 @@
-package table
+package page
 
 import (
-	"github.com/caelyreth/incipit/internal/editor/profile"
 	"ekesti.dev/etch/gfx/text"
+	"github.com/caelyreth/incipit/internal/editor/doc"
+	"github.com/caelyreth/incipit/internal/editor/profile"
+	"github.com/caelyreth/incipit/internal/ui/components"
+	"github.com/caelyreth/incipit/internal/ui/motion"
 )
 
 // A table is its cells set out in a grid (profile.Grid): each cell one of
@@ -26,8 +29,53 @@ const (
 	readColumn  = 4
 )
 
-// Layout is a table's grid as it is laid out, in its unit.
-type Layout struct {
+// textShape configures wrapping and alignment when laying out a surface.
+type textShape struct {
+	Width        float32
+	NoBreakWords bool
+	Align        text.Align
+	Justify      bool
+	Balance      bool
+}
+
+// acrossScroll tracks a wide unit's horizontal scroll and elastic overscroll
+// (used by wide tables and overflowing code blocks).
+type acrossScroll struct {
+	x     float32
+	glide motion.Glide
+	axis  components.ScrollAxis
+}
+
+// canPan reports whether a scroll state bounded by [0, limit] can pan further in dir.
+func (s *acrossScroll) canPan(dir, limit float32) bool {
+	if limit <= 0 || dir == 0 {
+		return false
+	}
+	var cur float32
+	if s != nil {
+		cur = s.x
+	}
+	return dir < 0 && cur > 0 || dir > 0 && cur < limit
+}
+
+// pan shifts s directly by dx within [0, limit], stopping active wheel or glide
+// motion, and reports whether s.x changed.
+func (s *acrossScroll) pan(dx, limit float32) bool {
+	if s == nil || limit <= 0 || dx == 0 {
+		return false
+	}
+	next := max(0, min(s.x+dx, limit))
+	if next == s.x {
+		return false
+	}
+	s.glide.Cancel()
+	s.axis.Snap(next)
+	s.x = next
+	return true
+}
+
+// tableLayout is a table's grid as it is laid out, in its unit.
+type tableLayout struct {
 	// columns are each column's left edge from the grid's and widths their
 	// widths; rows are each row's top in the unit and heights theirs.
 	columns, widths, rows, heights []float32
@@ -44,7 +92,7 @@ type Layout struct {
 	// columnGap and apart the rooms it gave, in the unit, those across
 	// unscrolled: under the foot, between two rows, between two columns,
 	// and each that a carry opens, as in.apart has them.
-	in                       In
+	in                       tableIn
 	below, rowGap, columnGap text.Rect
 	apart                    [maxApart]text.Rect
 	// natural are each row's height as its text sets it, before the
@@ -62,19 +110,18 @@ type goneRoom struct {
 	alpha float32
 }
 
-// In is what the page asks of a table's layout while its controls
+// tableIn is what the page asks of a table's layout while its controls
 // show, each as far as it has come: the room an area opens under the foot
 // (below), between two rows before row, and between two columns before
 // column; the rooms a carry opens before a line; the lines coming in; and
-// a column's width as its border's Drag sets it. Its zero value asks
+// a column's width as its border's drag sets it. Its zero value asks
 // nothing.
-type In struct {
+type tableIn struct {
 	below               float32
 	row, column         int
 	rowRoom, columnRoom float32
 	apart               [maxApart]lineRoom
-	// lines are the lines on their way, rows then columns (table_motion.go);
-	// nil while they stand.
+	// lines are the lines on their way, rows then columns; nil while they stand.
 	lines *lineMotion
 	sized int
 	width float32
@@ -102,19 +149,19 @@ type lineGone struct {
 // keptLine is a line as it was last laid out: its table's unit then, and
 // its number there.
 type keptLine struct {
-	u     *Unit
+	u     *unitLayout
 	index int
 }
 
 // extentOf is how a line is drawn: as laid out, or as its motion has it.
-func (lm *lineMotion) ExtentOf(axis, i int) (float32, bool) {
+func (lm *lineMotion) extentOf(axis, i int) (float32, bool) {
 	if lm == nil || i >= len(lm.extent[axis]) || lm.extent[axis][i] < 0 {
 		return 0, false
 	}
 	return lm.extent[axis][i], true
 }
 
-func (lm *lineMotion) OffsetOf(axis, i int) float32 {
+func (lm *lineMotion) offsetOf(axis, i int) float32 {
 	if lm == nil || i >= len(lm.offset[axis]) {
 		return 0
 	}
@@ -147,7 +194,7 @@ type lineRoom struct {
 }
 
 // apartAt is the room the carry opens before line at.
-func (in In) ApartAt(rows bool, at int) float32 {
+func (in tableIn) apartAt(rows bool, at int) float32 {
 	room := float32(0)
 	for _, a := range in.apart {
 		if a.rows == rows && a.at == at {
@@ -158,30 +205,30 @@ func (in In) ApartAt(rows bool, at int) float32 {
 }
 
 // share is the share of its width a column is drawn at.
-func (in In) share(c int) float32 {
-	if e, ok := in.lines.ExtentOf(1, c); ok {
+func (in tableIn) share(c int) float32 {
+	if e, ok := in.lines.extentOf(1, c); ok {
 		return e
 	}
 	return 1
 }
 
-// CellRect returns a cell's box in its unit, as the grid is scrolled.
-func (t *Layout) CellRect(cc profile.CellCoord) text.Rect {
+// cellRect returns a cell's box in its unit, as the grid is scrolled.
+func (t *tableLayout) cellRect(cc profile.CellCoord) text.Rect {
 	return text.Rect{X: t.left - t.scroll + t.columns[cc.Column], Y: t.rows[cc.Row], W: t.widths[cc.Column], H: t.heights[cc.Row]}
 }
 
 // line is a row's box across what the table shows, or a column's down
 // it, in its unit, as the grid is scrolled.
-func (t *Layout) line(u *Unit, rows bool, i int) text.Rect {
+func (t *tableLayout) line(u *unitLayout, rows bool, i int) text.Rect {
 	if rows {
-		return text.Rect{X: u.Box.X, Y: t.rows[i], W: u.Box.W, H: t.heights[i]}
+		return text.Rect{X: u.box.X, Y: t.rows[i], W: u.box.W, H: t.heights[i]}
 	}
-	return text.Rect{X: t.left - t.scroll + t.columns[i], Y: u.Box.Y, W: t.widths[i], H: u.Box.H}
+	return text.Rect{X: t.left - t.scroll + t.columns[i], Y: u.box.Y, W: t.widths[i], H: u.box.H}
 }
 
 // rowAt and columnAt are the row and the column at a place across the
 // unit, -1 past the grid.
-func (t *Layout) rowAt(y float32) int {
+func (t *tableLayout) rowAt(y float32) int {
 	for r := range t.rows {
 		if top := t.rows[r]; y >= top && y < top+t.heights[r] {
 			return r
@@ -190,7 +237,7 @@ func (t *Layout) rowAt(y float32) int {
 	return -1
 }
 
-func (t *Layout) columnAt(x float32) int {
+func (t *tableLayout) columnAt(x float32) int {
 	for c := range t.columns {
 		if left := t.left - t.scroll + t.columns[c]; x >= left && x < left+t.widths[c] {
 			return c
@@ -199,39 +246,42 @@ func (t *Layout) columnAt(x float32) int {
 	return -1
 }
 
-// HoldsCell reports whether surface index i is one of the grid's cells.
-func (t *Layout) HoldsCell(i int) bool {
+// holdsCell reports whether surface index i is one of the grid's cells.
+func (t *tableLayout) holdsCell(i int) bool {
 	return t != nil && i < len(t.cells) && t.cells[i].Row >= 0
 }
 
-// Cell returns the cell coordinate for surface index i.
-func (t *Layout) Cell(i int) profile.CellCoord {
+// cell returns the cell coordinate for surface index i.
+func (t *tableLayout) cell(i int) profile.CellCoord {
 	if t == nil || i < 0 || i >= len(t.cells) {
 		return profile.CellCoord{Row: -1}
 	}
 	return t.cells[i]
 }
 
-func (t *Layout) Widths() []float32                   { return t.widths }
-func (t *Layout) Heights() []float32                  { return t.heights }
-func (t *Layout) Rows() []float32                     { return t.rows }
-func (t *Layout) Columns() []float32                  { return t.columns }
-func (t *Layout) Natural() []float32                  { return t.natural }
-func (t *Layout) Overflow() float32                   { return t.overflow }
-
-// Header reports whether the first row heads the others.
-func (t *Layout) Header() bool { return t.header }
-func (t *Layout) Scroll() float32                     { return t.scroll }
-func (t *Layout) ColumnGap() text.Rect                { return t.columnGap }
-func (t *Layout) In() In                              { return t.in }
-func (t *Layout) GoneCount(axis int) int              { return len(t.gone[axis]) }
-func (t *Layout) GoneRoom(axis, i int) (text.Rect, float32) {
-	return t.gone[axis][i].room, t.gone[axis][i].alpha
+// across is a room across the grid as it is scrolled.
+func (t *tableLayout) across(r text.Rect) text.Rect {
+	r.X -= t.scroll
+	return r
 }
 
-func (in In) Below() float32                             { return in.below }
-func (in In) Row() int                                   { return in.row }
-func (in In) RowRoom() float32                           { return in.rowRoom }
-func (in In) Column() int                                { return in.column }
-func (in In) ColumnRoom() float32                        { return in.columnRoom }
-func (in In) Lines() *lineMotion                         { return in.lines }
+// tableKind lays out, paints, animates, and handles pointer controls for tables.
+type tableKind struct{ baseKind }
+
+func (tableKind) margins() bool { return true }
+
+// tableScroll returns a table's horizontal scroll state, creating it when create is true.
+func (el *Element) tableScroll(id doc.ID, create bool) *acrossScroll {
+	if !create {
+		return recalled[acrossScroll](el, id, "scroll")
+	}
+	return memo(el, id, "scroll", func() *acrossScroll { return &acrossScroll{} })
+}
+
+// tableStateOf returns a table's control/flow state, creating it when create is true.
+func (el *Element) tableStateOf(id doc.ID, create bool) *tableState {
+	if !create {
+		return recalled[tableState](el, id, "table")
+	}
+	return memo(el, id, "table", func() *tableState { return &tableState{row: -1, column: -1} })
+}

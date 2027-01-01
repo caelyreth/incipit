@@ -1,12 +1,10 @@
 package page
 
 import (
-	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/caelyreth/incipit/internal/ui/components"
-	"github.com/caelyreth/incipit/internal/ui/page/table"
 	"ekesti.dev/etch/gfx/geom"
 	"ekesti.dev/etch/gfx/svg"
 	"ekesti.dev/etch/gfx/text"
@@ -81,19 +79,6 @@ func strokePolyline(p components.VectorPainter, pts [][2]float32, width float32,
 	p.StrokePath(svg.WrapPath(pb.Commands()), svg.StrokeStyle{Width: width}, col)
 }
 
-// textSpan is a span input to shapeRichText.
-type textSpan struct {
-	Text          string
-	Family        string
-	Size          float32
-	Weight        int
-	Italic        bool
-	Strikethrough bool
-	ObjectWidth   float32
-	ObjectHeight  float32
-	ObjectDescent float32
-}
-
 // textLine represents a shaped line with UTF-16 line Start/End offsets and Rect.
 type textLine struct {
 	Rect     text.Rect
@@ -132,53 +117,17 @@ type textLayout struct {
 	objects  []textObject
 }
 
-func shapeRichText(sys *text.System, spans []textSpan, base text.Style, shape table.TextShape) *textLayout {
+// shapeSpan shapes a single uniform text run directly without a span slice.
+func shapeSpan(sys *text.System, content string, style text.Style) *textLayout {
+	return shapeRichText(sys, content, nil, nil, utf8.RuneCountInString(content), utf16Len(content), style, textShape{})
+}
+
+func shapeRichText(sys *text.System, raw string, tspans []text.Span, objSpecs []objSpanSpec, runeLen, u16Len int, base text.Style, shape textShape) *textLayout {
 	if sys == nil {
 		sys = text.Shared()
 	}
-	var sb strings.Builder
-	totalBytes := 0
-	for i := range spans {
-		totalBytes += len(spans[i].Text)
-	}
-	sb.Grow(totalBytes)
-
-	tspans := make([]text.Span, 0, len(spans))
-	var objSpecs []objSpanSpec
-	runePos := 0
-	u16Pos := 0
-	for _, sp := range spans {
-		rc := utf8.RuneCountInString(sp.Text)
-		uc := utf16Len(sp.Text)
-		sb.WriteString(sp.Text)
-		if sp.ObjectWidth > 0 {
-			objSpecs = append(objSpecs, objSpanSpec{
-				cluster: runePos,
-				height:  sp.ObjectHeight,
-				descent: sp.ObjectDescent,
-			})
-		}
-		runePos += rc
-		u16Pos += uc
-		if sp.Text != "" || len(spans) == 1 {
-			fs := text.StyleNormal
-			if sp.Italic {
-				fs = text.StyleItalic
-			}
-			tspans = append(tspans, text.Span{
-				End:           runePos,
-				Family:        sp.Family,
-				Size:          sp.Size,
-				Weight:        sp.Weight,
-				FontStyle:     fs,
-				ObjectWidth:   sp.ObjectWidth,
-				ObjectHeight:  sp.ObjectHeight,
-				ObjectDescent: sp.ObjectDescent,
-			})
-		}
-	}
 	params := text.Params{
-		Text:         sb.String(),
+		Text:         raw,
 		Style:        base,
 		Width:        shape.Width,
 		NoWrap:       shape.Width <= 0,
@@ -188,24 +137,23 @@ func shapeRichText(sys *text.System, spans []textSpan, base text.Style, shape ta
 		Justify:      shape.Justify,
 		Balance:      shape.Balance,
 	}
-	if len(tspans) > 0 && runePos > 0 {
+	if len(tspans) > 0 && runeLen > 0 {
 		params.Spans = tspans
 	}
 	laid := sys.Layout(params)
-	tl := &textLayout{
+	return &textLayout{
 		sys:      sys,
 		params:   params,
-		raw:      params.Text,
+		raw:      raw,
 		spans:    tspans,
 		objSpecs: objSpecs,
-		u16Len:   u16Pos,
-		runeLen:  runePos,
-		isBMP:    u16Pos == runePos,
+		u16Len:   u16Len,
+		runeLen:  runeLen,
+		isBMP:    u16Len == runeLen,
 		w:        laid.Width,
 		h:        laid.Height,
 		laid:     laid,
 	}
-	return tl
 }
 
 func (tl *textLayout) ensure() *text.Layout {

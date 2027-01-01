@@ -60,7 +60,7 @@ func cellOf(t *testing.T, el *Element, c doc.Caret) profile.CellCoord {
 func moveTo(t *testing.T, el *Element, u *unitLayout, cc profile.CellCoord) {
 	t.Helper()
 	for i, s := range u.surfaces {
-		if u.table.Cell(i) == cc {
+		if u.table.cell(i) == cc {
 			el.Editor.Do(vocab.Place{Stop: s.stops[0].caret()}, time.Unix(5000, 0))
 			el.relayout()
 			return
@@ -112,7 +112,7 @@ func TestClicksInACellsRoomLandInIt(t *testing.T) {
 	el, table := tablePage(t, 2, 2, "a", "b", "c", "d")
 	u := table()
 	t1 := u.table
-	cell := t1.CellRect(profile.CellCoord{Row: 1, Column: 1})
+	cell := t1.cellRect(profile.CellCoord{Row: 1, Column: 1})
 	// The cell's corner, in its padding.
 	h, ok := el.Editor.layout.hit(u.x+cell.X+2, u.y+cell.Y+2)
 	c := h.Stop
@@ -135,11 +135,11 @@ func TestColumnsTakeTheirRoom(t *testing.T) {
 	m := newElement(t).Editor.metrics
 	el, table := tablePage(t, 1, 2, "a", "b")
 	u := table()
-	if w := u.table.Widths()[0] + u.table.Widths()[1]; w != float32(int(m.Width+0.5)) && w != m.Width {
+	if w := u.table.widths[0] + u.table.widths[1]; w != float32(int(m.Width+0.5)) && w != m.Width {
 		t.Fatalf("a short table is %v wide, want the column's %v", w, m.Width)
 	}
-	if u.table.Overflow() != 0 || u.box.X != 0 {
-		t.Fatalf("a short table scrolls %v from %v", u.table.Overflow(), u.box.X)
+	if u.table.overflow != 0 || u.box.X != 0 {
+		t.Fatalf("a short table scrolls %v from %v", u.table.overflow, u.box.X)
 	}
 	_ = el
 	var cells []string
@@ -149,13 +149,13 @@ func TestColumnsTakeTheirRoom(t *testing.T) {
 	el, table = tablePage(t, 1, 10, cells...)
 	u = table()
 	m = el.Editor.metrics
-	if u.table.Overflow() <= 0 {
+	if u.table.overflow <= 0 {
 		t.Fatal("a table wider than the margins does not scroll")
 	}
 	if u.box.X != -m.Reach || u.box.W != m.Width+2*m.Reach {
 		t.Fatalf("a scrolling table shows %v, want the margins' reach %v", u.box, m.Reach)
 	}
-	for i, w := range u.table.Widths() {
+	for i, w := range u.table.widths {
 		if s := u.surfaces[i]; len(s.layout.Lines()) != 1 {
 			t.Fatalf("column %d (%v wide) breaks its word", i, w)
 		}
@@ -176,7 +176,7 @@ func TestAWideTableScrollsAcross(t *testing.T) {
 	el.follow(el.relayout(), time.Unix(6000, 0))
 	el.paintNow, el.animate = time.Unix(7000, 0), false
 	el.settle(el.Editor.layout, true)
-	if s := table().table.Scroll(); s <= 0 {
+	if s := table().table.scroll; s <= 0 {
 		t.Fatalf("the last cell is not revealed: scroll %v", s)
 	}
 	moveTo(t, el, u, profile.CellCoord{Column: 0})
@@ -184,13 +184,13 @@ func TestAWideTableScrollsAcross(t *testing.T) {
 	el.follow(el.relayout(), time.Unix(8000, 0))
 	el.paintNow, el.animate = time.Unix(9000, 0), false
 	el.settle(el.Editor.layout, true)
-	if s := table().table.Scroll(); s != 0 {
+	if s := table().table.scroll; s != 0 {
 		t.Fatalf("the first cell is not revealed: scroll %v", s)
 	}
 	u = table()
 	cellX := u.surfaces[0].x
 	sendScroll(el, el.column+u.box.X+20, el.Top+u.y+10, 150, 0, true, time.Unix(9100, 0))
-	if s := table().table.Scroll(); s != 150 {
+	if s := table().table.scroll; s != 150 {
 		t.Fatalf("a sideways scroll moved the table to %v", s)
 	}
 	// Its cells' text moves with it, not the grid alone.
@@ -230,7 +230,7 @@ func TestACellRangeFillsItsCells(t *testing.T) {
 		t.Fatalf("a range over two cells paints %v", boxes)
 	}
 	for i, cc := range []profile.CellCoord{{Row: 1, Column: 0}, {Row: 1, Column: 1}} {
-		want := outset(u.table.CellRect(cc), -decoPad, -decoPad/2)
+		want := outset(u.table.cellRect(cc), -decoPad, -decoPad/2)
 		want.X += u.x
 		want.Y += u.y
 		if boxes[i] != want {
@@ -252,7 +252,7 @@ func TestWideTableKeyboardCellSelectionRevealsHeadColumn(t *testing.T) {
 	tt.Advance(time.Second)
 	tt.Frame()
 
-	initial := tbl().table.Scroll()
+	initial := tbl().table.scroll
 	if initial <= 0 {
 		t.Fatalf("initial table scroll = %v, want > 0", initial)
 	}
@@ -269,10 +269,10 @@ func TestWideTableKeyboardCellSelectionRevealsHeadColumn(t *testing.T) {
 		t.Fatalf("after Shift+Left across cells, sel = %+v", sel)
 	}
 	u := tbl()
-	if after := u.table.Scroll(); after >= initial {
+	if after := u.table.scroll; after >= initial {
 		t.Fatalf("table scroll did not reveal leftward head cell: before=%v after=%v", initial, after)
 	}
-	headRect := u.table.CellRect(cr.Head)
+	headRect := u.table.cellRect(cr.Head)
 	if headRect.X < u.box.X || headRect.X+headRect.W > u.box.X+u.box.W {
 		t.Fatalf("head column rect %v outside table view %v", headRect, u.box)
 	}
@@ -292,7 +292,7 @@ func TestWideTableDragSelectionPastEdgeScrollsAcross(t *testing.T) {
 	tt.Frame()
 
 	u := tbl()
-	initial := u.table.Scroll()
+	initial := u.table.scroll
 	if initial <= 0 {
 		t.Fatalf("initial table scroll = %v, want > 0", initial)
 	}
@@ -312,7 +312,7 @@ func TestWideTableDragSelectionPastEdgeScrollsAcross(t *testing.T) {
 	tt.Frame()
 
 	u = tbl()
-	if after := u.table.Scroll(); after >= initial {
+	if after := u.table.scroll; after >= initial {
 		t.Fatalf("table scroll after dragging past left edge = %v, want < %v", after, initial)
 	}
 	if cr, ok := profile.CellRangeOf(el.Editor.Selection()); !ok || cr.Head.Column >= cr.Anchor.Column {
@@ -333,7 +333,7 @@ func TestInlineFormulaInTableCellOpensCardAndReopensOnClick(t *testing.T) {
 	for i, s := range u.surfaces {
 		if s.card {
 			card = s
-		} else if u.table.Cell(i) == (profile.CellCoord{Row: 1, Column: 1}) {
+		} else if u.table.cell(i) == (profile.CellCoord{Row: 1, Column: 1}) {
 			owner = s
 		}
 	}
@@ -361,7 +361,7 @@ func TestInlineFormulaInTableCellOpensCardAndReopensOnClick(t *testing.T) {
 	for i, s := range u.surfaces {
 		if s.card {
 			card = s
-		} else if u.table.Cell(i) == (profile.CellCoord{Row: 1, Column: 1}) {
+		} else if u.table.cell(i) == (profile.CellCoord{Row: 1, Column: 1}) {
 			owner = s
 		}
 	}
