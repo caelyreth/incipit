@@ -13,6 +13,7 @@ const (
 	OriginAgent
 	OriginHistory
 	OriginTimer
+	OriginExternal
 )
 
 // Phase is the stage of a transaction that produced a change: the

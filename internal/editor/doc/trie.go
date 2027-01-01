@@ -12,87 +12,88 @@ type entry struct {
 	root bool
 }
 
-// trie is a persistent hash array mapped trie from node id to entry. Ids
-// are random, so their bits are the hash. Every change copies one path.
-type trie struct {
+// trie is a persistent hash array mapped trie from node id to V. Ids are
+// random, so their bits are the hash. Every change copies one path.
+type trie[V any] struct {
 	bitmap uint32
-	slots  []trieSlot
+	slots  []trieSlot[V]
 	size   int
 }
 
-type trieSlot struct {
-	sub   *trie
+type trieSlot[V any] struct {
+	sub   *trie[V]
 	key   ID
-	value entry
+	value V
 	leaf  bool
 }
 
 const trieBits = 5
 
-func (t *trie) Len() int {
+func (t *trie[V]) Len() int {
 	if t == nil {
 		return 0
 	}
 	return t.size
 }
 
-func (t *trie) get(key ID) (entry, bool) {
+func (t *trie[V]) get(key ID) (V, bool) {
+	var zero V
 	for shift := uint(0); t != nil; shift += trieBits {
 		bit := uint32(1) << ((uint64(key) >> shift) & 31)
 		if t.bitmap&bit == 0 {
-			return entry{}, false
+			return zero, false
 		}
 		s := t.slots[bits.OnesCount32(t.bitmap&(bit-1))]
 		if s.leaf {
 			if s.key == key {
 				return s.value, true
 			}
-			return entry{}, false
+			return zero, false
 		}
 		t = s.sub
 		if shift > 64 {
 			break
 		}
 	}
-	return entry{}, false
+	return zero, false
 }
 
-func (t *trie) set(key ID, value entry) *trie {
+func (t *trie[V]) set(key ID, value V) *trie[V] {
 	out, _ := t.setAt(key, value, 0)
 	return out
 }
 
-func (t *trie) setAt(key ID, value entry, shift uint) (*trie, bool) {
+func (t *trie[V]) setAt(key ID, value V, shift uint) (*trie[V], bool) {
 	if t == nil {
-		t = &trie{}
+		t = &trie[V]{}
 	}
 	bit := uint32(1) << ((uint64(key) >> shift) & 31)
 	i := bits.OnesCount32(t.bitmap & (bit - 1))
-	c := &trie{bitmap: t.bitmap, size: t.size}
+	c := &trie[V]{bitmap: t.bitmap, size: t.size}
 	if t.bitmap&bit == 0 {
 		c.bitmap |= bit
-		c.slots = make([]trieSlot, 0, len(t.slots)+1)
+		c.slots = make([]trieSlot[V], 0, len(t.slots)+1)
 		c.slots = append(c.slots, t.slots[:i]...)
-		c.slots = append(c.slots, trieSlot{key: key, value: value, leaf: true})
+		c.slots = append(c.slots, trieSlot[V]{key: key, value: value, leaf: true})
 		c.slots = append(c.slots, t.slots[i:]...)
 		c.size++
 		return c, true
 	}
-	c.slots = append([]trieSlot(nil), t.slots...)
+	c.slots = append([]trieSlot[V](nil), t.slots...)
 	s := t.slots[i]
 	switch {
 	case s.leaf && s.key == key:
 		c.slots[i].value = value
 		return c, false
 	case s.leaf:
-		sub := (&trie{}).setLeaf(s.key, s.value, shift+trieBits)
+		sub, _ := (&trie[V]{}).setAt(s.key, s.value, shift+trieBits)
 		sub, _ = sub.setAt(key, value, shift+trieBits)
-		c.slots[i] = trieSlot{sub: sub}
+		c.slots[i] = trieSlot[V]{sub: sub}
 		c.size++
 		return c, true
 	default:
 		sub, added := s.sub.setAt(key, value, shift+trieBits)
-		c.slots[i] = trieSlot{sub: sub}
+		c.slots[i] = trieSlot[V]{sub: sub}
 		if added {
 			c.size++
 		}
@@ -100,17 +101,12 @@ func (t *trie) setAt(key ID, value entry, shift uint) (*trie, bool) {
 	}
 }
 
-func (t *trie) setLeaf(key ID, value entry, shift uint) *trie {
-	out, _ := t.setAt(key, value, shift)
-	return out
-}
-
-func (t *trie) delete(key ID) *trie {
+func (t *trie[V]) delete(key ID) *trie[V] {
 	out, _ := t.deleteAt(key, 0)
 	return out
 }
 
-func (t *trie) deleteAt(key ID, shift uint) (*trie, bool) {
+func (t *trie[V]) deleteAt(key ID, shift uint) (*trie[V], bool) {
 	if t == nil {
 		return nil, false
 	}
@@ -124,8 +120,11 @@ func (t *trie) deleteAt(key ID, shift uint) (*trie, bool) {
 		if s.key != key {
 			return t, false
 		}
-		c := &trie{bitmap: t.bitmap &^ bit, size: t.size - 1}
-		c.slots = make([]trieSlot, 0, len(t.slots)-1)
+		c := &trie[V]{bitmap: t.bitmap &^ bit, size: t.size - 1}
+		if c.size == 0 {
+			return nil, true
+		}
+		c.slots = make([]trieSlot[V], 0, len(t.slots)-1)
 		c.slots = append(c.slots, t.slots[:i]...)
 		c.slots = append(c.slots, t.slots[i+1:]...)
 		return c, true
@@ -134,15 +133,18 @@ func (t *trie) deleteAt(key ID, shift uint) (*trie, bool) {
 	if !removed {
 		return t, false
 	}
-	c := &trie{bitmap: t.bitmap, size: t.size - 1, slots: append([]trieSlot(nil), t.slots...)}
+	c := &trie[V]{bitmap: t.bitmap, size: t.size - 1, slots: append([]trieSlot[V](nil), t.slots...)}
 	switch {
-	case sub.size == 0:
+	case sub == nil || sub.size == 0:
 		c.bitmap &^= bit
+		if c.size == 0 {
+			return nil, true
+		}
 		c.slots = append(c.slots[:i], c.slots[i+1:]...)
 	case sub.size == 1 && len(sub.slots) == 1 && sub.slots[0].leaf:
 		c.slots[i] = sub.slots[0]
 	default:
-		c.slots[i] = trieSlot{sub: sub}
+		c.slots[i] = trieSlot[V]{sub: sub}
 	}
 	return c, true
 }

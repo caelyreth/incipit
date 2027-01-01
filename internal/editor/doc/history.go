@@ -125,10 +125,11 @@ func (h *History) clone() *History {
 
 // Actor is who an origin class acts for: undo reverts the requesting
 // actor's newest entry, so the user's typing, pastes and commands undo
-// together while an agent's edits stay its own.
+// together while an agent's edits and external disk reloads stay their own.
 func (c OriginClass) Actor() OriginClass {
-	if c == OriginAgent {
-		return OriginAgent
+	switch c {
+	case OriginAgent, OriginExternal:
+		return c
 	}
 	return OriginCommand
 }
@@ -257,8 +258,10 @@ func (h *History) after(e *Entry) []*Entry {
 
 // undoStep is a step's inverse, and the steps its entry made after it.
 type undoStep struct {
-	ops   []Op
-	after Steps
+	ops      []Op
+	after    Steps
+	provUndo []provChange
+	provFile *SourceFile
 }
 
 // invert returns the inverse of layers, newest step first, and the steps
@@ -274,7 +277,7 @@ func invert(layers []Layer, later []*Entry) ([]undoStep, Steps) {
 	}
 	undo := make([]undoStep, 0, len(steps))
 	for i := len(steps) - 1; i >= 0; i-- {
-		undo = append(undo, undoStep{ops: steps[i].inverse, after: steps[i+1:]})
+		undo = append(undo, undoStep{ops: steps[i].inverse, after: steps[i+1:], provUndo: steps[i].provUndo, provFile: steps[i].provFile})
 	}
 	return undo, over
 }
@@ -301,6 +304,13 @@ func (p *Plan) Apply(tx *Tx) error {
 			}
 			if err := tx.Apply(op); err != nil {
 				return err
+			}
+		}
+		if len(p.over) == 0 && len(u.provUndo) > 0 && u.provFile == tx.file && (tx.file != nil || tx.prov != nil) && len(tx.steps) > applied {
+			if rev := tx.applyProvChanges(u.provUndo); len(rev) > 0 {
+				last := tx.steps[len(tx.steps)-1]
+				last.provUndo = append(last.provUndo, rev...)
+				last.provFile = tx.file
 			}
 		}
 	}

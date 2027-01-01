@@ -378,7 +378,7 @@ func TestOrderKeysStayBetween(t *testing.T) {
 
 func TestTrieHoldsManyIds(t *testing.T) {
 	t.Parallel()
-	var tr *trie
+	var tr *trie[entry]
 	r := rand.New(rand.NewSource(2))
 	ids := make([]ID, 5000)
 	for i := range ids {

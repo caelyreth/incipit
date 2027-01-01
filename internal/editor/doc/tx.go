@@ -13,10 +13,12 @@ type Tx struct {
 	base   *Snapshot
 	schema *Schema
 	marks  *Interner
-	root   *Node
-	index  *trie
-	seed   uint64
-	shape  *Shape
+	root  *Node
+	index *trie[entry]
+	seed  uint64
+	shape *Shape
+	prov  *trie[Provenance]
+	file  *SourceFile
 	// serial tells the chunks of large slots this transaction made, which
 	// it may change in place.
 	serial uint64
@@ -37,6 +39,7 @@ var _ Reader = (*Tx)(nil)
 func (s *Snapshot) Begin(origin Origin) *Tx {
 	return &Tx{
 		base: s, schema: s.schema, marks: s.marks, root: s.root, index: s.index, seed: s.seed, shape: s.shape,
+		prov: s.prov, file: s.file,
 		fresh: map[*Node]bool{}, touched: map[ID]bool{}, slots: map[SlotRef]bool{},
 		origin: origin, serial: txSerial.Add(1),
 	}
@@ -109,6 +112,9 @@ func (tx *Tx) Apply(op Op) error {
 	step, err := op.apply(tx)
 	if err != nil {
 		return fmt.Errorf("doc: %s: %w", op, err)
+	}
+	if tx.prov != nil {
+		tx.dirtyProvenance(step)
 	}
 	// Journal ranges stand in the document at the end of the transaction,
 	// not in the intermediate state where a step made them. Observers and
@@ -209,7 +215,7 @@ func (tx *Tx) Commit() (*Snapshot, error) {
 		}
 	}
 	tx.fresh = nil
-	return &Snapshot{schema: tx.schema, marks: tx.marks, root: tx.root, index: tx.index, seed: tx.seed, shape: tx.shape}, nil
+	return &Snapshot{schema: tx.schema, marks: tx.marks, root: tx.root, index: tx.index, seed: tx.seed, shape: tx.shape, prov: tx.prov, file: tx.file}, nil
 }
 
 // errors operations report.

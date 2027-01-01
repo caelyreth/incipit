@@ -38,11 +38,14 @@ type Snapshot struct {
 	schema *Schema
 	marks  *Interner
 	root   *Node
-	index  *trie
+	index  *trie[entry]
 	// seed drives node id generation, so a replay allocates the same ids.
 	seed uint64
 	// shape is the block structure's (Reader.Shape).
 	shape *Shape
+	// prov and file carry detached Model C+ file provenance (nil when unused).
+	prov *trie[Provenance]
+	file *SourceFile
 }
 
 var _ Reader = (*Snapshot)(nil)
@@ -57,7 +60,7 @@ func NewSnapshot(schema *Schema, marks *Interner, root *Node, seed uint64) (*Sna
 		return nil, fmt.Errorf("%w: the root is not a %s", ErrInvalid, schema.KindName(schema.Root()))
 	}
 	s := &Snapshot{schema: schema, marks: marks, root: root, seed: seed, shape: newShape()}
-	var index *trie
+	var index *trie[entry]
 	var err error
 	var visit func(n *Node, parent ID, slot int, isRoot bool)
 	visit = func(n *Node, parent ID, slot int, isRoot bool) {
