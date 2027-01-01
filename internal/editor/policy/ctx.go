@@ -2,7 +2,6 @@ package policy
 
 import (
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/caelyreth/incipit/internal/editor/doc"
@@ -181,14 +180,29 @@ func (c *Ctx) Inline(ref doc.SlotRef) (*doc.Inline, bool) {
 	return n.Slot(ref.Slot).Content(), true
 }
 
-func buildUnit(prog *Program, r doc.Reader, view *View, ref doc.SlotRef, policy string) (*Unit, bool) {
+func buildUnit(prog *Program, store *Store, r doc.Reader, view *View, ref doc.SlotRef, policy string) (*Unit, bool) {
 	n, ok := r.Node(ref.Node)
 	if !ok || ref.Slot >= n.NumSlots() || !n.Slot(ref.Slot).IsInline() {
 		return nil, false
 	}
 	spec, _ := vocab.SlotSpec(r, ref)
 	content := n.Slot(ref.Slot).Content()
-	u := &Unit{Slot: ref, Owner: n, Spec: spec, Content: content, From: 0, To: content.Len(), Line: -1}
+	u := &Unit{
+		Slot:    ref,
+		Owner:   n,
+		Spec:    spec,
+		Content: content,
+		From:    0,
+		To:      content.Len(),
+		Line:    -1,
+		store:   store,
+		schema:  r.Schema(),
+	}
+	if snap, isSnap := r.(*doc.Snapshot); isSnap {
+		if prov, has := snap.Provenance(ref.Node); has {
+			u.provStyle = prov.Style
+		}
+	}
 	ids := doc.Ancestors(r, ref.Node)
 	for i := len(ids) - 1; i >= 0; i-- {
 		if a, ok := r.Node(ids[i]); ok {
@@ -211,16 +225,17 @@ func buildUnit(prog *Program, r doc.Reader, view *View, ref doc.SlotRef, policy 
 // them. A presentation keyed by it is rebuilt whenever a fact of its
 // slots could change (§13.1). It is kept while the block's units are
 // (held).
-func (p *Program) FactContext(store *Store, r doc.Reader, view *View, block *doc.Node) string {
+func (p *Program) FactContext(store *Store, r doc.Reader, view *View, block *doc.Node) FactContextKey {
+	localCtx := localContext(p, r, block)
 	notes := notesIn(r, block, view)
 	store.mu.Lock()
-	h := store.held(p, r, block, notes)
+	h := store.held(p, r, block, localCtx, notes)
 	c, ok := h.context, h.contexted
 	store.mu.Unlock()
 	if ok {
 		return c
 	}
-	var b strings.Builder
+	hh := newHasher128()
 	read := func(n *doc.Node) {
 		ref, ok := vocab.FirstTextSlot(n)
 		if !ok || ref.Node != n.ID() {
@@ -235,8 +250,7 @@ func (p *Program) FactContext(store *Store, r doc.Reader, view *View, block *doc
 		store.mu.Unlock()
 		for i := range p.analyzing {
 			if c, ok := store.context(p, r, view, sl, i); ok {
-				b.WriteString(c)
-				b.WriteByte('|')
+				hh.writeHash(c)
 			}
 		}
 	}
@@ -251,7 +265,7 @@ func (p *Program) FactContext(store *Store, r doc.Reader, view *View, block *doc
 			})
 		}
 	}
-	c = b.String()
+	c = hh.sum()
 	store.mu.Lock()
 	h.context, h.contexted = c, true
 	store.mu.Unlock()

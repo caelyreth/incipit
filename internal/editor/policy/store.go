@@ -2,9 +2,7 @@ package policy
 
 import (
 	"cmp"
-	"fmt"
 	"slices"
-	"strings"
 	"sync"
 
 	"github.com/caelyreth/incipit/internal/editor/doc"
@@ -34,6 +32,9 @@ type Store struct {
 	summaries map[summaryKey]*summaryEntry
 	// segments: per slot content and program, the segment boundaries.
 	segments map[segmentKey]*segmentEntry
+	// lineSlices: annotation-independent LineSlice cache keyed strictly on
+	// (line content hash, literal flag, provenance style).
+	lineSlices map[lineSliceKey]*lineSliceEntry
 	// blocks: per block, the units of its own inline slots and what they
 	// were built from (held).
 	blocks map[doc.ID]*held
@@ -42,13 +43,14 @@ type Store struct {
 // NewStore returns an empty store.
 func NewStore() *Store {
 	return &Store{
-		slots:     map[slotKey]*slotFacts{},
-		lines:     map[lineKey]*lineFacts{},
-		lineSlots: map[slotKey]*slotFacts{},
-		kinds:     map[kindKey]*kindFacts{},
-		summaries: map[summaryKey]*summaryEntry{},
-		segments:  map[segmentKey]*segmentEntry{},
-		blocks:    map[doc.ID]*held{},
+		slots:      map[slotKey]*slotFacts{},
+		lines:      map[lineKey]*lineFacts{},
+		lineSlots:  map[slotKey]*slotFacts{},
+		kinds:      map[kindKey]*kindFacts{},
+		summaries:  map[summaryKey]*summaryEntry{},
+		segments:   map[segmentKey]*segmentEntry{},
+		lineSlices: map[lineSliceKey]*lineSliceEntry{},
+		blocks:     map[doc.ID]*held{},
 	}
 }
 
@@ -65,7 +67,7 @@ type checkpoint struct {
 
 type slotFacts struct {
 	content *doc.Inline
-	context string
+	context hash128
 	facts   []Fact
 	// emitted is the scanner's facts in emission order, which checkpoints
 	// count into.
@@ -76,8 +78,20 @@ type slotFacts struct {
 
 type lineKey struct {
 	config  string
-	context string
-	line    string
+	chunker string
+	context hash128
+	line    hash128
+}
+
+type lineSliceKey struct {
+	line        hash128
+	literalSlot bool
+	provStyle   doc.StyleToken
+}
+
+type lineSliceEntry struct {
+	slice vocab.LineSlice
+	gen   uint64
 }
 
 // kindKey is one kind's share of an analyzer's facts, the slice the store
@@ -169,48 +183,67 @@ func (s *Store) Sweep(keep uint64) {
 			delete(s.segments, k)
 		}
 	}
-}
-
-// unitContext is the part of a unit's input besides its content: the
-// slot's kind and its owner's attributes, the enclosing kinds, and the
-// analyzing policy's annotations and mode.
-func unitContext(u *Unit) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "%d:%d:", u.Owner.Kind(), u.Slot.Slot)
-	for _, f := range u.Owner.Attrs().Fields() {
-		fmt.Fprintf(&b, "%d=%v,", f.Num, f.Value)
-	}
-	if u.Context != nil {
-		fmt.Fprintf(&b, "%+v", u.Context)
-	}
-	b.WriteByte(':')
-	for _, k := range u.Enclosing {
-		fmt.Fprintf(&b, "%d,", k)
-	}
-	for _, a := range u.Annotations {
-		fmt.Fprintf(&b, ";%d@%d-%d", a.Kind.ID(), a.Anchor.From.Offset-u.From, a.Anchor.To.Offset-u.From)
-	}
-	if u.Mode != nil {
-		fmt.Fprintf(&b, ";mode=%#v", u.Mode)
-	}
-	return b.String()
-}
-
-// lineIdentity is a line's content: its text, mark runs and inline-node
-// identities.
-func lineIdentity(in *doc.Inline, from, to int) string {
-	var b strings.Builder
-	for _, it := range in.Slice(from, to) {
-		if it.Node != nil {
-			// TODO(perf): key an inline node by its content, not its
-			// pointer, so equal formulas share a cached line (§11.6).
-			fmt.Fprintf(&b, "\x00n%p", it.Node)
-			continue
+	for k, v := range s.lineSlices {
+		if v.gen < old {
+			delete(s.lineSlices, k)
 		}
-		fmt.Fprintf(&b, "\x00m%p\x00", it.Marks)
-		b.WriteString(it.Text)
 	}
-	return b.String()
+}
+
+// LineSlice returns the cached, annotation-independent vocab.LineSlice for
+// in[from:to), keyed strictly on (line content hash, literalSlot, provStyle).
+func (s *Store) LineSlice(schema *doc.Schema, in *doc.Inline, from, to int, literalSlot bool, provStyle doc.StyleToken) vocab.LineSlice {
+	key := lineSliceKey{
+		line:        lineIdentity(in, from, to),
+		literalSlot: literalSlot,
+		provStyle:   provStyle,
+	}
+	s.mu.Lock()
+	if e, ok := s.lineSlices[key]; ok {
+		e.gen = s.gen
+		ls := e.slice
+		s.mu.Unlock()
+		return ls
+	}
+	s.mu.Unlock()
+
+	ls := vocab.BuildLineSlice(schema, in, from, to, literalSlot)
+	s.mu.Lock()
+	s.lineSlices[key] = &lineSliceEntry{slice: ls, gen: s.gen}
+	s.mu.Unlock()
+	return ls
+}
+
+// unitContext hashes the part of a unit's input besides its content: the
+// slot's kind and its owner's attributes, the enclosing kinds, provenance
+// style, and the analyzing policy's annotations and mode.
+func unitContext(u *Unit) hash128 {
+	h := newHasher128()
+	h.writeUint64(uint64(u.Owner.Kind()))
+	h.writeInt(u.Slot.Slot)
+	h.writeAttrs(u.Owner.Attrs())
+	h.writeAny(u.Context)
+	h.writeStyleToken(u.provStyle)
+	h.writeInt(len(u.Enclosing))
+	for _, k := range u.Enclosing {
+		h.writeUint64(uint64(k))
+	}
+	h.writeInt(len(u.Annotations))
+	for _, a := range u.Annotations {
+		h.writeUint64(uint64(a.Kind.ID()))
+		h.writeInt(a.Anchor.From.Offset - u.From)
+		h.writeInt(a.Anchor.To.Offset - u.From)
+	}
+	h.writeAny(u.Mode)
+	return h.sum()
+}
+
+// lineIdentity hashes a line's content: its text, mark runs, and inline-node
+// structural content (kind, attrs, slot contents — never node pointers).
+func lineIdentity(in *doc.Inline, from, to int) hash128 {
+	h := newHasher128()
+	h.writeInlineRange(in, from, to)
+	return h.sum()
 }
 
 // lineRanges splits a slot into lines; each range includes its LF.
@@ -257,16 +290,15 @@ func shift(f Fact, d int) Fact {
 // are checkpoints too.
 const checkpointEvery = 256
 
-// analyze returns an analyzer's facts for the unit's slot.
 // analyze returns a's facts for u, whose context (unitContext) is ctx.
-func (s *Store) analyze(a *analyzer, u *Unit, ctx string) []Fact {
+func (s *Store) analyze(a *analyzer, u *Unit, ctx hash128) []Fact {
 	if a.where != nil && !a.where(u) {
 		return nil
 	}
 	switch a.form {
 	case formUnit:
-		if a.granularity == Lines || a.granularity == Sentences {
-			return s.analyzeLines(a, u, ctx)
+		if a.chunker != nil {
+			return s.analyzeChunks(a, u, ctx)
 		}
 		return s.analyzeSlot(a, u, ctx)
 	case formScanner:
@@ -275,7 +307,7 @@ func (s *Store) analyze(a *analyzer, u *Unit, ctx string) []Fact {
 	return nil
 }
 
-func (s *Store) analyzeSlot(a *analyzer, u *Unit, ctx string) []Fact {
+func (s *Store) analyzeSlot(a *analyzer, u *Unit, ctx hash128) []Fact {
 	key := slotKey{config: a.config, slot: u.Slot}
 	s.mu.Lock()
 	if e, ok := s.slots[key]; ok && e.content == u.Content && e.context == ctx {
@@ -294,11 +326,10 @@ func (s *Store) analyzeSlot(a *analyzer, u *Unit, ctx string) []Fact {
 	return facts
 }
 
-// analyzeLines returns a line or sentence analyzer's facts for the unit's
-// slot: as last merged while the slot's content and context are those it
-// was merged from, else each line's, or sentence's, from the line cache
-// or the analyzer.
-func (s *Store) analyzeLines(a *analyzer, u *Unit, ctx string) []Fact {
+// analyzeChunks returns a chunked analyzer's facts for the unit's slot: as
+// last merged while the slot's content and context are those it was merged
+// from, else each chunk's from the chunk cache or the analyzer.
+func (s *Store) analyzeChunks(a *analyzer, u *Unit, ctx hash128) []Fact {
 	key := slotKey{config: a.config, slot: u.Slot}
 	s.mu.Lock()
 	if e, ok := s.lineSlots[key]; ok && e.content == u.Content && e.context == ctx {
@@ -307,31 +338,33 @@ func (s *Store) analyzeLines(a *analyzer, u *Unit, ctx string) []Fact {
 		return e.facts
 	}
 	s.mu.Unlock()
-	out := s.mergeLines(a, u)
+	out := s.mergeChunks(a, u)
 	s.mu.Lock()
 	s.lineSlots[key] = &slotFacts{content: u.Content, context: ctx, facts: out, gen: s.gen}
 	s.mu.Unlock()
 	return out
 }
 
-// mergeLines reads each of the slot's lines, or sentences, and merges
-// their facts.
-func (s *Store) mergeLines(a *analyzer, u *Unit) []Fact {
+// mergeChunks reads each chunk produced by a.chunker and merges its facts.
+func (s *Store) mergeChunks(a *analyzer, u *Unit) []Fact {
 	var out []Fact
-	ranges := lineRanges(u.Content)
-	if a.granularity == Sentences {
-		ranges = sentenceRanges(u.Content)
-	}
+	ranges := a.chunker.Chunk(u.Content)
+	chunkerName := a.chunker.Name()
 	for i, r := range ranges {
-		line := *u
-		line.From, line.To, line.Line = r[0], r[1], i
-		line.Annotations = annotationsIn(u.Annotations, r[0], r[1])
+		chunk := *u
+		chunk.From, chunk.To, chunk.Line = r[0], r[1], i
+		chunk.Annotations = annotationsIn(u.Annotations, r[0], r[1])
 		if i > 0 {
 			// What the slot's place adds stands before its text, so before
-			// its first line: a line after it is read, and kept, without.
-			line.Context = nil
+			// its first chunk: a chunk after it is read, and kept, without.
+			chunk.Context = nil
 		}
-		key := lineKey{config: a.config, context: unitContext(&line), line: lineIdentity(u.Content, r[0], r[1])}
+		key := lineKey{
+			config:  a.config,
+			chunker: chunkerName,
+			context: unitContext(&chunk),
+			line:    lineIdentity(u.Content, r[0], r[1]),
+		}
 		s.mu.Lock()
 		e, ok := s.lines[key]
 		if ok {
@@ -340,10 +373,10 @@ func (s *Store) mergeLines(a *analyzer, u *Unit) []Fact {
 		s.mu.Unlock()
 		if !ok {
 			em := &Emit{}
-			a.unit(&line, em)
+			a.unit(&chunk, em)
 			facts := em.done()
-			for i := range facts {
-				facts[i] = shift(facts[i], -r[0])
+			for j := range facts {
+				facts[j] = shift(facts[j], -r[0])
 			}
 			e = &lineFacts{facts: facts, gen: s.gen}
 			s.mu.Lock()
@@ -398,7 +431,7 @@ func annotationsIn(all []Annotation, from, to int) []Annotation {
 // checkpoint before the change and stops at the first checkpoint past the
 // change whose state equals the cached one; the cached facts emitted after
 // that checkpoint are reused, shifted by the edit's length change.
-func (s *Store) scan(a *analyzer, u *Unit, ctx string) []Fact {
+func (s *Store) scan(a *analyzer, u *Unit, ctx hash128) []Fact {
 	key := slotKey{config: a.config, slot: u.Slot}
 	s.mu.Lock()
 	prev := s.slots[key]
@@ -635,24 +668,18 @@ func segmentOf(bounds []int, off int) int {
 }
 
 // held is what the units of a block's own inline slots, its cards' among
-// them, are built from, and those units. While the program, the block and
-// its text, the page's shape, the view's annotations in the block and its
-// modes are
-// these, the block's units, its cards' but for their own text, are the
-// same: its text (the contents of its own inline slots, new at every
-// change, though a transaction changes its own nodes in place) holds its
-// cards, their kinds and attributes and where they stand, and the shape
-// covers the block's kind and attributes and the blocks around it, which
-// are all the kinds enclosing it and the profile's context read (§13.1).
+// them, are built from, and those units. It is keyed strictly by local
+// structural context (localCtx) — never by the global *doc.Shape — so an edit
+// elsewhere in the document never invalidates untouched blocks.
 type held struct {
-	prog  *Program
-	block *doc.Node
-	text  []*doc.Inline
-	shape *doc.Shape
-	notes []note
-	slots []*heldSlot
+	prog     *Program
+	block    *doc.Node
+	text     []*doc.Inline
+	localCtx hash128
+	notes    []note
+	slots    []*heldSlot
 	// context is the block's Program.FactContext, once read.
-	context   string
+	context   FactContextKey
 	contexted bool
 	gen       uint64
 }
@@ -666,7 +693,7 @@ type held struct {
 type heldSlot struct {
 	ref   doc.SlotRef
 	above []*doc.Inline
-	ctxs  []string
+	ctxs  []hash128
 	known []bool
 	facts []analyzed
 }
@@ -745,12 +772,62 @@ func hasText(n *doc.Node, text []*doc.Inline) bool {
 	return true
 }
 
+// localContext hashes the local structural context of block without depending
+// on the global *doc.Shape: block kind/attrs, ancestor kinds, profile.Context
+// (e.g. ordered list item ordinal, list style, heading level, code info),
+// detached provenance style, and inline card kinds/attrs/contexts.
+func localContext(p *Program, r doc.Reader, block *doc.Node) hash128 {
+	h := newHasher128()
+	h.writeUint64(uint64(block.Kind()))
+	h.writeAttrs(block.Attrs())
+	// Walk ancestors without allocating a slice.
+	for id, _, ok := r.Parent(block.ID()); ok; id, _, ok = r.Parent(id) {
+		if a, exists := r.Node(id); exists {
+			h.writeUint64(uint64(a.Kind()))
+		}
+	}
+	h.writeByte(0xff)
+	if p.profile != nil && block.NumSlots() > 0 && block.Slot(0).IsInline() {
+		h.writeAny(p.profile.Context(r, doc.SlotRef{Node: block.ID(), Slot: 0}))
+	}
+	if snap, ok := r.(*doc.Snapshot); ok {
+		if prov, has := snap.Provenance(block.ID()); has {
+			h.writeStyleToken(prov.Style)
+		}
+	}
+	// Hash inline cards' kind/attrs/context so in-place Tx mutations invalidate.
+	// When Len() == len(Text()), the inline slot has zero inline nodes (O(1), 0 allocs).
+	for i := 0; i < block.NumSlots(); i++ {
+		sl := block.Slot(i)
+		if !sl.IsInline() {
+			continue
+		}
+		if in := sl.Content(); in.Len() != len(in.Text()) {
+			h.writeHash(hashInlineCards(p, r, in))
+		}
+	}
+	return h.sum()
+}
+
+func hashInlineCards(p *Program, r doc.Reader, in *doc.Inline) hash128 {
+	h := newHasher128()
+	in.Nodes(func(_ int, card *doc.Node) bool {
+		h.writeUint64(uint64(card.Kind()))
+		h.writeAttrs(card.Attrs())
+		if p.profile != nil && card.NumSlots() > 0 && card.Slot(0).IsInline() {
+			h.writeAny(p.profile.Context(r, doc.SlotRef{Node: card.ID(), Slot: 0}))
+		}
+		return true
+	})
+	return h.sum()
+}
+
 // held is the store's record of block's units, made anew when what they
 // are built from changed. The caller holds mu.
-func (s *Store) held(p *Program, r doc.Reader, block *doc.Node, notes []note) *held {
+func (s *Store) held(p *Program, r doc.Reader, block *doc.Node, localCtx hash128, notes []note) *held {
 	h, ok := s.blocks[block.ID()]
-	if !ok || h.prog != p || h.block != block || !hasText(block, h.text) || h.shape != r.Shape() || !slices.Equal(h.notes, notes) {
-		h = &held{prog: p, block: block, text: textOf(block), shape: r.Shape(), notes: notes}
+	if !ok || h.prog != p || h.block != block || !hasText(block, h.text) || h.localCtx != localCtx || !slices.Equal(h.notes, notes) {
+		h = &held{prog: p, block: block, text: textOf(block), localCtx: localCtx, notes: notes}
 		s.blocks[block.ID()] = h
 	}
 	h.gen = s.gen
@@ -768,9 +845,10 @@ func (s *Store) factsAt(p *Program, r doc.Reader, view *View, ref doc.SlotRef, a
 	if !ok {
 		return nil
 	}
+	localCtx := localContext(p, r, block)
 	notes := notesIn(r, block, view)
 	s.mu.Lock()
-	h := s.held(p, r, block, notes)
+	h := s.held(p, r, block, localCtx, notes)
 	sl := h.slot(ref, above)
 	for _, f := range sl.facts {
 		if f.a == a {
@@ -793,10 +871,10 @@ func (s *Store) factsAt(p *Program, r doc.Reader, view *View, ref doc.SlotRef, a
 // unit is the i-th analyzing policy's unit in sl, a slot of a held
 // block's own, built anew, and its context, kept, or false if sl is no
 // inline slot.
-func (s *Store) unit(p *Program, r doc.Reader, view *View, sl *heldSlot, i int) (*Unit, string, bool) {
-	u, ok := buildUnit(p, r, view, sl.ref, p.analyzing[i])
+func (s *Store) unit(p *Program, r doc.Reader, view *View, sl *heldSlot, i int) (*Unit, hash128, bool) {
+	u, ok := buildUnit(p, s, r, view, sl.ref, p.analyzing[i])
 	if !ok {
-		return nil, "", false
+		return nil, hash128{}, false
 	}
 	s.mu.Lock()
 	c, known := sl.ctxs[i], sl.known[i]
@@ -812,7 +890,7 @@ func (s *Store) unit(p *Program, r doc.Reader, view *View, sl *heldSlot, i int) 
 
 // context is the i-th analyzing policy's unit context in sl, or false if
 // sl is no inline slot. The unit it is read from is not kept.
-func (s *Store) context(p *Program, r doc.Reader, view *View, sl *heldSlot, i int) (string, bool) {
+func (s *Store) context(p *Program, r doc.Reader, view *View, sl *heldSlot, i int) (hash128, bool) {
 	s.mu.Lock()
 	c, known := sl.ctxs[i], sl.known[i]
 	s.mu.Unlock()
@@ -846,7 +924,7 @@ func textAbove(r doc.Reader, ref doc.SlotRef, block doc.ID) ([]*doc.Inline, bool
 func (h *held) slot(ref doc.SlotRef, above []*doc.Inline) *heldSlot {
 	n := len(h.prog.analyzing)
 	fresh := func() *heldSlot {
-		return &heldSlot{ref: ref, above: above, ctxs: make([]string, n), known: make([]bool, n)}
+		return &heldSlot{ref: ref, above: above, ctxs: make([]hash128, n), known: make([]bool, n)}
 	}
 	for i, sl := range h.slots {
 		if sl.ref == ref {

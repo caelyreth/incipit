@@ -373,10 +373,33 @@ const (
 	Sentences
 )
 
-// Unit is what an analyzer reads: a line, a sentence or a whole inline
-// slot, with the
-// slot's kind and enclosing kinds, and the annotations the analyzer's own
-// policy owns there and its mode for the view.
+// Chunker splits an inline slot into independent [from, to) byte ranges for
+// per-chunk incremental analysis and caching.
+type Chunker interface {
+	// Name returns a stable identifier used to distinguish chunking strategies
+	// in the fact store cache.
+	Name() string
+	// Chunk splits in into contiguous [from, to) byte ranges covering the slot.
+	Chunk(in *doc.Inline) [][2]int
+}
+
+// ChunkerFunc adapts a function to Chunker.
+type ChunkerFunc struct {
+	ID string
+	Fn func(in *doc.Inline) [][2]int
+}
+
+func (c ChunkerFunc) Name() string                  { return c.ID }
+func (c ChunkerFunc) Chunk(in *doc.Inline) [][2]int { return c.Fn(in) }
+
+var (
+	lineChunker     Chunker = ChunkerFunc{ID: "lines", Fn: lineRanges}
+	sentenceChunker Chunker = ChunkerFunc{ID: "sentences", Fn: sentenceRanges}
+)
+
+// Unit is what an analyzer reads: a line, a sentence, a custom chunk, or a
+// whole inline slot, with the slot's kind and enclosing kinds, and the
+// annotations the analyzer's own policy owns there and its mode for the view.
 type Unit struct {
 	Slot doc.SlotRef
 	// Owner is the node holding the slot.
@@ -385,8 +408,8 @@ type Unit struct {
 	// Enclosing are the kinds of the owner's ancestors, outermost first.
 	Enclosing []doc.Kind
 	Content   *doc.Inline
-	// From and To are the unit's range in the slot; Line is the line's,
-	// or the sentence's, index, or -1 for a whole slot.
+	// From and To are the unit's range in the slot; Line is the chunk's
+	// index, or -1 for a whole slot.
 	From, To int
 	Line     int
 	// Annotations are the analyzing policy's annotations anchored here.
@@ -397,11 +420,26 @@ type Unit struct {
 	// content, as the profile reports it (vocab.Profile.Context). It
 	// stands before the slot's text, so a unit after the first has none.
 	Context any
+
+	// Internal cache wiring for annotation-independent LineSlice access.
+	store     *Store
+	schema    *doc.Schema
+	provStyle doc.StyleToken
 }
 
 // Text is the unit's text aligned with slot offsets: an inline node is
 // doc.NodeByte, one byte as it is one position.
 func (u *Unit) Text() string { return u.Content.FlatRange(u.From, u.To) }
+
+// LineSlice returns the annotation-independent vocab.LineSlice{Raw, ProseMask}
+// for this unit's range, cached in Store strictly on content + literal/style
+// so annotation churn (such as TypingWord) never invalidates it.
+func (u *Unit) LineSlice() vocab.LineSlice {
+	if u.store != nil {
+		return u.store.LineSlice(u.schema, u.Content, u.From, u.To, u.Spec.Literal, u.provStyle)
+	}
+	return vocab.BuildLineSlice(u.schema, u.Content, u.From, u.To, u.Spec.Literal)
+}
 
 // TokenKind is the kind of a unit token.
 type TokenKind uint8
@@ -550,6 +588,7 @@ type analyzer struct {
 	where  func(*Unit) bool
 
 	granularity Granularity
+	chunker     Chunker
 	unit        func(u *Unit, e *Emit)
 
 	start func(u *Unit) any
@@ -589,7 +628,25 @@ func (p *P) addAnalyzer(a *analyzer, kinds []FactID, opts []AnalyzerOption) {
 // configuration. It emits facts of kinds, at slot offsets.
 func (p *P) Analyze(g Granularity, fn func(u *Unit, e *Emit), kinds []FactID, opts ...AnalyzerOption) {
 	a := &analyzer{form: formUnit, granularity: g, unit: fn}
+	switch g {
+	case Lines:
+		a.chunker = lineChunker
+	case Sentences:
+		a.chunker = sentenceChunker
+	}
 	a.config = fmt.Sprintf("unit:%s:%v", p.policy.id, kinds)
+	p.addAnalyzer(a, kinds, opts)
+}
+
+// AnalyzeChunked declares a per-chunk analyzer driven by a pluggable Chunker,
+// memoised per chunk content and context.
+func (p *P) AnalyzeChunked(c Chunker, fn func(u *Unit, e *Emit), kinds []FactID, opts ...AnalyzerOption) {
+	a := &analyzer{form: formUnit, chunker: c, unit: fn}
+	name := ""
+	if c != nil {
+		name = c.Name()
+	}
+	a.config = fmt.Sprintf("chunk:%s:%s:%v", p.policy.id, name, kinds)
 	p.addAnalyzer(a, kinds, opts)
 }
 

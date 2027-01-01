@@ -37,6 +37,33 @@ type Marker struct {
 	Info string
 }
 
+// Hash128 returns a zero-allocation 128-bit digest of m for policy.Store cache keying.
+func (m Marker) Hash128() (uint64, uint64) {
+	const (
+		o1 uint64 = 14695981039346656037
+		p1 uint64 = 1099511628211
+		o2 uint64 = 0x9e3779b97f4a7c15
+		p2 uint64 = 0xbf58476d1ce4e5b9
+	)
+	lo, hi := o1, o2
+	mix := func(v uint64) {
+		lo = (lo ^ v) * p1
+		hi = (hi ^ (v + 0x9e3779b97f4a7c15)) * p2
+	}
+	mix(uint64(m.Kind))
+	mix(uint64(m.Level))
+	mix(uint64(m.Style))
+	mix(uint64(m.Ordinal))
+	mix(uint64(m.Task))
+	mix(uint64(len(m.Info)))
+	for i := 0; i < len(m.Info); i++ {
+		c := uint64(m.Info[i])
+		lo = (lo ^ c) * p1
+		hi = (hi ^ (c + uint64(i)*31)) * p2
+	}
+	return lo, hi
+}
+
 // MarkerOf returns the semantic Marker of block n when its structure has one.
 func MarkerOf(r doc.Reader, n *doc.Node) (Marker, bool) {
 	switch n.Kind() {

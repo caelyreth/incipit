@@ -200,7 +200,7 @@ type unitKey struct {
 	// which opens its empty slots.
 	held bool
 	// facts is what the facts of the unit's text depend on besides it.
-	facts string
+	facts policy.FactContextKey
 }
 
 // Presenter memoises presentations. It is per view.
