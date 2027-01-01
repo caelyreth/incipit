@@ -12,7 +12,7 @@ import (
 var catalogLanguages = []string{"en", "ja", "zh-Hans", "zh-Hant"}
 
 func init() {
-	i18n.RegisterCatalog("locales", "en", catalogLanguages, 1040)
+	i18n.RegisterCatalog("locales", "en", catalogLanguages, 1043)
 }
 
 // Languages returns the catalog's supported languages in priority order.
@@ -900,6 +900,9 @@ var msgTblExportLossyBadge = [4]string{"Lossy", "変換あり", "有降级", "�
 var msgTblExternalConflictTitle = [4]string{"File changed on disk", "ディスク上のファイルが変更されました", "磁盘上的文件已更改", "磁碟上的檔案已變更"}
 var msgTblExternalConflictReload = [4]string{"Reload", "再読み込み", "重新加载", "重新載入"}
 var msgTblExternalConflictKeepMine = [4]string{"Keep Mine", "自分の変更を維持", "保留我的更改", "保留我的變更"}
+var msgTblOpenLink = [4]string{"Open Link", "リンクを開く", "打开链接", "開啟連結"}
+var msgTblCopyLink = [4]string{"Copy Link", "リンクをコピー", "复制链接", "複製連結"}
+var msgTblCouldntOpenLink = [4]string{"Couldn’t open link", "リンクを開けませんでした", "无法打开链接", "無法開啟連結"}
 
 // Untitled returns "Untitled".
 // A sheet's title while it has no heading.
@@ -15197,6 +15200,29 @@ func ExternalConflictKeepMineText() i18n.Text {
 	return i18n.Dynamic(func(_loc string) string { return In(_loc).ExternalConflictKeepMine() })
 }
 
+// OpenLink returns "Open Link".
+func OpenLink() string                 { return In(i18n.Locale()).OpenLink() }
+func (msgs Messages) OpenLink() string { return catalogStatic(msgs.locale, &msgTblOpenLink) }
+func OpenLinkText() i18n.Text {
+	return i18n.Dynamic(func(_loc string) string { return In(_loc).OpenLink() })
+}
+
+// CopyLink returns "Copy Link".
+func CopyLink() string                 { return In(i18n.Locale()).CopyLink() }
+func (msgs Messages) CopyLink() string { return catalogStatic(msgs.locale, &msgTblCopyLink) }
+func CopyLinkText() i18n.Text {
+	return i18n.Dynamic(func(_loc string) string { return In(_loc).CopyLink() })
+}
+
+// CouldntOpenLink returns "Couldn’t open link".
+func CouldntOpenLink() string { return In(i18n.Locale()).CouldntOpenLink() }
+func (msgs Messages) CouldntOpenLink() string {
+	return catalogStatic(msgs.locale, &msgTblCouldntOpenLink)
+}
+func CouldntOpenLinkText() i18n.Text {
+	return i18n.Dynamic(func(_loc string) string { return In(_loc).CouldntOpenLink() })
+}
+
 var staticKeyTables = map[string]*[4]string{
 	"untitled":                               &msgTblUntitled,
 	"notebook":                               &msgTblNotebook,
@@ -16067,6 +16093,9 @@ var staticKeyTables = map[string]*[4]string{
 	"externalConflictTitle":                      &msgTblExternalConflictTitle,
 	"externalConflictReload":                     &msgTblExternalConflictReload,
 	"externalConflictKeepMine":                   &msgTblExternalConflictKeepMine,
+	"openLink":                                   &msgTblOpenLink,
+	"copyLink":                                   &msgTblCopyLink,
+	"couldntOpenLink":                            &msgTblCouldntOpenLink,
 }
 
 var messageArgsTable = map[string][]string{

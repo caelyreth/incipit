@@ -200,6 +200,7 @@ func (el *Element) paintAt(p components.VectorPainter, r text.Rect, focused bool
 	}
 	el.paintSuggestionHint(p, r, ox, oy, focused)
 	el.paintGuides(p, r, ox, oy)
+	el.paintLinkChip(p, r, ox, oy)
 }
 
 func clipSelectionRow(pl *pageLayout, row text.Rect) (text.Rect, bool) {

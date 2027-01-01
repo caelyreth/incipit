@@ -237,6 +237,13 @@ func (el *Element) cursorAt(x, y float32) (input.Cursor, bool) {
 	if _, ok := el.correctedAt(x, y); ok {
 		return input.CursorPointer, true
 	}
+	if el.pointerMods&input.ModPrimary != 0 {
+		if lt, _, ok := el.linkAtPoint(x, y); ok {
+			if _, safe := safeLinkURL(lt.url); safe {
+				return input.CursorPointer, true
+			}
+		}
+	}
 	return 0, false
 }
 
@@ -246,7 +253,10 @@ func (el *Element) cursorAt(x, y float32) (input.Cursor, bool) {
 // selection, the caret goes there first, so Look Up looks up the word
 // clicked; inside it, the selection stays.
 func (el *Element) readyMenu(x, y float32, at time.Time) {
-	el.menuOffers, el.menuChosen = false, true
+	el.menuOffers, el.menuChosen, el.menuLink = false, true, nil
+	if lt, _, ok := el.linkAtPoint(x, y); ok {
+		el.menuLink = &lt
+	}
 	if c, ok := el.controlAt(x, y, func(c control) bool { return c.menu != nil }); ok {
 		c.menu(x, y, at)
 		el.menuOffers = true
@@ -310,6 +320,9 @@ func (el *Element) menuGroups() [][]vocab.CommandID {
 // field's menus are; then the text's editing items.
 func (el *Element) contextMenu(m *components.Menu, canLookUp bool) {
 	labels := el.commandLabels()
+	if el.linkMenuItems(m) {
+		m.Separator()
+	}
 	if el.guessItems(m) {
 		m.Separator()
 	}

@@ -50,6 +50,8 @@ func ThemeWith(t theme.Theme, opts ThemeOpts) present.Theme {
 		profile.GroupCodeMark: {Set: present.SetFont | present.SetBackground | present.SetSize, Font: present.FontMono,
 			Size: 0.9, Background: pack(t.Surface.Inset)},
 		profile.GroupStrike:        {Set: present.SetStrike | present.SetColor, Strike: true, Color: pack(t.Text.Muted)},
+		profile.GroupLink: {Set: present.SetColor | present.SetLine | present.SetLineColor,
+			Color: pack(t.Accent.Foreground), Line: present.LineUnder, LineColor: pack(t.Accent.Foreground.ScaleAlpha(0.45))},
 		profile.GroupGhost:         {Set: present.SetColor, Color: pack(t.Prose.Notation)},
 		profile.GroupCode:          {Set: present.SetFont | present.SetSize | present.SetPanel, Font: present.FontMono, Size: 0.9, Panel: true},
 		profile.GroupFormulaSource: {Set: present.SetFont | present.SetColor, Font: present.FontMono, Color: pack(t.Accent.Foreground)},

@@ -1039,5 +1039,8 @@
   "externalConflictTitle": "磁碟上的檔案已變更",
   "externalConflictDescription": "你有未儲存的變更時，「{title}」已被外部程式修改。",
   "externalConflictReload": "重新載入",
-  "externalConflictKeepMine": "保留我的變更"
+  "externalConflictKeepMine": "保留我的變更",
+  "openLink": "開啟連結",
+  "copyLink": "複製連結",
+  "couldntOpenLink": "無法開啟連結"
 }

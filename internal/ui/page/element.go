@@ -133,6 +133,7 @@ type Element struct {
 	drag         drag
 	menuOffers   bool
 	menuChosen   bool
+	menuLink     *linkTarget
 	hotKey       controlKey
 	springs      springs
 	memos        map[memoKey]any
@@ -218,11 +219,13 @@ type Element struct {
 	// pointer is where the pointer last was, in the element, pointerIn
 	// whether it is over the page, and near the unit it is by (controls.go);
 	// focused is whether the page had the keys when last painted.
-	pointer   components.PtF
-	pointerIn bool
-	near      doc.ID
-	cursor    input.Cursor
-	focused   bool
+	pointer     components.PtF
+	pointerIn   bool
+	pointerMods input.Modifiers
+	hoverLink   *linkHover
+	near        doc.ID
+	cursor      input.Cursor
+	focused     bool
 	// drop is the line showing where pictures dragged over the page go,
 	// and dropAt the place they would.
 	drop   dropLine
@@ -591,8 +594,16 @@ func (el *Element) View(c *ui.Ctx) {
 						H: float32(bounds.H),
 					}
 				}).Input(ui.Input{
-					OnPointerHover: func(entered bool, _ *ui.InputEvent) {
+					OnPointerHover: func(entered bool, ev *ui.InputEvent) {
 						el.pointerIn = entered
+						if !entered {
+							el.pointerMods = 0
+							el.hoverLink = nil
+						} else if ev != nil {
+							el.pointerMods = ev.Mods
+							x, y := el.toPage(el.pointer.X, el.pointer.Y)
+							el.syncHoverLink(x, y)
+						}
 						reqFrame()
 					},
 					OnPointerDown: func(ev *ui.InputEvent) {
@@ -643,6 +654,11 @@ func (el *Element) View(c *ui.Ctx) {
 					},
 					OnKeyDown: func(ev *ui.InputEvent) {
 						if el.onKeyDown(ev, reqFrame) {
+							ev.StopPropagation()
+						}
+					},
+					OnKeyUp: func(ev *ui.InputEvent) {
+						if el.onKeyUp(ev, reqFrame) {
 							ev.StopPropagation()
 						}
 					},
@@ -859,9 +875,10 @@ func (el *Element) caretShape(cm caretMetric) text.Rect {
 
 func (el *Element) onPointerDown(ev *ui.InputEvent, reqFrame, onPrimary func()) bool {
 	at := el.eventTimeFor(ev)
-	el.menuOffers, el.menuChosen = false, false
+	el.menuOffers, el.menuChosen, el.menuLink = false, false, nil
 	el.tools.took = false
 	el.pointer = components.PtF{X: ev.LocalX, Y: ev.LocalY}
+	el.pointerMods = ev.Mods
 	x, y := el.toPage(ev.LocalX, ev.LocalY)
 	secondary := ev.Button == input.ButtonSecondary || (runtime.GOOS == "darwin" && ev.Button == input.ButtonPrimary && ev.Mods&input.ModCtrl != 0)
 	if secondary {
@@ -875,6 +892,18 @@ func (el *Element) onPointerDown(ev *ui.InputEvent, reqFrame, onPrimary func()) 
 	}
 	if ev.Button != input.ButtonPrimary {
 		return false
+	}
+	if ev.Mods&input.ModPrimary != 0 && ev.Clicks == 1 {
+		if lt, _, ok := el.linkAtPoint(x, y); ok {
+			if el.Editor.openLink(lt.url) {
+				if reqFrame != nil {
+					reqFrame()
+				}
+				return true
+			}
+			// Rejected URL scheme: do not open or fall through into link navigation.
+			return true
+		}
 	}
 	if !el.press(x, y, ev.Clicks, ev.Mods&input.ModShift != 0, at) {
 		return false
@@ -891,8 +920,10 @@ func (el *Element) onPointerDown(ev *ui.InputEvent, reqFrame, onPrimary func()) 
 func (el *Element) onPointerMove(ev *ui.InputEvent, reqFrame func()) bool {
 	at := el.eventTimeFor(ev)
 	el.pointer = components.PtF{X: ev.LocalX, Y: ev.LocalY}
+	el.pointerMods = ev.Mods
 	x, y := el.toPage(ev.LocalX, ev.LocalY)
 	if el.drag != nil {
+		el.hoverLink = nil
 		el.drag.move(x, y, at)
 		if reqFrame != nil {
 			reqFrame()
@@ -901,6 +932,7 @@ func (el *Element) onPointerMove(ev *ui.InputEvent, reqFrame func()) bool {
 	}
 	was := el.near
 	el.near = el.nearAt(x, y)
+	linkChanged := el.syncHoverLink(x, y)
 	var nextCur input.Cursor
 	if !el.Inactive {
 		nextCur = input.CursorText
@@ -908,17 +940,35 @@ func (el *Element) onPointerMove(ev *ui.InputEvent, reqFrame func()) bool {
 	if c, ok := el.cursorAt(x, y); ok {
 		nextCur = c
 	}
-	changed := was != 0 || el.near != 0 || nextCur != el.cursor
+	changed := was != 0 || el.near != 0 || nextCur != el.cursor || linkChanged
 	if changed && reqFrame != nil {
 		reqFrame()
 	}
 	return false
 }
 
+func (el *Element) onKeyUp(ev *ui.InputEvent, reqFrame func()) bool {
+	if ev != nil && el.pointerIn && el.drag == nil && ev.Mods != el.pointerMods {
+		el.pointerMods = ev.Mods
+		x, y := el.toPage(el.pointer.X, el.pointer.Y)
+		if el.syncHoverLink(x, y) && reqFrame != nil {
+			reqFrame()
+		}
+	}
+	return false
+}
+
 func (el *Element) onKeyDown(ev *ui.InputEvent, reqFrame func()) bool {
 	at := el.eventTimeFor(ev)
-	el.menuOffers, el.menuChosen = false, false
+	el.menuOffers, el.menuChosen, el.menuLink = false, false, nil
 	el.tools.took = false
+	if el.pointerIn && el.drag == nil && ev.Mods != el.pointerMods {
+		el.pointerMods = ev.Mods
+		x, y := el.toPage(el.pointer.X, el.pointer.Y)
+		if el.syncHoverLink(x, y) && reqFrame != nil {
+			reqFrame()
+		}
+	}
 	handled := func() bool {
 		if reqFrame != nil {
 			reqFrame()

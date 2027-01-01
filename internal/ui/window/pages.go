@@ -169,6 +169,11 @@ func (a *AppState) openEditor(session *sheetSession, col workspace.ColumnID) *pa
 	ed.OnClipboardError = func(err error) {
 		a.fail(locales.CouldntRunCommand(), err)
 	}
+	ed.OpenURL = func(u string) {
+		if err := sysshell.OpenExternal(u); err != nil {
+			a.fail(locales.CouldntOpenLink(), err)
+		}
+	}
 	el := page.NewElement(ed)
 	el.Pictures = a.pictures()
 	el.OnScroll = func() bool {

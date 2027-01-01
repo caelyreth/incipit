@@ -54,6 +54,8 @@ type Editor struct {
 	ClipboardFormats func() []transfer.Format
 	// OnClipboardError is called when writing to the OS clipboard fails.
 	OnClipboardError func(error)
+	// OpenURL opens a validated external URL (http, https, or mailto) in the OS handler.
+	OpenURL func(string)
 
 	theme   present.Theme
 	themeOf any
