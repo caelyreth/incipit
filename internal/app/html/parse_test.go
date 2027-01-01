@@ -3,9 +3,9 @@ package html
 import (
 	"testing"
 
-	"github.com/caelyreth/incipit/internal/app/markdown"
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/profile"
+	"github.com/caelyreth/incipit/internal/editor/syntax"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 )
 
@@ -39,7 +39,7 @@ func TestHTMLParseCommonAppPayloads(t *testing.T) {
 			t.Fatal("expected rich=true")
 		}
 		pasteAndValidate(t, s)
-		if got, want := markdown.Slice(s), "Hello **bold** and *em* and ~~gone~~"; got != want {
+		if got, want := syntax.EmitMarkdownSlice(s), "Hello **bold** and *em* and ~~gone~~"; got != want {
 			t.Fatalf("got %q, want %q", got, want)
 		}
 	})
@@ -51,7 +51,7 @@ func TestHTMLParseCommonAppPayloads(t *testing.T) {
 			t.Fatal("expected rich=true")
 		}
 		pasteAndValidate(t, s)
-		if got, want := markdown.Slice(s), "## Title\n\nBody link"; got != want {
+		if got, want := syntax.EmitMarkdownSlice(s), "## Title\n\nBody link"; got != want {
 			t.Fatalf("got %q, want %q", got, want)
 		}
 	})
@@ -64,7 +64,7 @@ func TestHTMLParseCommonAppPayloads(t *testing.T) {
 		}
 		pasteAndValidate(t, s)
 		want := "> Quoted\n\n3. [ ] open\n   - sub\n4. [x] done\n\n```go\nfmt.Println(\"hi\")\n```\n\n---"
-		if got := markdown.Slice(s); got != want {
+		if got := syntax.EmitMarkdownSlice(s); got != want {
 			t.Fatalf("got:\n%s\n\nwant:\n%s", got, want)
 		}
 	})
@@ -77,7 +77,7 @@ func TestHTMLParseCommonAppPayloads(t *testing.T) {
 		}
 		pasteAndValidate(t, s)
 		want := "| Left | Mid | Right |\n| --- | :---: | ---: |\n| a \\| b | `x` | ok |"
-		if got := markdown.Slice(s); got != want {
+		if got := syntax.EmitMarkdownSlice(s); got != want {
 			t.Fatalf("got:\n%s\n\nwant:\n%s", got, want)
 		}
 	})
@@ -126,7 +126,7 @@ func TestHTMLParseCommonAppPayloads(t *testing.T) {
 			t.Fatal("expected semantic HTML inside monospace div to stay rich=true")
 		}
 		pasteAndValidate(t, s)
-		if got, want := markdown.Slice(s), "Hello **world**"; got != want {
+		if got, want := syntax.EmitMarkdownSlice(s), "Hello **world**"; got != want {
 			t.Fatalf("got %q, want %q", got, want)
 		}
 
@@ -135,7 +135,7 @@ func TestHTMLParseCommonAppPayloads(t *testing.T) {
 			t.Fatal("expected mixed document with heading to stay rich=true")
 		}
 		pasteAndValidate(t, s)
-		if got, want := markdown.Slice(s), "## Demo\n\nfunc main()"; got != want {
+		if got, want := syntax.EmitMarkdownSlice(s), "## Demo\n\nfunc main()"; got != want {
 			t.Fatalf("got %q, want %q", got, want)
 		}
 
@@ -144,7 +144,7 @@ func TestHTMLParseCommonAppPayloads(t *testing.T) {
 			t.Fatal("expected standalone inline CSS bold span to stay rich=true")
 		}
 		pasteAndValidate(t, s)
-		if got, want := markdown.Slice(s), "**bold**"; got != want {
+		if got, want := syntax.EmitMarkdownSlice(s), "**bold**"; got != want {
 			t.Fatalf("got %q, want %q", got, want)
 		}
 	})

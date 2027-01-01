@@ -4,8 +4,8 @@ import (
 	"strings"
 
 	"github.com/caelyreth/incipit/internal/app/html"
-	"github.com/caelyreth/incipit/internal/app/markdown"
 	"github.com/caelyreth/incipit/internal/editor/profile"
+	"github.com/caelyreth/incipit/internal/editor/syntax"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 )
 
@@ -25,7 +25,7 @@ var PasteFormats = []string{Format, FormatHTML, FormatMarkdown, FormatText}
 // before pasting (Kept).
 type Clip struct {
 	Paste    vocab.Paste
-	Pictures []markdown.LocalPicture
+	Pictures []syntax.LocalPicture
 	text     string
 }
 
@@ -59,11 +59,11 @@ func Read(read func(format string) []byte, accept func(path string) bool) Clip {
 		source = md
 	}
 	if accept != nil {
-		if pics := markdown.LocalPictures(source, accept); len(pics) > 0 {
+		if pics := syntax.LocalPictures(source, accept); len(pics) > 0 {
 			return Clip{Paste: vocab.Paste{Text: text}, Pictures: pics, text: source}
 		}
 	}
-	if slice, ok := markdown.Parse(source); ok && !slice.Empty() {
+	if slice, ok := syntax.ParseMarkdownSlice(source, syntax.MarkdownSliceOptions{}); ok && !slice.Empty() {
 		return Clip{Paste: vocab.Paste{Slice: slice, Text: text}}
 	}
 	return Clip{Paste: vocab.Paste{Text: text}}
@@ -74,7 +74,7 @@ func Read(read func(format string) []byte, accept func(path string) bool) Clip {
 // one not kept left as its Markdown.
 func (c Clip) Kept(kept []profile.Picture) vocab.Paste {
 	used := make([]bool, len(c.Pictures))
-	slice, ok := markdown.ParseWith(c.text, markdown.Options{
+	slice, ok := syntax.ParseMarkdownSlice(c.text, syntax.MarkdownSliceOptions{
 		Picture: func(source string) (profile.Picture, bool) {
 			for i, p := range c.Pictures {
 				if !used[i] && p.Source == source && i < len(kept) && kept[i].Media != "" {

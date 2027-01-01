@@ -213,11 +213,15 @@ type mdParser struct {
 	hasFM        bool
 	hasTypst     bool
 	noSetext     bool // true for clipboard paste mode (ParseMarkdownSlice)
+	sliceMode    bool // true when building fresh (id==0) slice nodes without Snapshot/Provenance
 	lastRefLabel string
 	codeMS       *doc.MarkSet
 }
 
 func (p *mdParser) allocID() doc.ID {
+	if p.sliceMode {
+		return 0
+	}
 	p.nextID++
 	return p.nextID
 }
@@ -237,6 +241,9 @@ func (p *mdParser) slice(start, end uint32) *doc.SourceSlice {
 }
 
 func (p *mdParser) setProv(id doc.ID, rawStart, rawEnd, leadStart, leadEnd uint32, origPrefix string, style doc.StyleToken) {
+	if p.prov == nil {
+		return
+	}
 	pr := doc.Provenance{
 		Raw:        p.slice(rawStart, rawEnd),
 		OrigPrefix: origPrefix,
@@ -246,6 +253,79 @@ func (p *mdParser) setProv(id doc.ID, rawStart, rawEnd, leadStart, leadEnd uint3
 		pr.LeadTrivia = p.slice(leadStart, leadEnd)
 	}
 	p.prov[id] = pr
+}
+
+func (c *MDCodec) parseSliceNodes(src []byte, noSetext bool) ([]*doc.Node, *doc.Interner) {
+	marks := doc.NewInterner()
+	if len(src) == 0 {
+		return nil, marks
+	}
+	p := &mdParser{
+		codec:      c,
+		schema:     c.schema,
+		marks:      marks,
+		src:        src,
+		hasDelim:   c.caps.Has(vocab.CapUnderscoreEmphasis),
+		hasHTML:    c.caps.Has(vocab.CapOpaqueHTML),
+		hasRefLink: c.caps.Has(vocab.CapRefLinks),
+		hasSetext:  c.caps.Has(vocab.CapSetextHeading) && !noSetext,
+		hasIndCode: c.caps.Has(vocab.CapIndentedCode),
+		hasTilde:   c.caps.Has(vocab.CapTildeFence),
+		hasFM:      c.caps.Has(vocab.CapFrontmatter),
+		hasTypst:   c.caps.Has(vocab.CapMathTypst),
+		noSetext:   noSetext,
+		sliceMode:  true,
+	}
+	hasBOM := len(src) >= 3 && src[0] == 0xEF && src[1] == 0xBB && src[2] == 0xBF
+	startOff := uint32(0)
+	if hasBOM {
+		startOff = 3
+	}
+	n := uint32(len(src))
+	lines := make([]mdLine, 0, max(len(src)/48, 8))
+	pos := startOff
+	for pos < n {
+		nl := findNewline(src[pos:])
+		le := pos + uint32(nl)
+		contentEnd := le
+		if contentEnd > pos && src[contentEnd-1] == '\r' {
+			contentEnd--
+		}
+		lines = append(lines, mdLine{
+			origStart:  pos,
+			origEnd:    contentEnd,
+			innerStart: pos,
+			innerEnd:   contentEnd,
+		})
+		if le < n {
+			pos = le + 1
+		} else {
+			pos = n
+		}
+	}
+	var topDrafts []*mdDraftNode
+	lineIdx := 0
+	if p.hasFM && len(lines) >= 2 {
+		if fmEnd, _, ok := matchMDFrontmatter(src, lines); ok {
+			bStart := lines[0].origStart
+			bEnd := lines[fmEnd].origEnd
+			topDrafts = append(topDrafts, &mdDraftNode{
+				kind: profile.OpaqueBlock,
+				attrs: p.schema.Canonical(profile.OpaqueBlock, doc.MakeAttrs(
+					doc.Field{Num: profile.FieldFlavor, Value: doc.Text("frontmatter")},
+				)),
+				literal: sanitizeMDLiteral(src[bStart:bEnd]),
+			})
+			lineIdx = fmEnd + 1
+		}
+	}
+	bodyDrafts, _ := p.parseBlockSlice(lines[lineIdx:], "", 0, 0)
+	topDrafts = append(topDrafts, bodyDrafts...)
+	topNodes := make([]*doc.Node, len(topDrafts))
+	for i, d := range topDrafts {
+		topNodes[i] = p.materialize(d)
+	}
+	return topNodes, marks
 }
 
 func (c *MDCodec) parse(src []byte, noSetext bool) (*doc.Snapshot, error) {
@@ -1037,7 +1117,7 @@ func (p *mdParser) parseMDList(lines []mdLine, startIdx int, origPrefix string, 
 				k++
 				continue
 			}
-			kind, _ := countMDIndentCols(kt)
+			kind, kst := countMDIndentCols(kt)
 			if kind >= contentIndent {
 				if sawBlankInItem {
 					itemHasInternalBlank = true
@@ -1052,6 +1132,11 @@ func (p *mdParser) parseMDList(lines []mdLine, startIdx int, origPrefix string, 
 				lastNonBlank = k
 				k++
 				continue
+			}
+			if kind < 4 {
+				if st2, _, delim2, _, ok := matchMDListMarker(kt[kst:]); ok && st2 == style && delim2 == delim {
+					break
+				}
 			}
 			if !sawBlankInItem && !isMDBlockInterrupt(kt, p.hasHTML) {
 				sub = append(sub, mdLine{

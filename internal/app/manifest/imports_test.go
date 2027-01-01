@@ -15,10 +15,10 @@ const repoModule = "github.com/caelyreth/incipit/"
 // TestD14ImportBoundary checks the D14 dependency contract across the repo:
 //   - internal/editor/doc imports nothing internal.
 //   - Nothing under internal/editor imports internal/app or internal/ui.
-//   - Format converters (internal/app/markdown, internal/app/html) import only
+//   - Format converters (internal/app/html) import only
 //     doc, vocab, and profile (never engine, policy, policies, storage, or ui).
-//   - internal/app/clipboard imports only doc, vocab, profile, store and
-//     the two readers it chooses between (markdown, html).
+//   - internal/app/clipboard imports only doc, vocab, profile, syntax, store and
+//     internal/app/html.
 func TestD14ImportBoundary(t *testing.T) {
 	t.Parallel()
 	root := filepath.Join("..", "..", "..")
@@ -32,9 +32,8 @@ func TestD14ImportBoundary(t *testing.T) {
 		{dir: "internal/editor/doc", allowed: nil, exactAllow: true},
 		{dir: "internal/editor", forbidApp: true, forbidUI: true},
 		{dir: "internal/editor/syntax", allowed: []string{"internal/editor/doc", "internal/editor/profile", "internal/editor/vocab"}, exactAllow: true},
-		{dir: "internal/app/markdown", allowed: []string{"internal/editor/doc", "internal/editor/profile", "internal/editor/vocab"}, exactAllow: true},
 		{dir: "internal/app/html", allowed: []string{"internal/editor/doc", "internal/editor/profile", "internal/editor/vocab"}, exactAllow: true},
-		{dir: "internal/app/clipboard", allowed: []string{"internal/app/html", "internal/app/markdown", "internal/editor/doc", "internal/editor/profile", "internal/editor/store", "internal/editor/syntax", "internal/editor/vocab"}, exactAllow: true},
+		{dir: "internal/app/clipboard", allowed: []string{"internal/app/html", "internal/editor/doc", "internal/editor/profile", "internal/editor/store", "internal/editor/syntax", "internal/editor/vocab"}, exactAllow: true},
 	}
 
 	for _, c := range checks {

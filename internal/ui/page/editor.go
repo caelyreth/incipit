@@ -6,13 +6,13 @@ import (
 	"time"
 
 	"github.com/caelyreth/incipit/internal/app/clipboard"
-	"github.com/caelyreth/incipit/internal/app/markdown"
 	"github.com/caelyreth/incipit/internal/app/storage"
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/engine"
 	"github.com/caelyreth/incipit/internal/editor/policy"
 	"github.com/caelyreth/incipit/internal/editor/present"
 	"github.com/caelyreth/incipit/internal/editor/profile"
+	"github.com/caelyreth/incipit/internal/editor/syntax"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 	"ekesti.dev/etch/gfx/text"
 	sysclip "ekesti.dev/etch/sys/clipboard"
@@ -509,7 +509,7 @@ func (ed *Editor) writeClipboard() bool {
 		return false
 	}
 	if !slice.Empty() && ed.Selection().Kind != doc.SelectRegion {
-		if md := markdown.Slice(slice); md != "" {
+		if md := syntax.EmitMarkdownSlice(slice); md != "" {
 			text = md
 		}
 	}

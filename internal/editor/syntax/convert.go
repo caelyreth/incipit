@@ -445,6 +445,8 @@ type LocalPicture struct {
 	Alt    string
 }
 
+var defaultPasteMDCodec = NewMDCodecWithSchema(profile.Schema(), vocab.CapsAll)
+
 // ParseMarkdownSlice parses clipboard Markdown text into a normalized,
 // schema-valid vocab.Slice using our native SWAR parser (disabling Setext
 // headings so pasted paragraphs followed by "---" stay paragraphs).
@@ -461,27 +463,20 @@ func ParseMarkdownSlice(raw string, opt MarkdownSliceOptions) (vocab.Slice, bool
 		return vocab.Slice{}, false
 	}
 
-	pasteCodec := NewMDCodecWithSchema(profile.Schema(), vocab.CapsAll)
-	snap, err := pasteCodec.parse([]byte(clean), true) // noSetext = true
-	if err != nil || snap == nil {
-		return vocab.Slice{}, false
-	}
-
-	children := snap.Root().Slot(0).Children()
+	children, marks := defaultPasteMDCodec.parseSliceNodes([]byte(clean), true) // noSetext = true
 	if len(children) == 0 {
 		return vocab.Slice{}, false
 	}
 
+	schema := defaultPasteMDCodec.schema
 	formatted := false
 	resolved := make([]*doc.Node, 0, len(children))
 	for _, ch := range children {
-		n, isFmt := adaptPasteNode(snap, ch, opt)
+		ns, isFmt := adaptPasteNode(schema, marks, ch, opt)
 		if isFmt {
 			formatted = true
 		}
-		if n != nil {
-			resolved = append(resolved, n)
-		}
+		resolved = append(resolved, ns...)
 	}
 	if !formatted || len(resolved) == 0 {
 		return vocab.Slice{}, false
@@ -492,9 +487,140 @@ func ParseMarkdownSlice(raw string, opt MarkdownSliceOptions) (vocab.Slice, bool
 	return vocab.Slice{Nodes: resolved}, true
 }
 
-func adaptPasteNode(snap *doc.Snapshot, n *doc.Node, opt MarkdownSliceOptions) (*doc.Node, bool) {
+type pastePart struct {
+	items []doc.Item
+	img   *LocalPicture
+	raw   string
+}
+
+func splitParagraphStandaloneImages(n *doc.Node) ([]pastePart, bool) {
+	items := docItemsOf(n.Slot(0).Content())
+	hasImg := false
+	for _, it := range items {
+		if it.Node != nil && it.Node.Kind() == profile.OpaqueInline && attrText(it.Node, profile.FieldFlavor) == "image" {
+			hasImg = true
+			break
+		}
+	}
+	if !hasImg {
+		return nil, false
+	}
+
+	// Split items into lines separated by '\n'.
+	type lineItems struct {
+		items []doc.Item
+	}
+	var lines []lineItems
+	var cur []doc.Item
+	for _, it := range items {
+		if it.Node != nil {
+			cur = append(cur, it)
+			continue
+		}
+		s := it.Text
+		for {
+			nl := strings.IndexByte(s, '\n')
+			if nl < 0 {
+				if s != "" {
+					cur = append(cur, doc.TextItem(s, it.Marks))
+				}
+				break
+			}
+			if nl > 0 {
+				cur = append(cur, doc.TextItem(s[:nl], it.Marks))
+			}
+			lines = append(lines, lineItems{items: cur})
+			cur = nil
+			s = s[nl+1:]
+		}
+	}
+	lines = append(lines, lineItems{items: cur})
+
+	var parts []pastePart
+	var textBuf []doc.Item
+	hasStandalone := false
+	flushText := func() {
+		if len(textBuf) == 0 {
+			return
+		}
+		parts = append(parts, pastePart{items: textBuf})
+		textBuf = nil
+	}
+	for _, ln := range lines {
+		if imgNode, rawImg, ok := standaloneImageLine(ln.items); ok {
+			rawBytes := []byte(strings.TrimSpace(rawImg))
+			if altSp, dst, _, _, ok2 := matchMDStandaloneImage(0, rawBytes); ok2 {
+				hasStandalone = true
+				flushText()
+				alt := strings.TrimSpace(string(rawBytes[altSp.start:altSp.end]))
+				parts = append(parts, pastePart{
+					img: &LocalPicture{Source: dst, Alt: alt},
+					raw: string(rawBytes),
+				})
+				_ = imgNode
+				continue
+			}
+		}
+		if len(textBuf) > 0 {
+			textBuf = append(textBuf, doc.TextItem("\n", nil))
+		}
+		textBuf = append(textBuf, ln.items...)
+	}
+	flushText()
+	if !hasStandalone {
+		return nil, false
+	}
+	return parts, true
+}
+
+func standaloneImageLine(items []doc.Item) (*doc.Node, string, bool) {
+	var img *doc.Node
+	for _, it := range items {
+		if it.Node != nil {
+			if it.Node.Kind() == profile.OpaqueInline && attrText(it.Node, profile.FieldFlavor) == "image" && img == nil {
+				img = it.Node
+				continue
+			}
+			return nil, "", false
+		}
+		if strings.Trim(it.Text, " \t") != "" {
+			return nil, "", false
+		}
+	}
+	if img == nil {
+		return nil, "", false
+	}
+	return img, attrText(img, profile.FieldRaw), true
+}
+
+func adaptPasteNode(schema *doc.Schema, marks *doc.Interner, n *doc.Node, opt MarkdownSliceOptions) ([]*doc.Node, bool) {
 	switch n.Kind() {
 	case profile.Paragraph:
+		if parts, ok := splitParagraphStandaloneImages(n); ok {
+			out := make([]*doc.Node, 0, len(parts))
+			formatted := false
+			for _, part := range parts {
+				if part.img != nil {
+					if opt.Picture != nil {
+						if pic, ok := opt.Picture(part.img.Source); ok {
+							out = append(out, profile.NewFigure(schema, pic, part.img.Alt))
+							formatted = true
+							continue
+						}
+					}
+					out = append(out, profile.NewParagraph(doc.TextItem(part.raw, marks.Empty())))
+					continue
+				}
+				for _, it := range part.items {
+					if it.Node != nil || (it.Marks != nil && !it.Marks.Empty()) {
+						formatted = true
+						break
+					}
+				}
+				out = append(out, profile.NewParagraph(part.items...))
+			}
+			return out, formatted
+		}
 		hasFmt := false
 		n.Slot(0).Content().Each(func(_ int, it doc.Item) bool {
 			if it.Node != nil || (it.Marks != nil && !it.Marks.Empty()) {
@@ -503,19 +629,19 @@ func adaptPasteNode(snap *doc.Snapshot, n *doc.Node, opt MarkdownSliceOptions) (
 			}
 			return true
 		})
-		return n, hasFmt
+		return []*doc.Node{n}, hasFmt
 
 	case profile.Figure:
 		media := attrText(n, profile.FieldMedia)
 		alt := n.Slot(0).Content().Text()
 		if opt.Picture != nil {
 			if pic, ok := opt.Picture(media); ok {
-				return profile.NewFigure(snap.Schema(), pic, alt), true
+				return []*doc.Node{profile.NewFigure(schema, pic, alt)}, true
 			}
 		}
 		// Unresolved image stays literal Markdown text so nothing is silently lost.
 		lit := "![" + alt + "](" + media + ")"
-		return profile.NewParagraph(doc.TextItem(lit, snap.Marks().Empty())), false
+		return []*doc.Node{profile.NewParagraph(doc.TextItem(lit, marks.Empty()))}, false
 
 	case profile.OpaqueBlock:
 		// Paste preserves raw opaque blocks as plain paragraphs so clipboard never injects unknown blocks.
@@ -523,10 +649,10 @@ func adaptPasteNode(snap *doc.Snapshot, n *doc.Node, opt MarkdownSliceOptions) (
 		if lit == "" {
 			return nil, false
 		}
-		return profile.NewParagraph(doc.TextItem(lit, snap.Marks().Empty())), false
+		return []*doc.Node{profile.NewParagraph(doc.TextItem(lit, marks.Empty()))}, false
 
 	default:
-		return n, true
+		return []*doc.Node{n}, true
 	}
 }
 
@@ -536,25 +662,44 @@ func LocalPictures(raw string, accept func(path string) bool) []LocalPicture {
 	if raw == "" || len(raw) > MaxMarkdownPasteBytes || accept == nil {
 		return nil
 	}
-	snap, err := defaultMDCodec.parse([]byte(raw), true)
-	if err != nil || snap == nil {
+	nodes, _ := defaultMDCodec.parseSliceNodes([]byte(raw), true)
+	if len(nodes) == 0 {
 		return nil
 	}
 	var out []LocalPicture
-	snap.Root().Walk(func(n *doc.Node) bool {
-		if n.Kind() == profile.Figure {
-			dst := attrText(n, profile.FieldMedia)
-			if path, ok := LocalFile(dst); ok && accept(path) {
-				out = append(out, LocalPicture{
-					Source: dst,
-					Path:   path,
-					Alt:    strings.TrimSpace(n.Slot(0).Content().Text()),
-				})
+	for _, rootChild := range nodes {
+		rootChild.Walk(func(n *doc.Node) bool {
+			switch n.Kind() {
+			case profile.Figure:
+				dst := attrText(n, profile.FieldMedia)
+				if path, ok := LocalFile(dst); ok && accept(path) {
+					out = append(out, LocalPicture{
+						Source: dst,
+						Path:   path,
+						Alt:    strings.TrimSpace(n.Slot(0).Content().Text()),
+					})
+				}
+				return false
+			case profile.Paragraph:
+				if parts, ok := splitParagraphStandaloneImages(n); ok {
+					for _, part := range parts {
+						if part.img == nil {
+							continue
+						}
+						if path, ok := LocalFile(part.img.Source); ok && accept(path) {
+							out = append(out, LocalPicture{
+								Source: part.img.Source,
+								Path:   path,
+								Alt:    part.img.Alt,
+							})
+						}
+					}
+				}
+				return false
 			}
-			return false
-		}
-		return true
-	})
+			return true
+		})
+	}
 	return out
 }
 

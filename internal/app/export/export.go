@@ -32,8 +32,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/caelyreth/incipit/internal/app/markdown"
 	"github.com/caelyreth/incipit/internal/editor/doc"
+	"github.com/caelyreth/incipit/internal/editor/syntax"
 )
 
 // Sheet is one sheet to write: what to name its file, what its front
@@ -267,7 +267,7 @@ func (p *planner) folder(rel string, depth int, f Folder) error {
 				return fmt.Errorf("%s: %w", sheet.Title, err)
 			}
 			if snap != nil {
-				body = markdown.Document(snap.Root(), link)
+				body = syntax.EmitMarkdownDocument(snap.Root(), link)
 			}
 		}
 		file := File{Kind: KindSheet, Depth: depth, Body: body}

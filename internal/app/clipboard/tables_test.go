@@ -3,15 +3,15 @@ package clipboard
 import (
 	"testing"
 
-	"github.com/caelyreth/incipit/internal/app/markdown"
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/profile"
+	"github.com/caelyreth/incipit/internal/editor/syntax"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 )
 
-// Text another application copied as a table is one: a spreadsheet's
-// lines between tabs, or a Markdown table with its columns' alignment.
-func TestTableTextReadsSpreadsheetsAndMarkdown(t *testing.T) {
+// TableText reads tab-separated spreadsheet tables; Markdown pipe tables go
+// through syntax.ParseMarkdownSlice via Read.
+func TestTableTextReadsSpreadsheets(t *testing.T) {
 	t.Parallel()
 	s, ok := TableText("a\tb\nc\td\n")
 	if !ok || len(s.Nodes) != 1 || profile.TableShapeOf(s.Nodes[0]).Header {
@@ -20,17 +20,9 @@ func TestTableTextReadsSpreadsheetsAndMarkdown(t *testing.T) {
 	if got := len(s.Nodes[0].Slot(0).Children()); got != 2 {
 		t.Fatalf("tabs make %d rows", got)
 	}
-	s, ok = TableText("| Tide | Height |\n| :-- | --: |\n| high | 4.2 |")
-	if !ok {
-		t.Fatal("markdown table not read")
-	}
-	shape := profile.TableShapeOf(s.Nodes[0])
-	if !shape.Header || shape.Columns[0].Align != profile.AlignStart || shape.Columns[1].Align != profile.AlignEnd {
-		t.Fatalf("shape %+v", shape)
-	}
-	for _, text := range []string{"one line", "| a |\nno delimiter", ""} {
+	for _, text := range []string{"one line", "| a |\nno delimiter", "| Tide | Height |\n| :-- | --: |\n| high | 4.2 |", ""} {
 		if _, ok := TableText(text); ok {
-			t.Errorf("%q read as a table", text)
+			t.Errorf("%q read as a TSV table", text)
 		}
 	}
 }
@@ -44,7 +36,7 @@ func marksOf(kinds ...doc.MarkKind) *doc.MarkSet {
 	return ms
 }
 
-func TestTableTextReadsMarkdownTablesBack(t *testing.T) {
+func TestReadRoundTripsMarkdownTablesViaSyntax(t *testing.T) {
 	t.Parallel()
 	s := profile.Schema()
 	table := profile.TableOf([][]string{{"Left", "Mid", "Right"}, {"a | b", "c", "d"}})
@@ -60,17 +52,18 @@ func TestTableTextReadsMarkdownTablesBack(t *testing.T) {
 	))
 	aligned := doc.NewNode(profile.Table, shape.Attrs(), doc.BlockSlot(rows...))
 
-	md := markdown.Slice(vocab.Slice{Nodes: []*doc.Node{aligned}})
+	md := syntax.EmitMarkdownSlice(vocab.Slice{Nodes: []*doc.Node{aligned}})
 	want := "| Left | Mid | Right |\n| --- | :---: | ---: |\n| a \\| b | **c** | d |"
 	if md != want {
 		t.Fatalf("table = %q, want %q", md, want)
 	}
-	back, ok := TableText(md)
-	if !ok || len(back.Nodes) != 1 {
-		t.Fatalf("TableText failed to parse back %q", md)
+	c, _ := clip(t, map[string]string{FormatText: md}, nil)
+	back := c.Paste.Slice
+	if len(back.Nodes) != 1 || back.Nodes[0].Kind() != profile.Table {
+		t.Fatalf("Read failed to parse back %q: %+v", md, back)
 	}
 	gotShape := profile.TableShapeOf(back.Nodes[0])
-	if len(gotShape.Columns) != 3 ||
+	if !gotShape.Header || len(gotShape.Columns) != 3 ||
 		gotShape.Columns[0].Align != profile.AlignStart ||
 		gotShape.Columns[1].Align != profile.AlignCenter ||
 		gotShape.Columns[2].Align != profile.AlignEnd {

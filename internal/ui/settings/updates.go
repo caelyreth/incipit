@@ -12,10 +12,10 @@ import (
 	"ekesti.dev/etch/kit/control"
 	sysupdater "ekesti.dev/etch/sys/updater"
 	"ekesti.dev/etch/ui"
-	"github.com/caelyreth/incipit/internal/app/markdown"
 	appupdater "github.com/caelyreth/incipit/internal/app/updater"
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/profile"
+	"github.com/caelyreth/incipit/internal/editor/syntax"
 	"github.com/caelyreth/incipit/internal/ui/components"
 	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/caelyreth/incipit/locales"
@@ -595,7 +595,7 @@ func (s *State) updateNotesRow(
 // rich text, their strong, emphasized, struck and code runs styled as the
 // notes spell them; a block of another kind as the text it holds.
 func renderReleaseNotes(c *ui.Ctx, semantic theme.Theme, raw string, scale float32) {
-	slice, _ := markdown.Parse(raw)
+	slice, _ := syntax.ParseMarkdownSlice(raw, syntax.MarkdownSliceOptions{})
 	for _, n := range slice.Nodes {
 		releaseNotesBlock(c, semantic, n, scale)
 	}

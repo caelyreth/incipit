@@ -12,10 +12,10 @@ import (
 	"time"
 
 	"github.com/caelyreth/incipit/internal/app/manifest"
-	"github.com/caelyreth/incipit/internal/app/markdown"
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/engine"
 	"github.com/caelyreth/incipit/internal/editor/profile"
+	"github.com/caelyreth/incipit/internal/editor/syntax"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 	"github.com/caelyreth/incipit/internal/ui/pdf"
 	"github.com/caelyreth/incipit/internal/ui/theme"
@@ -36,7 +36,7 @@ func printed(t *testing.T, source string, pictures *Pictures, then ...vocab.Inte
 	}
 	e := engine.New(snap, prog, engine.Options{})
 	e.OpenView(printView)
-	slice, _ := markdown.Parse(source)
+	slice, _ := syntax.ParseMarkdownSlice(source, syntax.MarkdownSliceOptions{})
 	at := time.Unix(100, 0)
 	for _, in := range append([]vocab.Intent{vocab.Paste{Slice: slice, Text: source}}, then...) {
 		at = at.Add(time.Second)

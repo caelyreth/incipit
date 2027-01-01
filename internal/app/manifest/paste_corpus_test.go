@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/caelyreth/incipit/internal/app/markdown"
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/engine"
 	"github.com/caelyreth/incipit/internal/editor/profile"
+	"github.com/caelyreth/incipit/internal/editor/syntax"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 )
 
@@ -185,10 +185,10 @@ func TestTypedMarkdownEqualsPasted(t *testing.T) {
 				t.Fatalf("typed snapshot invalid: %v", err)
 			}
 
-			// 2. Pasted through markdown.Parse -> vocab.Paste.
-			slice, ok := markdown.Parse(tc.md)
+			// 2. Pasted through syntax.ParseMarkdownSlice -> vocab.Paste.
+			slice, ok := syntax.ParseMarkdownSlice(tc.md, syntax.MarkdownSliceOptions{})
 			if !ok {
-				t.Fatalf("markdown.Parse(%q) returned formatted=false", tc.md)
+				t.Fatalf("syntax.ParseMarkdownSlice(%q) returned formatted=false", tc.md)
 			}
 			pastedSnap, err := profile.EmptyPage(1, 11, doc.NewInterner())
 			if err != nil {

@@ -8,9 +8,9 @@ import (
 	"time"
 
 	"github.com/caelyreth/incipit/internal/app/clipboard"
-	"github.com/caelyreth/incipit/internal/app/markdown"
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/profile"
+	"github.com/caelyreth/incipit/internal/editor/syntax"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 	"ekesti.dev/etch/sys/transfer"
 )
@@ -159,7 +159,7 @@ func TestPasteTranslatesHTMLAndMarkdownAndMatchStyleStaysLiteral(t *testing.T) {
 			transfer.Bytes(transfer.Text, []byte("From Web\n\nHello world")),
 		))
 		in := el.Editor.clipOf(data).Paste
-		if got, want := markdown.Slice(in.Slice), "## From Web\n\nHello **world**"; got != want {
+		if got, want := syntax.EmitMarkdownSlice(in.Slice), "## From Web\n\nHello **world**"; got != want {
 			t.Fatalf("pasted HTML slice = %q, want %q", got, want)
 		}
 	})
@@ -171,7 +171,7 @@ func TestPasteTranslatesHTMLAndMarkdownAndMatchStyleStaysLiteral(t *testing.T) {
 			transfer.Bytes(transfer.Text, []byte("# Title\n\n**bold**")),
 		))
 		in := el.Editor.clipOf(data).Paste
-		if got, want := markdown.Slice(in.Slice), "# Title\n\n**bold**"; got != want {
+		if got, want := syntax.EmitMarkdownSlice(in.Slice), "# Title\n\n**bold**"; got != want {
 			t.Fatalf("pasted VS Code Markdown = %q, want %q", got, want)
 		}
 	})
@@ -187,7 +187,7 @@ func TestPasteTranslatesHTMLAndMarkdownAndMatchStyleStaysLiteral(t *testing.T) {
 		if len(in.Slice.Nodes) != 1 || in.Slice.Nodes[0].Kind() != profile.Heading || profile.HeadingLevel(in.Slice.Nodes[0]) != 2 {
 			t.Fatalf("pasted nodes = %+v, want single level-2 heading", in.Slice.Nodes)
 		}
-		if got, want := markdown.Slice(in.Slice), "## 一、数据结构与抽象数据类型（ADT）"; got != want {
+		if got, want := syntax.EmitMarkdownSlice(in.Slice), "## 一、数据结构与抽象数据类型（ADT）"; got != want {
 			t.Fatalf("pasted heading = %q, want %q", got, want)
 		}
 	})
@@ -205,7 +205,7 @@ func TestPasteTranslatesHTMLAndMarkdownAndMatchStyleStaysLiteral(t *testing.T) {
 		if len(children) != 2 || children[0].Kind() != profile.Heading || profile.HeadingLevel(children[0]) != 2 {
 			t.Fatalf("unexpected children: %+v", children)
 		}
-		if got := markdown.Document(el.Editor.Engine.Snapshot().Root(), nil); got != "## Notes\n\nWith *em*, ~~strike~~, and $E = mc^2$\n" {
+		if got := syntax.EmitMarkdownDocument(el.Editor.Engine.Snapshot().Root(), nil); got != "## Notes\n\nWith *em*, ~~strike~~, and $E = mc^2$\n" {
 			t.Fatalf("document =\n%s", got)
 		}
 	})

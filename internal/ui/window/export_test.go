@@ -13,10 +13,10 @@ import (
 	"time"
 
 	"github.com/caelyreth/incipit/internal/app/export"
-	"github.com/caelyreth/incipit/internal/app/markdown"
 	"github.com/caelyreth/incipit/internal/app/themes"
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/profile"
+	"github.com/caelyreth/incipit/internal/editor/syntax"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 	"github.com/caelyreth/incipit/internal/ui/pdf"
 	"github.com/caelyreth/incipit/internal/ui/shell"
@@ -519,7 +519,7 @@ func TestExportPreviewPage2RendersTextOnL1ScrollWithoutRootRebuild(t *testing.T)
 	if el == nil {
 		t.Fatal("active page element not found")
 	}
-	slice, _ := markdown.Parse(sb.String())
+	slice, _ := syntax.ParseMarkdownSlice(sb.String(), syntax.MarkdownSliceOptions{})
 	if !el.Editor.Do(vocab.Paste{Slice: slice, Text: sb.String()}, time.Now()) {
 		t.Fatal("paste failed")
 	}

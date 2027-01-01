@@ -209,28 +209,26 @@ func TestFrontMatterSaysTheSheet(t *testing.T) {
 // it, so what it writes is only what the host hands it.
 func TestExportDependsOnlyOnStructure(t *testing.T) {
 	t.Parallel()
-	allowed := []string{"internal/app/markdown", "internal/editor/doc"}
-	for _, dir := range []string{".", "../markdown"} {
-		files, _ := filepath.Glob(filepath.Join(dir, "*.go"))
-		for _, file := range files {
-			if strings.HasSuffix(file, "_test.go") {
+	allowed := []string{"internal/editor/doc", "internal/editor/syntax"}
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range files {
+		if strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), file, nil, parser.ImportsOnly)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, imp := range f.Imports {
+			p, ok := strings.CutPrefix(strings.Trim(imp.Path.Value, `"`), "github.com/caelyreth/incipit/")
+			if !ok {
 				continue
 			}
-			f, err := parser.ParseFile(token.NewFileSet(), file, nil, parser.ImportsOnly)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, imp := range f.Imports {
-				p, ok := strings.CutPrefix(strings.Trim(imp.Path.Value, `"`), "github.com/caelyreth/incipit/")
-				if !ok {
-					continue
-				}
-				if dir == "../markdown" {
-					allowed = []string{"internal/editor/doc", "internal/editor/profile", "internal/editor/vocab"}
-				}
-				if !slices.Contains(allowed, p) {
-					t.Errorf("%s imports %s: export and markdown read structure only", file, p)
-				}
+			if !slices.Contains(allowed, p) {
+				t.Errorf("%s imports %s: export reads structure and syntax only", file, p)
 			}
 		}
 	}
