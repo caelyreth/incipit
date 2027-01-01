@@ -16,10 +16,11 @@ const benchText = "Some **strong** and *em* text (pairs [nested]) `code` 中文E
 
 func benchPage(b *testing.B) (*engine.Engine, func(vocab.Intent)) {
 	b.Helper()
-	prog, err := Compile(nil, false)
+	bundle, err := Compile(vocab.CapsAll, nil, false)
 	if err != nil {
 		b.Fatal(err)
 	}
+	prog := bundle.Program
 	snap, _ := profile.EmptyPage(1, 5, doc.NewInterner())
 	e := engine.New(snap, prog, engine.Options{})
 	e.OpenView(1)

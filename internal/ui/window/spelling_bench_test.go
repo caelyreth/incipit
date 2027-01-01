@@ -27,10 +27,11 @@ func BenchmarkAKeystrokeInALongParagraphChecksItsSentence(b *testing.B) {
 	sentence := "The tide went out at dawn and teh boats lay on the sand, waitng for the sea. "
 	for _, grammar := range []bool{false, true} {
 		b.Run(fmt.Sprintf("words=2500/grammar=%v", grammar), func(b *testing.B) {
-			prog, err := manifest.Compile(policy.Values{checkGrammarKey: grammar}, true)
+			bundle, err := manifest.Compile(0, policy.Values{checkGrammarKey: grammar}, true)
 			if err != nil {
 				b.Fatal(err)
 			}
+			prog := bundle.Program
 			snap, err := profile.EmptyPage(1, 7, doc.NewInterner())
 			if err != nil {
 				b.Fatal(err)

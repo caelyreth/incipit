@@ -17,10 +17,11 @@ import (
 
 func newSlashTestElement(t *testing.T, values policy.Values) *Element {
 	t.Helper()
-	prog, err := manifest.Compile(values, false)
+	b, err := manifest.Compile(0, values, false)
 	if err != nil {
 		t.Fatal(err)
 	}
+	prog := b.Program
 	snap, err := profile.EmptyPage(1, 5, doc.NewInterner())
 	if err != nil {
 		t.Fatal(err)

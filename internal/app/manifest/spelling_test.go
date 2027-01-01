@@ -501,10 +501,11 @@ func TestTypeAndMoveSkipSpellingAnalyzerDuringDispatch(t *testing.T) {
 	spelling.Use(cc)
 	t.Cleanup(func() { spelling.Use(nil) })
 
-	prog, err := Compile(policy.Values{spelling.ID + ".correct": false}, true)
+	b, err := Compile(vocab.CapsAll, policy.Values{spelling.ID + ".correct": false}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
+	prog := b.Program
 	snap, err := profile.EmptyPage(1, 7, doc.NewInterner())
 	if err != nil {
 		t.Fatal(err)

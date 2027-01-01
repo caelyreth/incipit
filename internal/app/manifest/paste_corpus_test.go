@@ -83,10 +83,11 @@ func structuralForm(snap *doc.Snapshot) string {
 // document structure as pasting the Markdown through the reader.
 func TestTypedMarkdownEqualsPasted(t *testing.T) {
 	t.Parallel()
-	prog, err := Compile(nil, true)
+	b, err := Compile(vocab.CapsAll, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
+	prog := b.Program
 	type step struct {
 		text   string
 		intent vocab.Intent

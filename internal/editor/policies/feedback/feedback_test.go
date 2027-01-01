@@ -22,10 +22,11 @@ type page struct {
 
 func open(t *testing.T) *page {
 	t.Helper()
-	prog, err := manifest.Compile(nil, true)
+	b, err := manifest.Compile(0, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
+	prog := b.Program
 	return openProgram(t, prog)
 }
 

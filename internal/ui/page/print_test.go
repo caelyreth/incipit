@@ -26,10 +26,11 @@ import (
 // a sheet, after the intents given.
 func printed(t *testing.T, source string, pictures *Pictures, then ...vocab.Intent) (*pdf.Drawing, *pdf.Flow) {
 	t.Helper()
-	prog, err := manifest.Compile(nil, true)
+	b, err := manifest.Compile(0, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
+	prog := b.Program
 	snap, err := profile.EmptyPage(1, 7, doc.NewInterner())
 	if err != nil {
 		t.Fatal(err)
@@ -126,10 +127,11 @@ func right(d *pdf.Drawing) float32 {
 // block in its place, and no caret.
 func TestAPagePrintsWhatItShows(t *testing.T) {
 	t.Parallel()
-	prog, err := manifest.Compile(nil, true)
+	b, err := manifest.Compile(0, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
+	prog := b.Program
 	snap, err := profile.EmptyPage(1, 7, doc.NewInterner())
 	if err != nil {
 		t.Fatal(err)

@@ -198,7 +198,8 @@ func TestTypingOverARangeFromBeforeAMarkerKeepsItsLists(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		prog, _ := Compile(nil, true)
+		b, _ := Compile(vocab.CapsAll, nil, true)
+		prog := b.Program
 		p.e = engine.New(snap, prog, engine.Options{})
 		p.e.OpenView(1)
 		root := snap.Root()

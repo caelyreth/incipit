@@ -46,10 +46,11 @@ func TestAPreeditStandsWhereItsCommitLands(t *testing.T) {
 	reveal := notation.RevealShown
 	open := func(lines []string) *Element {
 		el := newElement(t)
-		prog, err := manifest.Compile(policy.Values{notation.ID + ".reveal": reveal}, true)
+		b, err := manifest.Compile(0, policy.Values{notation.ID + ".reveal": reveal}, true)
 		if err != nil {
 			t.Fatal(err)
 		}
+		prog := b.Program
 		el.Editor.Engine.SetProgram(prog)
 		if len(lines) > 1 {
 			write(el, lines[:len(lines)-1]...)
@@ -260,10 +261,11 @@ func (imeCorrector) Correction(text string, from, to int) string {
 func TestIMECommitAppliesPoliciesOnlyToCommittedText(t *testing.T) {
 	spelling.Use(imeCorrector{})
 	t.Cleanup(func() { spelling.Use(nil) })
-	prog, err := manifest.Compile(policy.Values{spelling.ID + ".correct": true}, true)
+	b, err := manifest.Compile(0, policy.Values{spelling.ID + ".correct": true}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
+	prog := b.Program
 	for _, tc := range []struct {
 		name, preedit, commit, want string
 	}{

@@ -557,10 +557,11 @@ func TestTypingOutsideMarksOnOpenAndSetProgramStaysUnmarked(t *testing.T) {
 			seed := open(t)
 			seed.typeText(tc.typed)
 			snap := seed.e.Snapshot()
-			prog, err := Compile(nil, true)
+			b, err := Compile(vocab.CapsAll, nil, true)
 			if err != nil {
 				t.Fatal(err)
 			}
+			prog := b.Program
 			e := engine.New(snap, prog, engine.Options{Trace: true})
 			e.OpenView(1)
 			p := &page{t: t, e: e, now: seed.now}
@@ -575,10 +576,11 @@ func TestTypingOutsideMarksOnOpenAndSetProgramStaysUnmarked(t *testing.T) {
 	p := open(t)
 	p.typeText("**bold**")
 	p.wantShown("[**]bold[**]|")
-	prog, err := Compile(policy.Values{notation.ID + ".reveal": notation.RevealHidden}, true)
+	b, err := Compile(vocab.CapsAll, policy.Values{notation.ID + ".reveal": notation.RevealHidden}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
+	prog := b.Program
 	p.e.SetProgram(prog)
 	p.typeText("x")
 	p.want("page(paragraph(<bold>x))")

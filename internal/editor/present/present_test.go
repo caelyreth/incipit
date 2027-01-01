@@ -16,10 +16,11 @@ import (
 // its unit is unchanged.
 func TestStopsAreOrderedAndUnitsMemoised(t *testing.T) {
 	t.Parallel()
-	prog, err := manifest.Compile(nil, true)
+	b, err := manifest.Compile(0, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
+	prog := b.Program
 	snap, _ := profile.EmptyPage(1, 3, doc.NewInterner())
 	e := engine.New(snap, prog, engine.Options{})
 	e.OpenView(1)
@@ -61,10 +62,11 @@ func TestStopsAreOrderedAndUnitsMemoised(t *testing.T) {
 // to a UTF-16 place in that text. Projected notation adds none.
 func TestAccessibilityTextAndStops(t *testing.T) {
 	t.Parallel()
-	prog, err := manifest.Compile(nil, true)
+	b, err := manifest.Compile(0, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
+	prog := b.Program
 	snap, _ := profile.EmptyPage(1, 4, doc.NewInterner())
 	e := engine.New(snap, prog, engine.Options{})
 	e.OpenView(1)
@@ -128,10 +130,11 @@ func TestAccessibilityTextAndStops(t *testing.T) {
 // empty-box placeholder.
 func TestObjectAccessibilityUsesItsRole(t *testing.T) {
 	t.Parallel()
-	prog, err := manifest.Compile(nil, true)
+	b, err := manifest.Compile(0, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
+	prog := b.Program
 	snap, _ := profile.EmptyPage(1, 6, doc.NewInterner())
 	e := engine.New(snap, prog, engine.Options{})
 	e.OpenView(1)
@@ -167,10 +170,11 @@ func TestObjectAccessibilityUsesItsRole(t *testing.T) {
 // their open cards, code, CJK and text past the BMP.
 func TestAccessibleOffsetsIndexMatchesScan(t *testing.T) {
 	t.Parallel()
-	prog, err := manifest.Compile(nil, true)
+	b, err := manifest.Compile(0, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
+	prog := b.Program
 	snap, _ := profile.EmptyPage(1, 3, doc.NewInterner())
 	e := engine.New(snap, prog, engine.Options{})
 	e.OpenView(1)
@@ -213,10 +217,11 @@ func TestAccessibleOffsetsIndexMatchesScan(t *testing.T) {
 // and a new block lists the units again.
 func TestTypingKeepsTheUnits(t *testing.T) {
 	t.Parallel()
-	prog, err := manifest.Compile(nil, true)
+	b, err := manifest.Compile(0, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
+	prog := b.Program
 	snap, _ := profile.EmptyPage(1, 3, doc.NewInterner())
 	e := engine.New(snap, prog, engine.Options{})
 	e.OpenView(1)
@@ -249,10 +254,11 @@ func TestTypingKeepsTheUnits(t *testing.T) {
 // renderer asks for any more is let go.
 func TestASketchStandsInWithoutTextAndPresentationsNotAskedForGo(t *testing.T) {
 	t.Parallel()
-	prog, err := manifest.Compile(nil, true)
+	b, err := manifest.Compile(0, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
+	prog := b.Program
 	snap, _ := profile.EmptyPage(1, 3, doc.NewInterner())
 	e := engine.New(snap, prog, engine.Options{})
 	e.OpenView(1)

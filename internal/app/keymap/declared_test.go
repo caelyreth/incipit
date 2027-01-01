@@ -8,11 +8,11 @@ func declared() []Command {
 }
 
 func declaredFor(platform Platform) []Command {
-	prog, err := manifest.Compile(nil, false)
+	b, err := manifest.Compile(0, nil, false)
 	if err != nil {
 		panic(err)
 	}
-	return DeclaredFor(prog.Catalog(), platform)
+	return DeclaredFor(b.Program.Catalog(), platform)
 }
 
 // defaulted are the declared commands with a default key.

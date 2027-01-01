@@ -156,10 +156,11 @@ func TestAPointerDoubleClickInSpaceUsesTheWordsPolicy(test *testing.T) {
 	test.Parallel()
 	for _, nearby := range []bool{false, true} {
 		gesture := newGestureHarness(test)
-		program, err := manifest.Compile(policy.Values{"words.nearbyContent": nearby}, true)
+		b, err := manifest.Compile(0, policy.Values{"words.nearbyContent": nearby}, true)
 		if err != nil {
 			test.Fatal(err)
 		}
+		program := b.Program
 		gesture.el.Editor.Engine.SetProgram(program)
 		gesture.el.relayout()
 		pointerX, pointerY := pointAt(test, gesture.el, 6)

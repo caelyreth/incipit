@@ -189,10 +189,11 @@ const allSurfaces = offers.SurfaceTools | offers.SurfaceDock | offers.SurfaceMen
 // bar previews them every frame.
 func runTraceFrom(t *testing.T, seed uint64, length int, start *doc.Snapshot, draw func(*rand.Rand, *engine.Engine) vocab.Intent) {
 	t.Helper()
-	prog, err := Compile(nil, true)
+	b, err := Compile(vocab.CapsAll, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
+	prog := b.Program
 	rng := rand.New(rand.NewPCG(seed, 99))
 	var faults []error
 	e := engine.New(start, prog, engine.Options{Log: true, Fault: func(err error) { faults = append(faults, err) }})

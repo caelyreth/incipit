@@ -23,10 +23,11 @@ func open(t *testing.T) *page { return openWith(t, nil) }
 
 // openWith opens a page under settings values.
 func openWith(t *testing.T, values policy.Values) *page {
-	prog, err := Compile(values, true)
+	b, err := Compile(vocab.CapsAll, values, true)
 	if err != nil {
 		t.Fatal(err)
 	}
+	prog := b.Program
 	if r := prog.Report(); len(r.Dropped)+len(r.Shadowed) > 0 {
 		t.Logf("report:\n%s", r)
 	}
@@ -261,10 +262,11 @@ func revealed(t *testing.T, reveal string) *page {
 // already does.
 func TestNoRuleIsShadowed(t *testing.T) {
 	t.Parallel()
-	prog, err := Compile(nil, true)
+	b, err := Compile(vocab.CapsAll, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
+	prog := b.Program
 	if s := prog.Report().Shadowed; len(s) > 0 {
 		t.Fatalf("shadowed rules: %v", s)
 	}

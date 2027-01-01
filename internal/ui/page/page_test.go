@@ -28,10 +28,11 @@ func newElement(t *testing.T) *Element {
 
 func newElementWith(t *testing.T, opts engine.Options) *Element {
 	t.Helper()
-	prog, err := manifest.Compile(nil, true)
+	b, err := manifest.Compile(0, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
+	prog := b.Program
 	snap, err := profile.EmptyPage(1, 7, doc.NewInterner())
 	if err != nil {
 		t.Fatal(err)
@@ -754,10 +755,11 @@ func TestClickingAndLineEdgesAroundMarksStayOutside(t *testing.T) {
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					el := newElement(t)
-					prog, err := manifest.Compile(policy.Values{notation.ID + ".reveal": reveal}, true)
+					b, err := manifest.Compile(0, policy.Values{notation.ID + ".reveal": reveal}, true)
 					if err != nil {
 						t.Fatal(err)
 					}
+					prog := b.Program
 					el.Editor.Engine.SetProgram(prog)
 					typeText(el, tc.typed)
 					el.relayout()

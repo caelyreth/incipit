@@ -180,10 +180,11 @@ func TestMisspelledWaveWaitsUntilCaretLeavesTypedWord(t *testing.T) {
 func TestClickingAutocorrectedWordRestoresOriginal(t *testing.T) {
 	spelling.Use(autocorrects{"tdie": "tide"})
 	t.Cleanup(func() { spelling.Use(nil) })
-	prog, err := manifest.Compile(policy.Values{spelling.ID + ".correct": true}, true)
+	b, err := manifest.Compile(0, policy.Values{spelling.ID + ".correct": true}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
+	prog := b.Program
 	snap, err := profile.EmptyPage(1, 7, doc.NewInterner())
 	if err != nil {
 		t.Fatal(err)
@@ -224,10 +225,11 @@ func TestClickingAutocorrectedWordRestoresOriginal(t *testing.T) {
 func TestInlinePredictionGhostTextAndTabAccept(t *testing.T) {
 	spelling.Use(autocorrects{"uncomp": ""})
 	t.Cleanup(func() { spelling.Use(nil) })
-	prog, err := manifest.Compile(policy.Values{spelling.ID + ".predict": true}, true)
+	b, err := manifest.Compile(0, policy.Values{spelling.ID + ".predict": true}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
+	prog := b.Program
 	snap, err := profile.EmptyPage(1, 7, doc.NewInterner())
 	if err != nil {
 		t.Fatal(err)
@@ -286,10 +288,11 @@ func TestInlinePredictionGhostTextAndTabAccept(t *testing.T) {
 func TestInlinePredictionAnimatesInChangeAndOut(t *testing.T) {
 	spelling.Use(autocorrects{"uncomp": ""})
 	t.Cleanup(func() { spelling.Use(nil) })
-	prog, err := manifest.Compile(policy.Values{spelling.ID + ".predict": true}, true)
+	b, err := manifest.Compile(0, policy.Values{spelling.ID + ".predict": true}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
+	prog := b.Program
 	snap, err := profile.EmptyPage(1, 7, doc.NewInterner())
 	if err != nil {
 		t.Fatal(err)

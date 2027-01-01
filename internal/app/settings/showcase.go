@@ -101,12 +101,12 @@ func (p *ShowcasePlayer) configure(values policy.Values) {
 		on = policy.Values{}
 	}
 	on[policy.EnabledKey(p.policy)] = true
-	prog, err := manifest.Compile(on, false)
+	b, err := manifest.Compile(0, on, false)
 	if err != nil {
 		p.err = err
 		return
 	}
-	p.prog = prog
+	p.prog = b.Program
 }
 
 // Opacity is the page's fade at now: rising after a restart, falling

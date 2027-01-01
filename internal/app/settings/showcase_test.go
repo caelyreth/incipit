@@ -24,10 +24,11 @@ func showcaseOpen(e *engine.Engine) ShowcasePage {
 
 // showcases are the product's declared showcases, by policy.
 func showcaseScripts(t *testing.T) map[string]policy.Showcase {
-	prog, err := manifest.Compile(nil, false)
+	b, err := manifest.Compile(0, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
+	prog := b.Program
 	out := map[string]policy.Showcase{}
 	for _, p := range prog.Catalog().Policies {
 		if p.Showcase != nil {

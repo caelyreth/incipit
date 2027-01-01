@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/policies/blocks"
 	"github.com/caelyreth/incipit/internal/editor/policies/cjk"
 	"github.com/caelyreth/incipit/internal/editor/policies/code"
@@ -37,8 +38,31 @@ import (
 	"github.com/caelyreth/incipit/internal/editor/policies/words"
 	"github.com/caelyreth/incipit/internal/editor/policy"
 	"github.com/caelyreth/incipit/internal/editor/profile"
+	"github.com/caelyreth/incipit/internal/editor/syntax"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 )
+
+// Feature is a self-contained extensible construct bundle combining its
+// syntax rule + profile KindBundle with an optional live editing policy and
+// policy ordering rules. Registered at manifest.Compile with zero edits to
+// doc, vocab, policy, present, or engine.
+type Feature struct {
+	Syntax  syntax.Feature
+	Policy  *policy.Policy
+	Resolve []policy.Order
+}
+
+// CompiledBundle is the single compile-time partial evaluation output for
+// (Capabilities × OptionValues × Features): one schema, profile, bidirectional
+// syntax codec, read-only notation spec, and compiled policy program.
+type CompiledBundle struct {
+	Caps    vocab.CapabilitySet
+	Schema  *doc.Schema
+	Profile vocab.Profile
+	Codec   syntax.FileCodec
+	Dialect vocab.NotationSpec
+	Program *policy.Program
+}
 
 // Manifest lists the product's policies.
 //
@@ -69,13 +93,15 @@ var (
 	// development builds, and tests ask for it by Compile's strict.
 	Checked      bool
 	compileMu    sync.Mutex
-	compileCache = map[string]*policy.Program{}
+	compileCache = map[string]*CompiledBundle{}
 )
 
 const maxCompileCacheEntries = 128
 
-func compileCacheKey(strict bool, values policy.Values) (string, bool) {
+func compileCacheKey(caps vocab.CapabilitySet, strict bool, values policy.Values) (string, bool) {
 	var sb strings.Builder
+	sb.WriteString(strconv.FormatUint(uint64(caps), 16))
+	sb.WriteByte(';')
 	if strict {
 		sb.WriteString("1;")
 	} else {
@@ -140,26 +166,101 @@ func compileCacheKey(strict bool, values policy.Values) (string, bool) {
 	return sb.String(), true
 }
 
-// Compile builds the program for settings values, checked where strict
-// asks it or Checked is set.
-func Compile(values policy.Values, strict bool) (*policy.Program, error) {
+// Compile evaluates (caps × values × features) once and returns a cohesive
+// *CompiledBundle{Caps, Schema, Profile, Codec, Dialect, Program}.
+// When caps == 0, vocab.CapsAll is used. Default-feature calls are cached by
+// (caps, strict, spellingEpoch, values).
+func Compile(caps vocab.CapabilitySet, values policy.Values, strict bool, features ...Feature) (*CompiledBundle, error) {
+	if caps == 0 {
+		caps = vocab.CapsAll
+	}
 	compileMu.Lock()
 	defer compileMu.Unlock()
+
 	effStrict := strict || Checked
-	key, cacheable := compileCacheKey(effStrict, values)
-	if cacheable {
-		if prog, ok := compileCache[key]; ok {
-			return prog, nil
+	cacheable := false
+	var key string
+	if len(features) == 0 {
+		key, cacheable = compileCacheKey(caps, effStrict, values)
+		if cacheable {
+			if b, ok := compileCache[key]; ok {
+				return b, nil
+			}
 		}
 	}
-	m := Manifest
-	m.Strict = effStrict
+
+	var kindBundles []profile.KindBundle
+	var syntaxFeatures []syntax.Feature
+	enabled := slices.Clone(Manifest.Enabled)
+	resolve := slices.Clone(Manifest.Resolve)
+	for _, f := range features {
+		if f.Syntax.Cap != 0 && !caps.Has(f.Syntax.Cap) {
+			continue
+		}
+		if f.Syntax.Bundle.ID != "" {
+			kindBundles = append(kindBundles, f.Syntax.Bundle)
+		}
+		if f.Syntax.ID != "" || f.Syntax.IncBlock != nil || f.Syntax.IncInline != nil || f.Syntax.Bundle.ID != "" {
+			syntaxFeatures = append(syntaxFeatures, f.Syntax)
+		}
+		if f.Policy != nil {
+			enabled = append(enabled, f.Policy)
+		}
+		resolve = append(resolve, f.Resolve...)
+	}
+
+	prof := profile.ProfileFor(caps, kindBundles...)
+	schema := prof.Schema()
+
+	var codec syntax.FileCodec
+	if !caps.HasAny(vocab.CapInOnly) && caps.HasAny(vocab.CapMDCompat) && len(syntaxFeatures) == 0 {
+		codec = syntax.NewMDCodecWithSchema(schema, caps)
+	} else {
+		codec = syntax.NewIncCodecWithSchema(schema, caps, syntaxFeatures...)
+	}
+
+	nopts := notationOptionsFrom(values)
+	dialect := codec.AsNotation(caps, nopts)
+
+	m := policy.Manifest{
+		Enabled: enabled,
+		Profile: prof,
+		Caps:    caps,
+		Resolve: resolve,
+		Strict:  effStrict,
+	}
 	prog, err := policy.Compile(m, values)
-	if err == nil && cacheable {
+	if err != nil {
+		return nil, err
+	}
+
+	bundle := &CompiledBundle{
+		Caps:    caps,
+		Schema:  schema,
+		Profile: prof,
+		Codec:   codec,
+		Dialect: dialect,
+		Program: prog,
+	}
+	if cacheable {
 		if len(compileCache) >= maxCompileCacheEntries {
 			clear(compileCache)
 		}
-		compileCache[key] = prog
+		compileCache[key] = bundle
 	}
-	return prog, err
+	return bundle, nil
+}
+
+func notationOptionsFrom(values policy.Values) syntax.NotationOptions {
+	var opts syntax.NotationOptions
+	if v, ok := values[notation.ID+".underscores"].(bool); ok {
+		opts.Underscores = v
+	}
+	if v, ok := values[notation.ID+".reveal"].(string); ok && v == notation.RevealHidden {
+		opts.Hidden = true
+	}
+	if v, ok := values[notation.ID+".bulletStyle"].(string); ok && v == notation.BulletDot {
+		opts.BulletDot = true
+	}
+	return opts
 }

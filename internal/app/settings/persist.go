@@ -110,10 +110,11 @@ func (s *State) Decode(data []byte) error {
 	if err != nil {
 		return err
 	}
-	prog, err := manifest.Compile(values, false)
+	b, err := manifest.Compile(0, values, false)
 	if err != nil {
 		return fmt.Errorf("settings: compile saved policy values: %w", err)
 	}
+	prog := b.Program
 	keys, err := parseOverrides(keymap.Declared(prog.Catalog()), record.Keymap)
 	if err != nil {
 		return err

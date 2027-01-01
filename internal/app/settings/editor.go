@@ -59,11 +59,11 @@ func SetOption(key string, value any) Change {
 }
 
 func mustCompile(values policy.Values) *policy.Program {
-	prog, err := manifest.Compile(values, false)
+	b, err := manifest.Compile(0, values, false)
 	if err != nil {
 		panic(err)
 	}
-	return prog
+	return b.Program
 }
 
 // PrintProgram is the program a printed page is read through: the one
@@ -75,7 +75,11 @@ func (s *State) PrintProgram() (*policy.Program, error) {
 		values = policy.Values{}
 	}
 	values["notation.reveal"] = "hidden"
-	return manifest.Compile(values, false)
+	b, err := manifest.Compile(0, values, false)
+	if err != nil {
+		return nil, err
+	}
+	return b.Program, nil
 }
 
 func (s *State) applyPolicy(change Change) (Outcome, error) {
@@ -95,11 +99,11 @@ func (s *State) applyPolicy(change Change) (Outcome, error) {
 	if maps.Equal(candidate, s.Policy) {
 		return Outcome{Applied: true}, nil
 	}
-	prog, err := manifest.Compile(candidate, false)
+	b, err := manifest.Compile(0, candidate, false)
 	if err != nil {
 		return Outcome{}, err
 	}
-	s.Policy, s.Program = candidate, prog
+	s.Policy, s.Program = candidate, b.Program
 	return Outcome{Applied: true, PolicyChanged: true}, nil
 }
 

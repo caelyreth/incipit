@@ -20,10 +20,11 @@ import (
 
 func newBenchElement(b *testing.B, content string) *Element {
 	b.Helper()
-	prog, err := manifest.Compile(nil, true)
+	bundle, err := manifest.Compile(0, nil, true)
 	if err != nil {
 		b.Fatal(err)
 	}
+	prog := bundle.Program
 	snap, err := profile.EmptyPage(1, 7, doc.NewInterner())
 	if err != nil {
 		b.Fatal(err)

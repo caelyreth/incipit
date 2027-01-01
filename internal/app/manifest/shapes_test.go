@@ -160,10 +160,11 @@ func TestRandomShapesKeepTheInvariants(t *testing.T) {
 // catalogIntent is commandIntent over the whole catalog of prog.
 func catalogIntent(t *testing.T) func(*rand.Rand, *engine.Engine) vocab.Intent {
 	t.Helper()
-	prog, err := Compile(nil, true)
+	b, err := Compile(vocab.CapsAll, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
+	prog := b.Program
 	var commands []vocab.CommandID
 	for _, c := range prog.Catalog().Commands {
 		commands = append(commands, c.ID)
