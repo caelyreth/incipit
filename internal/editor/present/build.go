@@ -279,3 +279,139 @@ func (k unitKey) isOpen(id doc.ID) bool {
 	}
 	return slices.Contains(strings.Split(k.open, ","), id.String())
 }
+
+// buildStops builds only a unit's caret stops using prog.Projecting() facts,
+// skipping all non-projecting style/spelling analyzers and Surface.Items.
+func buildStops(e env, u UnitRef, n *doc.Node) []Stop {
+	var out []Stop
+	var surface int32
+	if e.r.Schema().IsObject(n.Kind()) {
+		if u.Gap != nil && u.Gaps[0] {
+			out = append(out, Stop{Caret: doc.CaretAt(*u.Gap), Surface: -1, Class: StopGap})
+		}
+		var held func(n *doc.Node)
+		held = func(n *doc.Node) {
+			for i, sl := range n.Slots() {
+				if sl.IsInline() {
+					out = flowStops(e, out, doc.SlotRef{Node: n.ID(), Slot: i}, &surface)
+					continue
+				}
+				for _, c := range sl.Children() {
+					held(c)
+				}
+			}
+		}
+		held(n)
+		if u.Gap != nil && u.Gaps[1] {
+			after := doc.Pos{Node: u.Gap.Node, Slot: u.Gap.Slot, Offset: u.Gap.Offset + 1}
+			out = append(out, Stop{Caret: doc.CaretAt(after), Surface: -1, Class: StopGap})
+		}
+		return out
+	}
+	ref, ok := vocab.FirstTextSlot(n)
+	if !ok || ref.Node != n.ID() {
+		return out
+	}
+	return flowStops(e, out, ref, &surface)
+}
+
+func flowStops(e env, out []Stop, ref doc.SlotRef, nextSurface *int32) []Stop {
+	prog, store, r, view := e.prog, e.store, e.r, e.view
+	owner, _ := r.Node(ref.Node)
+	content := owner.Slot(ref.Slot).Content()
+	index := *nextSurface
+	*nextSurface++
+
+	var ghosts []policy.Fact
+	for _, k := range prog.Projecting() {
+		for _, f := range prog.FactsIn(store, r, view, ref, k) {
+			if f.Glyph != nil && !f.Glyph.Virtual {
+				ghosts = append(ghosts, f)
+			}
+		}
+	}
+	if len(ghosts) > 1 {
+		slices.SortStableFunc(ghosts, func(a, b policy.Fact) int {
+			if a.Outer.From.At != b.Outer.From.At {
+				return a.Outer.From.At - b.Outer.From.At
+			}
+			return a.Outer.From.Stop - b.Outer.From.Stop
+		})
+	}
+	out = slices.Grow(out, content.Len()+1)
+	mark := len(out)
+	flush := func() {
+		stops := out[mark:]
+		order := func(a, b Stop) int {
+			if a.Offset() != b.Offset() {
+				return a.Offset() - b.Offset()
+			}
+			return a.Caret.Stop - b.Caret.Stop
+		}
+		if !slices.IsSortedFunc(stops, order) {
+			slices.SortStableFunc(stops, order)
+		}
+		stops = slices.CompactFunc(stops, func(a, b Stop) bool { return a.Caret == b.Caret })
+		out = out[:mark+len(stops)]
+		mark = len(out)
+	}
+	gi := 0
+	emitGhosts := func(at int) {
+		for gi < len(ghosts) && ghosts[gi].Outer.From.At <= at {
+			f, g := ghosts[gi], ghosts[gi].Glyph
+			off, from, to := f.Outer.From.At, f.Outer.From.Stop, f.Outer.To.Stop
+			if from < 0 {
+				out = append(out, Stop{Caret: doc.Caret{Pos: doc.At(ref, off), Stop: from}, Surface: index, Class: StopGhost, Outside: g.Block})
+			}
+			for s := from + 1; s <= to; s++ {
+				if s != 0 {
+					out = append(out, Stop{Caret: doc.Caret{Pos: doc.At(ref, off), Stop: s}, Surface: index, Class: StopGhost})
+				}
+			}
+			gi++
+		}
+	}
+	out = append(out, Stop{Caret: doc.CaretAt(doc.At(ref, 0)), Surface: index, Class: StopFlow})
+	content.Each(func(at int, it doc.Item) bool {
+		if it.Node != nil {
+			emitGhosts(at)
+			if src, ok := vocab.FirstTextSlot(it.Node); ok && src.Node == it.Node.ID() {
+				flush()
+				out = flowStops(e, out, src, nextSurface)
+				mark = len(out)
+			}
+			out = append(out, Stop{Caret: doc.CaretAt(doc.At(ref, at+1)), Surface: index, Class: StopFlow})
+			return true
+		}
+		// Emit ghosts inside this text run in offset order and grapheme stops.
+		end := at + len(it.Text)
+		if gi < len(ghosts) && ghosts[gi].Outer.From.At <= end {
+			pos := at
+			for gi < len(ghosts) && ghosts[gi].Outer.From.At <= end {
+				gat := ghosts[gi].Outer.From.At
+				if gat > pos {
+					seg := it.Text[pos-at : gat-at]
+					for g := graphemes.FromString(seg); g.Next(); {
+						out = append(out, Stop{Caret: doc.CaretAt(doc.At(ref, pos+g.End())), Surface: index, Class: StopFlow})
+					}
+					pos = gat
+				}
+				emitGhosts(gat)
+			}
+			if pos < end {
+				seg := it.Text[pos-at : end-at]
+				for g := graphemes.FromString(seg); g.Next(); {
+					out = append(out, Stop{Caret: doc.CaretAt(doc.At(ref, pos+g.End())), Surface: index, Class: StopFlow})
+				}
+			}
+			return true
+		}
+		for g := graphemes.FromString(it.Text); g.Next(); {
+			out = append(out, Stop{Caret: doc.CaretAt(doc.At(ref, at+g.End())), Surface: index, Class: StopFlow})
+		}
+		return true
+	})
+	emitGhosts(content.Len())
+	flush()
+	return out
+}

@@ -27,7 +27,7 @@ func (e *Engine) stopsFor(viewID uint64) policy.StopsFunc {
 		p := pr
 		switch tx := r.(type) {
 		case *doc.Snapshot:
-			if tx != e.snap {
+			if tx.Root() != e.snap.Root() {
 				// A snapshot that is not the page's, as what a guide's
 				// trial of a command would make, must not take the view's
 				// memo from the page's own nodes: each caret move would
@@ -66,17 +66,10 @@ func (e *Engine) Stops(viewID uint64) (policy.Stops, bool) {
 	return e.stopsFor(viewID)(e.snap, &view), true
 }
 
-// unit presents unit i as the view shows it.
-func (m *stopModel) unit(i int) *present.Presentation {
-	return m.pr.Unit(m.prog, m.store, m.r, m.view, i)
-}
-
-// stops are unit i's stops, none for no unit.
+// stops are unit i's stops, computed using projecting facts only (zero
+// styling analyzers or item allocations), none for no unit.
 func (m *stopModel) stops(i int) []present.Stop {
-	if p := m.unit(i); p != nil {
-		return p.Stops
-	}
-	return nil
+	return m.pr.UnitStops(m.prog, m.store, m.r, m.view, i)
 }
 
 // locate finds c among stops: exactly, or else the place it would stand,
@@ -102,14 +95,13 @@ func (m *stopModel) Step(c doc.Caret, dir vocab.Direction) (doc.Caret, bool) {
 	if !ok {
 		return c, false
 	}
-	p := m.unit(i)
-	if p == nil {
-		return c, false
-	}
 	// A card's stops stand inside its box, between the box's two flow
 	// stops, so motion passes through an inline object's own slot as it
 	// passes through a block object's.
-	stops := p.Stops
+	stops := m.stops(i)
+	if stops == nil {
+		return c, false
+	}
 	j, exact := locate(m.r, stops, c)
 	k := j
 	if !exact && dir < 0 {
@@ -127,11 +119,10 @@ func (m *stopModel) Step(c doc.Caret, dir vocab.Direction) (doc.Caret, bool) {
 	}
 	// Past the unit's edge: the nearest stop of the next unit with any.
 	for u := i + int(dir); u >= 0; u += int(dir) {
-		next := m.unit(u)
-		if next == nil {
+		fs := m.stops(u)
+		if fs == nil {
 			break
 		}
-		fs := next.Stops
 		if dir < 0 {
 			for x := len(fs) - 1; x >= 0; x-- {
 				if fs[x].Caret != c {
@@ -179,12 +170,12 @@ func (m *stopModel) Normalize(c doc.Caret) doc.Caret {
 	if !ok {
 		return m.nearest(c)
 	}
-	p := m.unit(i)
-	if p == nil || len(p.Stops) == 0 {
+	stops := m.stops(i)
+	if len(stops) == 0 {
 		return m.nearest(c)
 	}
 	best := -1
-	for k, s := range p.Stops {
+	for k, s := range stops {
 		if s.Caret == c {
 			return c
 		}
@@ -195,28 +186,28 @@ func (m *stopModel) Normalize(c doc.Caret) doc.Caret {
 		if c.Stop < 0 {
 			toward = s.Caret.Stop >= c.Stop
 		}
-		if toward && (best < 0 || abs(s.Caret.Stop-c.Stop) < abs(p.Stops[best].Caret.Stop-c.Stop)) {
+		if toward && (best < 0 || abs(s.Caret.Stop-c.Stop) < abs(stops[best].Caret.Stop-c.Stop)) {
 			best = k
 		}
 	}
 	if best >= 0 {
-		return p.Stops[best].Caret
+		return stops[best].Caret
 	}
 	if !isInline(m.r, c.Pos) {
 		// A place between blocks that is no stop, as an object's gap where
 		// text stands beside it: the text on its side, in page order.
-		if doc.Compare(m.r, c, p.Stops[0].Caret) < 0 {
+		if doc.Compare(m.r, c, stops[0].Caret) < 0 {
 			if prev, ok := m.previous(i); ok {
 				return prev
 			}
-			return p.Stops[0].Caret
+			return stops[0].Caret
 		}
 		return m.nearest(c)
 	}
-	if j, _ := locate(m.r, p.Stops, doc.CaretAt(c.Pos)); j >= 0 {
-		return p.Stops[j].Caret
+	if j, _ := locate(m.r, stops, doc.CaretAt(c.Pos)); j >= 0 {
+		return stops[j].Caret
 	}
-	return p.Stops[0].Caret
+	return stops[0].Caret
 }
 
 func isInline(r doc.Reader, pos doc.Pos) bool {
@@ -239,11 +230,9 @@ func (m *stopModel) Around(pos doc.Pos) (first, last int) {
 	if !ok {
 		return 0, 0
 	}
-	if p := m.unit(i); p != nil {
-		for _, s := range p.Stops {
-			if s.Caret.Pos == pos {
-				first, last = min(first, s.Caret.Stop), max(last, s.Caret.Stop)
-			}
+	for _, s := range m.stops(i) {
+		if s.Caret.Pos == pos {
+			first, last = min(first, s.Caret.Stop), max(last, s.Caret.Stop)
 		}
 	}
 	return first, last
@@ -254,11 +243,9 @@ func (m *stopModel) Bound(c doc.Caret) doc.Pos {
 	if !ok {
 		return c.Pos
 	}
-	if p := m.unit(i); p != nil {
-		for _, s := range p.Stops {
-			if s.Caret == c {
-				return s.Bound(m.r)
-			}
+	for _, s := range m.stops(i) {
+		if s.Caret == c {
+			return s.Bound(m.r)
 		}
 	}
 	return c.Pos

@@ -87,8 +87,10 @@ type Engine struct {
 	at time.Time
 	// presenters and present options per view.
 	presenters map[uint64]*present.Presenter
-	// offers are each view's, read at a version (Offers).
+	// offers are each view's, read at a version or reusable key (Offers).
 	offers map[uint64]offers
+	// guides are each view's memoised key guides (DecorationsOf).
+	guidesMemo map[uint64]guideMemo
 }
 
 // New returns an engine over a snapshot, running a program.
@@ -97,6 +99,7 @@ func New(snap *doc.Snapshot, prog *policy.Program, opts Options) *Engine {
 		opts: opts, prog: prog, store: policy.NewStore(), snap: snap,
 		views: map[uint64]*policy.View{}, history: doc.NewHistory(opts.HistoryBudget),
 		presenters: map[uint64]*present.Presenter{}, offers: map[uint64]offers{},
+		guidesMemo: map[uint64]guideMemo{},
 	}
 }
 
@@ -172,6 +175,7 @@ func (e *Engine) CloseView(id uint64) {
 	delete(e.views, id)
 	delete(e.presenters, id)
 	delete(e.offers, id)
+	delete(e.guidesMemo, id)
 	e.version++
 }
 
@@ -185,6 +189,8 @@ func (e *Engine) SetProgram(p *policy.Program) {
 	e.version++
 	// Presenters read the program's profile.
 	clear(e.presenters)
+	clear(e.offers)
+	clear(e.guidesMemo)
 	for id, v := range e.views {
 		v.Annotations = v.Annotations.Drop(func(a policy.Annotation) bool { return !p.HasAnnotationKind(a.Kind) })
 		v.Selection = e.settleSelection(id, e.snap, v)
@@ -221,7 +227,7 @@ func (e *Engine) Do(view uint64, in vocab.Input) (*Published, error) {
 	if e.opts.Log {
 		e.log = append(e.log, Logged{View: view, Input: in})
 	}
-	out, err := e.process(view, in, true)
+	out, err := e.process(view, in, modeCommit)
 	if err != nil {
 		return nil, err
 	}
@@ -253,12 +259,20 @@ type Outcome struct {
 func (e *Engine) Preview(view uint64, in vocab.Input) (Outcome, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	out, err := e.process(view, in, false)
+	out, err := e.process(view, in, modeGuide)
 	if err != nil {
 		return Outcome{}, err
 	}
 	return out.preview, nil
 }
+
+type processMode uint8
+
+const (
+	modeCommit processMode = iota
+	modeGuide
+	modeAvailable
+)
 
 type processed struct {
 	published *Published
@@ -266,11 +280,11 @@ type processed struct {
 	snap      *doc.Snapshot
 }
 
-// process runs one transaction. With commit false nothing is kept. A
+// process runs one transaction. With mode != modeCommit nothing is kept. A
 // panic before the engine keeps anything of it (its history and views)
 // is the transaction's fault, not the app's: it comes back as ErrFault,
 // so a broken rule disables a command, or fails a key, and nothing else.
-func (e *Engine) process(viewID uint64, in vocab.Input, commit bool) (result processed, err error) {
+func (e *Engine) process(viewID uint64, in vocab.Input, mode processMode) (result processed, err error) {
 	keeping := false
 	defer func() {
 		r := recover()
@@ -292,14 +306,14 @@ func (e *Engine) process(viewID uint64, in vocab.Input, commit bool) (result pro
 	}
 	view := *cur
 	hadComposition := view.Composition != nil
-	if commit {
+	if mode == modeCommit {
 		e.at = in.At
 	}
 	class := in.ClassOf()
 	in.Class = class
 	seq := e.seq + 1
 
-	tracing := e.opts.Trace
+	tracing := e.opts.Trace && mode != modeAvailable
 	var notes []string
 	if c, ok := in.Intent.(vocab.Command); ok {
 		cmd, found := prog.Command(c.ID)
@@ -322,161 +336,288 @@ func (e *Engine) process(viewID uint64, in vocab.Input, commit bool) (result pro
 		trace.Notes = append(trace.Notes, notes...)
 	}
 	res := out.Result
-
-	tx := e.snap.Begin(doc.Origin{Class: class, Phase: doc.PhaseHandler})
-	tx.SetPolicy(out.Policy)
 	before := view.Selection
-	held := e.note(viewID, e.snap, &view)
-	var effects []policy.Effect
-	var deadlines []time.Time
 
-	// History intents apply a plan instead of edits.
-	var plan *doc.Plan
-	if res.History != nil {
-		var perr error
-		if res.History.Action == policy.HistoryUndo {
-			plan, perr = e.history.Undo(class, res.History.TopLayer)
+	// Fast exit for non-commit modes when the handler swallowed the intent:
+	// Result.Empty() guarantees no edits, no history, no selection change.
+	if mode != modeCommit && !out.Available() {
+		return processed{preview: Outcome{
+			Available: false,
+			Rule:      out.Rule,
+			Selection: before,
+			Trace:     trace,
+		}, snap: e.snap}, nil
+	}
+
+	// Fast path for availability checks (Offers): skip note, carry, Commit,
+	// and settleSelection whenever no rewrite phase can match the edits.
+	if mode == modeAvailable && res.History == nil {
+		if len(res.Edits) == 0 {
+			return processed{preview: Outcome{Available: true, Rule: out.Rule}, snap: e.snap}, nil
+		}
+		tx := e.snap.Begin(doc.Origin{Class: class, Phase: doc.PhaseHandler})
+		tx.SetPolicy(out.Policy)
+		for _, edit := range res.Edits {
+			if err := edit(tx); err != nil {
+				return processed{}, fmt.Errorf("%w: %s: %v", ErrRejected, out.Rule, err)
+			}
+		}
+		jm := tx.Journal().Mask()
+		anyRewrite := false
+		for _, phase := range policy.Phases {
+			if prog.PhaseMayMatch(phase, jm) {
+				anyRewrite = true
+				break
+			}
+		}
+		if !anyRewrite {
+			if err := tx.Validate(); err != nil {
+				return processed{}, fmt.Errorf("%w: %v", ErrRejected, err)
+			}
+			return processed{preview: Outcome{Available: true, Rule: out.Rule}, snap: e.snap}, nil
+		}
+	}
+
+	var (
+		tx        *doc.Tx
+		plan      *doc.Plan
+		effects   []policy.Effect
+		deadlines []time.Time
+		splitStep = -1
+		splitSel  doc.Selection
+		next      *doc.Snapshot
+		allSteps  []*doc.Step
+	)
+
+	if len(res.Edits) == 0 && res.History == nil {
+		// Pure view / selection intent: no document transaction, no note, no
+		// carry, no rewrites, no Commit allocation.
+		switch {
+		case res.Then != nil:
+			view.Selection = res.Then(e.snap)
+		case res.Selection != nil:
+			view.Selection = *res.Selection
+		case res.Replaced != nil:
+			view.Selection = doc.Collapsed(doc.CaretAt(*res.Replaced))
+		}
+		e.applyView(&view, res, out.Policy, seq)
+		effects = append(effects, res.Effects...)
+		deadlines = append(deadlines, res.Deadlines...)
+		if mode == modeCommit {
+			snapCopy := *e.snap
+			next = &snapCopy
 		} else {
-			plan, perr = e.history.Redo(class)
+			next = e.snap
 		}
-		if perr == nil {
-			if perr = plan.Apply(tx); perr != nil && !errors.Is(perr, doc.ErrRebase) {
-				return processed{}, fmt.Errorf("%w: %v", ErrRejected, perr)
+	} else {
+		tx = e.snap.Begin(doc.Origin{Class: class, Phase: doc.PhaseHandler})
+		tx.SetPolicy(out.Policy)
+		held := e.note(viewID, e.snap, &view)
+
+		// History intents apply a plan instead of edits.
+		if res.History != nil {
+			var perr error
+			if res.History.Action == policy.HistoryUndo {
+				plan, perr = e.history.Undo(class, res.History.TopLayer)
+			} else {
+				plan, perr = e.history.Redo(class)
+			}
+			if perr == nil {
+				if perr = plan.Apply(tx); perr != nil && !errors.Is(perr, doc.ErrRebase) {
+					return processed{}, fmt.Errorf("%w: %v", ErrRejected, perr)
+				}
+			}
+			if perr != nil {
+				// A plan refused, or carried part way, leaves the page as it was.
+				if trace != nil {
+					trace.Notes = append(trace.Notes, perr.Error())
+				}
+				effects = append(effects, policy.EffectBeep.Emit())
+				plan = nil
+				tx = e.snap.Begin(doc.Origin{Class: class, Phase: doc.PhaseHandler})
+				tx.SetPolicy(out.Policy)
 			}
 		}
-		if perr != nil {
-			// A plan refused, or carried part way, leaves the page as it was.
-			if trace != nil {
-				trace.Notes = append(trace.Notes, perr.Error())
+		for _, edit := range res.Edits {
+			if err := edit(tx); err != nil {
+				return processed{}, fmt.Errorf("%w: %s: %v\n%s", ErrRejected, out.Rule, err, trace)
 			}
-			effects = append(effects, policy.EffectBeep.Emit())
-			plan = nil
-			tx = e.snap.Begin(doc.Origin{Class: class, Phase: doc.PhaseHandler})
-			tx.SetPolicy(out.Policy)
 		}
-	}
-	for _, edit := range res.Edits {
-		if err := edit(tx); err != nil {
-			return processed{}, fmt.Errorf("%w: %s: %v\n%s", ErrRejected, out.Rule, err, trace)
+
+		// The view after the handler.
+		steps := doc.Steps(tx.Steps())
+		if len(steps) > 0 {
+			carry := e.carry(viewID, held, tx, &view, steps)
+			view.Annotations = view.Annotations.Map(carry)
+			view.Pending = view.Pending.Map(carry)
+			mapComposition(&view, steps)
+			switch {
+			case plan != nil:
+				view.Selection = plan.Selection
+			case res.Then != nil:
+				view.Selection = res.Then(tx)
+			case res.Selection != nil:
+				view.Selection = *res.Selection
+			case res.Replaced != nil:
+				view.Selection = doc.MapSelection(steps, doc.Collapsed(doc.CaretAt(*res.Replaced)), carry)
+			default:
+				view.Selection = doc.MapSelection(steps, before, carry)
+			}
+		} else {
+			switch {
+			case plan != nil:
+				view.Selection = plan.Selection
+			case res.Then != nil:
+				view.Selection = res.Then(tx)
+			case res.Selection != nil:
+				view.Selection = *res.Selection
+			case res.Replaced != nil:
+				view.Selection = doc.Collapsed(doc.CaretAt(*res.Replaced))
+			}
 		}
-	}
+		e.applyView(&view, res, out.Policy, seq)
+		effects = append(effects, res.Effects...)
+		deadlines = append(deadlines, res.Deadlines...)
 
-	// The view after the handler.
-	steps := doc.Steps(tx.Steps())
-	carry := e.carry(viewID, held, tx, &view, steps)
-	view.Annotations = view.Annotations.Map(carry)
-	view.Pending = view.Pending.Map(carry)
-	mapComposition(&view, steps)
-	switch {
-	case plan != nil:
-		view.Selection = plan.Selection
-	case res.Then != nil:
-		view.Selection = res.Then(tx)
-	case res.Selection != nil:
-		view.Selection = *res.Selection
-	case res.Replaced != nil:
-		view.Selection = doc.MapSelection(steps, doc.Collapsed(doc.CaretAt(*res.Replaced)), carry)
-	default:
-		view.Selection = doc.MapSelection(steps, before, carry)
-	}
-	e.applyView(&view, res, out.Policy, seq)
-	effects = append(effects, res.Effects...)
-	deadlines = append(deadlines, res.Deadlines...)
-
-	// Rewrite phases.
-	splitStep := -1
-	var splitSel doc.Selection
-	for _, phase := range policy.Phases {
-		visible := len(tx.Steps())
-		for _, rw := range prog.Rewrites(phase) {
-			computed := len(tx.Steps())
-			for _, site := range sites(tx, rw, tx.Steps(), visible) {
-				site, ok := remap(site, doc.Steps(tx.Steps()[computed:]))
-				if !ok {
+		// Rewrite phases (gated by Journal.Mask()).
+		if len(tx.Steps()) > 0 {
+			for _, phase := range policy.Phases {
+				jm := tx.Journal().Mask()
+				if !prog.PhaseMayMatch(phase, jm) {
 					continue
 				}
-				tx.SetOrigin(doc.Origin{Class: class, Phase: phase})
-				tx.SetPolicy(rw.Policy())
-				start := len(tx.Journal().Records)
-				stepStart := len(tx.Steps())
-				rctx := ctx.Over(tx, &view)
-				rres := rw.Run(rctx, site)
-				preSel := view.Selection
-				var held noted
-				if len(rres.Edits) > 0 {
-					held = e.note(viewID, tx, &view)
-				}
-				for _, edit := range rres.Edits {
-					if err := edit(tx); err != nil {
-						return processed{}, fmt.Errorf("%w: rewrite %s: %v", ErrRejected, rw.ID(), err)
+				visible := len(tx.Steps())
+				for _, rw := range prog.Rewrites(phase) {
+					if !rw.MayMatch(jm) {
+						continue
+					}
+					computed := len(tx.Steps())
+					for _, site := range sites(tx, rw, tx.Steps(), visible) {
+						site, ok := remap(site, doc.Steps(tx.Steps()[computed:]))
+						if !ok {
+							continue
+						}
+						tx.SetOrigin(doc.Origin{Class: class, Phase: phase})
+						tx.SetPolicy(rw.Policy())
+						start := len(tx.Journal().Records)
+						stepStart := len(tx.Steps())
+						rctx := ctx.Over(tx, &view)
+						rres := rw.Run(rctx, site)
+						preSel := view.Selection
+						var held noted
+						if len(rres.Edits) > 0 {
+							held = e.note(viewID, tx, &view)
+						}
+						for _, edit := range rres.Edits {
+							if err := edit(tx); err != nil {
+								return processed{}, fmt.Errorf("%w: rewrite %s: %v", ErrRejected, rw.ID(), err)
+							}
+						}
+						recs := tx.Journal().Records[start:]
+						if prog.Strict() {
+							if err := checkProduces(rw.ID(), recs, rw.Produces()); err != nil {
+								return processed{}, err
+							}
+						}
+						if trace != nil && (len(recs) > 0 || !rres.Empty()) {
+							trace.Rewrites = append(trace.Rewrites, policy.RewriteTrace{Rule: rw.ID(), Phase: phase, Site: site, Records: len(recs)})
+						}
+						st := doc.Steps(tx.Steps()[stepStart:])
+						if rw.Undo() == policy.SeparateUndo && len(st) > 0 && splitStep < 0 {
+							splitStep = stepStart
+							splitSel = preSel
+						}
+						if len(st) > 0 {
+							carry := e.carry(viewID, held, tx, &view, st)
+							view.Annotations = view.Annotations.Map(carry)
+							view.Pending = view.Pending.Map(carry)
+							mapComposition(&view, st)
+							if rres.Selection != nil {
+								view.Selection = *rres.Selection
+							} else {
+								view.Selection = doc.MapSelection(st, view.Selection, carry)
+							}
+						} else if rres.Selection != nil {
+							view.Selection = *rres.Selection
+						}
+						e.applyView(&view, rres, rw.Policy(), seq)
+						effects = append(effects, rres.Effects...)
+						deadlines = append(deadlines, rres.Deadlines...)
 					}
 				}
-				recs := tx.Journal().Records[start:]
-				if prog.Strict() {
-					if err := checkProduces(rw.ID(), recs, rw.Produces()); err != nil {
-						return processed{}, err
-					}
-				}
-				if trace != nil && (len(recs) > 0 || !rres.Empty()) {
-					trace.Rewrites = append(trace.Rewrites, policy.RewriteTrace{Rule: rw.ID(), Phase: phase, Site: site, Records: len(recs)})
-				}
-				st := doc.Steps(tx.Steps()[stepStart:])
-				if rw.Undo() == policy.SeparateUndo && len(st) > 0 && splitStep < 0 {
-					splitStep = stepStart
-					splitSel = preSel
-				}
-				carry := e.carry(viewID, held, tx, &view, st)
-				view.Annotations = view.Annotations.Map(carry)
-				view.Pending = view.Pending.Map(carry)
-				mapComposition(&view, st)
-				if rres.Selection != nil {
-					view.Selection = *rres.Selection
-				} else {
-					view.Selection = doc.MapSelection(st, view.Selection, carry)
-				}
-				e.applyView(&view, rres, rw.Policy(), seq)
-				effects = append(effects, rres.Effects...)
-				deadlines = append(deadlines, rres.Deadlines...)
 			}
+		}
+
+		allSteps = tx.Steps()
+		if len(allSteps) > 0 {
+			next, err = tx.Commit()
+			if err != nil {
+				return processed{}, fmt.Errorf("%w: %v\n%s", ErrRejected, err, trace)
+			}
+		} else if mode == modeCommit {
+			snapCopy := *e.snap
+			next = &snapCopy
+		} else {
+			next = e.snap
 		}
 	}
 
-	next, err := tx.Commit()
-	if err != nil {
-		return processed{}, fmt.Errorf("%w: %v\n%s", ErrRejected, err, trace)
-	}
-	allSteps := tx.Steps()
 	changed := len(allSteps) > 0
 	view.Selection = e.settleSelection(viewID, next, &view)
 	view.Pending = view.Pending.Settle(seq, headCaret(next, view.Selection))
-	if !commit {
+	if mode != modeCommit {
+		var recs []doc.Record
+		if tx != nil {
+			recs = slices.Clone(tx.Journal().Records)
+		}
 		return processed{preview: Outcome{
 			Available: out.Available() && (changed || view.Selection != before || plan != nil || res.History == nil),
 			Rule:      out.Rule, Selection: view.Selection, Steps: allSteps,
-			Records: slices.Clone(tx.Journal().Records), Hint: res.Hint, Trace: trace,
+			Records: recs, Hint: res.Hint, Trace: trace,
 		}, snap: next}, nil
 	}
-	if view.Selection != before {
-		tx.Note(doc.Record{Kind: doc.RecordSelection})
-	}
-	records := slices.Clone(tx.Journal().Records)
 
-	// Observers.
-	octx := policy.NewCtx(prog, e.store, next, &view, in, e.stopsFor(viewID)).InTx(seq)
-	for _, o := range prog.Observers() {
-		matched := slices.ContainsFunc(records, o.Trigger().Matches)
-		if !matched {
-			continue
+	var records []doc.Record
+	var jm doc.Mask
+	if tx != nil {
+		if view.Selection != before {
+			tx.Note(doc.Record{Kind: doc.RecordSelection})
 		}
-		ores := o.Run(octx, records)
-		if len(ores.Edits) > 0 || ores.Selection != nil || ores.History != nil {
-			return processed{}, fmt.Errorf("engine: observer %s produced document or selection changes", o.ID())
+		records = slices.Clone(tx.Journal().Records)
+		jm = tx.Journal().Mask()
+	} else if view.Selection != before {
+		rec := doc.Record{
+			Kind:   doc.RecordSelection,
+			Origin: doc.Origin{Class: class, Phase: doc.PhaseHandler},
+			Policy: out.Policy,
 		}
-		e.applyView(&view, ores, o.Policy(), seq)
-		effects = append(effects, ores.Effects...)
-		deadlines = append(deadlines, ores.Deadlines...)
-		if trace != nil {
-			trace.Observers = append(trace.Observers, o.ID())
+		records = []doc.Record{rec}
+		jm = rec.Bits()
+	}
+
+	// Observers (gated by Journal.Mask()).
+	if jm != 0 {
+		var octx *policy.Ctx
+		for _, o := range prog.Observers() {
+			if !o.MayMatch(jm) {
+				continue
+			}
+			if !slices.ContainsFunc(records, o.Trigger().Matches) {
+				continue
+			}
+			if octx == nil {
+				octx = policy.NewCtx(prog, e.store, next, &view, in, e.stopsFor(viewID)).InTx(seq)
+			}
+			ores := o.Run(octx, records)
+			if len(ores.Edits) > 0 || ores.Selection != nil || ores.History != nil {
+				return processed{}, fmt.Errorf("engine: observer %s produced document or selection changes", o.ID())
+			}
+			e.applyView(&view, ores, o.Policy(), seq)
+			effects = append(effects, ores.Effects...)
+			deadlines = append(deadlines, ores.Deadlines...)
+			if trace != nil {
+				trace.Observers = append(trace.Observers, o.ID())
+			}
 		}
 	}
 
@@ -595,11 +736,16 @@ func (e *Engine) process(viewID uint64, in vocab.Input, commit bool) (result pro
 // document) so stop-dependent view state such as notation's pending marks
 // matches the settled caret immediately.
 func (e *Engine) syncViewObservers(viewID uint64, r *doc.Snapshot, v *policy.View) {
-	records := []doc.Record{{Kind: doc.RecordSelection}}
-	octx := policy.NewCtx(e.prog, e.store, r, v, vocab.Input{At: e.at}, e.stopsFor(viewID)).InTx(e.seq)
+	rec := doc.Record{Kind: doc.RecordSelection}
+	jm := rec.Bits()
+	records := []doc.Record{rec}
+	var octx *policy.Ctx
 	for _, o := range e.prog.Observers() {
-		if !slices.ContainsFunc(records, o.Trigger().Matches) {
+		if !o.MayMatch(jm) || !o.Trigger().Matches(rec) {
 			continue
+		}
+		if octx == nil {
+			octx = policy.NewCtx(e.prog, e.store, r, v, vocab.Input{At: e.at}, e.stopsFor(viewID)).InTx(e.seq)
 		}
 		ores := o.Run(octx, records)
 		if len(ores.Edits) > 0 || ores.Selection != nil || ores.History != nil {

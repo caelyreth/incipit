@@ -97,6 +97,30 @@ func (s Slot) Child(i int) *Node {
 	return s.children[i]
 }
 
+// EachChunk visits a block slot's children in chunk runs without flattening.
+// For a committed chunked slot, key is a comparable immutable chunk identity
+// whose node slice never changes; for small or transaction-owned slots, key is
+// nil (not chunk-cacheable).
+func (s Slot) EachChunk(fn func(key any, start int, nodes []*Node) bool) {
+	if s.big == nil || s.owned {
+		nodes := s.children
+		if s.big != nil {
+			nodes = s.big.all()
+		}
+		if len(nodes) > 0 {
+			fn(nil, 0, nodes)
+		}
+		return
+	}
+	start := 0
+	for _, ch := range s.big.chunks {
+		if !fn(ch, start, ch.nodes) {
+			return
+		}
+		start += len(ch.nodes)
+	}
+}
+
 // each calls fn with each child in order, until fn returns false, without
 // making one slice of them.
 func (s Slot) each(fn func(i int, n *Node) bool) {

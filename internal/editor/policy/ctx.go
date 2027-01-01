@@ -275,6 +275,59 @@ func (p *Program) FactContext(store *Store, r doc.Reader, view *View, block *doc
 	return c
 }
 
+// ProjectingFactContext is the subset of FactContext covering only policies
+// that own projecting (glyph-emitting) facts, so stop-model caches ignore
+// non-projecting style/spelling annotation churn.
+func (p *Program) ProjectingFactContext(store *Store, r doc.Reader, view *View, block *doc.Node) FactContextKey {
+	if len(p.projectingPols) == 0 {
+		return FactContextKey{}
+	}
+	localCtx := localContext(p, r, block)
+	notes := notesIn(r, block, view)
+	store.mu.Lock()
+	h := store.held(p, r, block, localCtx, notes)
+	c, ok := h.projContext, h.projContexted
+	store.mu.Unlock()
+	if ok {
+		return c
+	}
+	hh := newHasher128()
+	read := func(n *doc.Node) {
+		ref, ok := vocab.FirstTextSlot(n)
+		if !ok || ref.Node != n.ID() {
+			return
+		}
+		above, ok := textAbove(r, ref, block.ID())
+		if !ok {
+			return
+		}
+		store.mu.Lock()
+		sl := h.slot(ref, above)
+		store.mu.Unlock()
+		for _, i := range p.projectingPols {
+			if ctxKey, ok := store.context(p, r, view, sl, i); ok {
+				hh.writeHash(ctxKey)
+			}
+		}
+	}
+	read(block)
+	for _, sl := range block.Slots() {
+		if sl.IsInline() {
+			sl.Content().Each(func(_ int, it doc.Item) bool {
+				if it.Node != nil {
+					read(it.Node)
+				}
+				return true
+			})
+		}
+	}
+	c = hh.sum()
+	store.mu.Lock()
+	h.projContext, h.projContexted = c, true
+	store.mu.Unlock()
+	return c
+}
+
 // Facts returns the facts of a kind in an inline slot, computing them if
 // no cache holds them.
 func (c *Ctx) Facts(ref doc.SlotRef, k FactID) []Fact {

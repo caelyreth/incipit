@@ -203,12 +203,45 @@ type unitKey struct {
 	facts policy.FactContextKey
 }
 
+type stopsKey struct {
+	node    *doc.Node
+	context Context
+	gap     doc.Pos
+	gapped  bool
+	gaps    [2]bool
+	program uint64
+	facts   policy.FactContextKey
+}
+
+type stopsEntry struct {
+	key   stopsKey
+	stops []Stop
+}
+
+type unitChunk struct {
+	key        any
+	start      int
+	unitFrom   int
+	unitTo     int
+	hasObjects bool
+}
+
+type cachedChunkUnits struct {
+	refs       []UnitRef
+	steps      []int32
+	at         []int32
+	hasObjects bool
+}
+
 // Presenter memoises presentations. It is per view.
 type Presenter struct {
-	look  vocab.Presentation
-	mu    sync.Mutex
-	memo  map[doc.ID]*Presentation
-	units *unitList
+	look      vocab.Presentation
+	mu        sync.Mutex
+	memo      map[doc.ID]*Presentation
+	stopsMemo map[doc.ID]stopsEntry
+	units     *unitList
+	// chunkUnits caches per-chunk unit sub-lists for immutable root chunks.
+	chunkUnits map[any]*cachedChunkUnits
 	// sketches are the stand-ins of units presented without their text
 	// (Sketch); gen counts the calls to Present, and used is the call
 	// each memoised presentation was last asked for in, so those of
@@ -217,8 +250,9 @@ type Presenter struct {
 	gen      uint64
 	used     map[doc.ID]uint64
 	// sketched are the stand-ins in the order of sketchedOf's units.
-	sketchedOf *unitList
-	sketched   []*Presentation
+	sketchedOf     *unitList
+	sketched       []*Presentation
+	sketchedChunks []any
 }
 
 // keptCalls is how many calls to Present a presentation not asked for
@@ -237,8 +271,9 @@ type unitList struct {
 	// paths are where each unit stands from the root, as slot and child
 	// index pairs, path[i] in steps[at[i]:at[i+1]]: the same in every
 	// snapshot of the structure, so a unit's node is read down the tree.
-	steps []int32
-	at    []int32
+	steps  []int32
+	at     []int32
+	chunks []unitChunk
 }
 
 // node is unit i's node in r, a snapshot of the list's structure.
@@ -260,7 +295,14 @@ func NewPresenter(prof vocab.Profile) *Presenter {
 	if !ok {
 		look = plain{}
 	}
-	return &Presenter{look: look, memo: map[doc.ID]*Presentation{}, sketches: map[doc.ID]*Presentation{}, used: map[doc.ID]uint64{}}
+	return &Presenter{
+		look:       look,
+		memo:       map[doc.ID]*Presentation{},
+		stopsMemo:  map[doc.ID]stopsEntry{},
+		chunkUnits: map[any]*cachedChunkUnits{},
+		sketches:   map[doc.ID]*Presentation{},
+		used:       map[doc.ID]uint64{},
+	}
 }
 
 // plain presents a profile that tells nothing: every block is a text unit.
@@ -280,7 +322,7 @@ func (plain) MarkGroup(doc.MarkKind) vocab.Group { return 0 }
 func (pr *Presenter) Scratch() *Presenter {
 	pr.mu.Lock()
 	defer pr.mu.Unlock()
-	return &Presenter{look: pr.look, memo: map[doc.ID]*Presentation{}, units: pr.units}
+	return &Presenter{look: pr.look, memo: map[doc.ID]*Presentation{}, stopsMemo: map[doc.ID]stopsEntry{}, units: pr.units}
 }
 
 // Units lists the page's units in order, with their container context.
@@ -289,7 +331,8 @@ func (pr *Presenter) Units(r doc.Reader) []UnitRef {
 }
 
 // unitsOf is the units of r's block structure, listed again only when
-// the structure changed.
+// the structure changed. For chunked root slots, unchanged immutable chunks
+// reuse cached sub-lists without re-walking their nodes.
 func (pr *Presenter) unitsOf(r doc.Reader) *unitList {
 	pr.mu.Lock()
 	defer pr.mu.Unlock()
@@ -299,6 +342,7 @@ func (pr *Presenter) unitsOf(r doc.Reader) *unitList {
 	var out []UnitRef
 	var path, steps []int32
 	at := []int32{0}
+	var chunks []unitChunk
 	var walk func(n *doc.Node, ctx Context)
 	walk = func(n *doc.Node, ctx Context) {
 		for si, s := range n.Slots() {
@@ -326,12 +370,82 @@ func (pr *Presenter) unitsOf(r doc.Reader) *unitList {
 			}
 		}
 	}
-	walk(r.Root(), nil)
+	root := r.Root()
+	if root.NumSlots() == 1 && !root.Slot(0).IsInline() {
+		rootSlot := root.Slot(0)
+		rootSlot.EachChunk(func(key any, start int, nodes []*doc.Node) bool {
+			unitFrom := len(out)
+			if key != nil && pr.chunkUnits != nil {
+				if cu, ok := pr.chunkUnits[key]; ok && !cu.hasObjects {
+					out = append(out, cu.refs...)
+					for ui := range cu.refs {
+						s0, s1 := cu.at[ui], cu.at[ui+1]
+						off := len(steps)
+						steps = append(steps, cu.steps[s0:s1]...)
+						if s1-s0 >= 2 {
+							steps[off+1] += int32(start)
+						}
+						at = append(at, int32(len(steps)))
+					}
+					chunks = append(chunks, unitChunk{key: key, start: start, unitFrom: unitFrom, unitTo: len(out)})
+					return true
+				}
+			}
+			hasObj := false
+			stepStart := len(steps)
+			for li, c := range nodes {
+				i := start + li
+				path = append(path, 0, int32(i))
+				in := pr.look.Contain(r, c, nil)
+				if in.Unit {
+					steps = append(steps, path...)
+					at = append(at, int32(len(steps)))
+					ref := UnitRef{ID: c.ID(), Context: in.Own}
+					if r.Schema().IsObject(c.Kind()) {
+						hasObj = true
+						ref.Gap = &doc.Pos{Node: root.ID(), Slot: 0, Offset: i}
+						bare := func(j int) bool { return j < 0 || j >= rootSlot.Len() || r.Schema().IsObject(rootSlot.Child(j).Kind()) }
+						ref.Gaps = [2]bool{bare(i - 1), bare(i + 1)}
+					}
+					out = append(out, ref)
+				}
+				if in.Open {
+					walk(c, in.Inner)
+				}
+				path = path[:len(path)-2]
+			}
+			if key != nil {
+				chunks = append(chunks, unitChunk{key: key, start: start, unitFrom: unitFrom, unitTo: len(out), hasObjects: hasObj})
+				if !hasObj && pr.chunkUnits != nil {
+					cu := &cachedChunkUnits{
+						refs:  slices.Clone(out[unitFrom:]),
+						steps: slices.Clone(steps[stepStart:]),
+						at:    make([]int32, len(out)-unitFrom+1),
+					}
+					for ui := range cu.refs {
+						s0 := at[unitFrom+ui] - int32(stepStart)
+						s1 := at[unitFrom+ui+1] - int32(stepStart)
+						cu.at[ui+1] = s1
+						if s1-s0 >= 2 {
+							cu.steps[s0+1] -= int32(start)
+						}
+					}
+					if len(pr.chunkUnits) > 4096 {
+						clear(pr.chunkUnits)
+					}
+					pr.chunkUnits[key] = cu
+				}
+			}
+			return true
+		})
+	} else {
+		walk(root, nil)
+	}
 	index := make(map[doc.ID]int, len(out))
 	for i, u := range out {
 		index[u.ID] = i
 	}
-	pr.units = &unitList{shape: r.Shape(), list: out, index: index, steps: steps, at: at}
+	pr.units = &unitList{shape: r.Shape(), list: out, index: index, steps: steps, at: at, chunks: chunks}
 	return pr.units
 }
 
@@ -389,6 +503,41 @@ func (pr *Presenter) Unit(prog *policy.Program, store *policy.Store, r doc.Reade
 	return pr.present(prog, store, r, view, units[i])
 }
 
+// UnitStops returns unit i's caret stops using only projecting (glyph-emitting)
+// analyzers, skipping all non-projecting style/spelling analyzers.
+func (pr *Presenter) UnitStops(prog *policy.Program, store *policy.Store, r doc.Reader, view *policy.View, i int) []Stop {
+	units := pr.Units(r)
+	if i < 0 || i >= len(units) {
+		return nil
+	}
+	u := units[i]
+	n, ok := r.Node(u.ID)
+	if !ok {
+		return nil
+	}
+	key := stopsKey{node: n, context: u.Context, program: prog.Version()}
+	if u.Gap != nil {
+		key.gap, key.gapped, key.gaps = *u.Gap, true, u.Gaps
+	}
+	key.facts = prog.ProjectingFactContext(store, r, view, n)
+	pr.mu.Lock()
+	if e, ok := pr.stopsMemo[u.ID]; ok && e.key == key {
+		pr.mu.Unlock()
+		return e.stops
+	}
+	pr.mu.Unlock()
+	stops := buildStops(env{prog, store, r, view, pr.look}, u, n)
+	if cap(stops) > len(stops) {
+		stops = slices.Clone(stops)
+	}
+	pr.mu.Lock()
+	if pr.stopsMemo != nil {
+		pr.stopsMemo[u.ID] = stopsEntry{key: key, stops: stops}
+	}
+	pr.mu.Unlock()
+	return stops
+}
+
 // Present returns presentations for units, memoised.
 func (pr *Presenter) Present(prog *policy.Program, store *policy.Store, r doc.Reader, view *policy.View, ids []doc.ID) []*Presentation {
 	ul := pr.unitsOf(r)
@@ -422,6 +571,7 @@ func (pr *Presenter) sweep(gen uint64) {
 	for id := range pr.memo {
 		if pr.used[id]+keptCalls < gen {
 			delete(pr.memo, id)
+			delete(pr.stopsMemo, id)
 			delete(pr.used, id)
 		}
 	}
@@ -456,24 +606,56 @@ func (pr *Presenter) Sketch(r doc.Reader) []*Presentation {
 			}
 		}
 		pr.sketchedOf, pr.sketched = ul, kept
+		if len(ul.chunks) > 0 {
+			pr.sketchedChunks = make([]any, len(ul.chunks))
+		} else {
+			pr.sketchedChunks = nil
+		}
 	}
-	out := make([]*Presentation, len(ul.list))
-	for i, u := range ul.list {
+	updateUnit := func(i int) {
+		u := ul.list[i]
 		n, ok := ul.node(r, i)
 		if !ok {
-			continue
+			return
 		}
 		if p := pr.sketched[i]; p != nil && p.Node == n && p.Context == u.Context && samePos(p.Gap, u.Gap) && p.Gaps == u.Gaps {
-			out[i] = p
-			continue
+			return
 		}
 		style := pr.look.Style(r, n, u.Context)
 		p := &Presentation{Unit: u.ID, Kind: n.Kind(), Node: n, Context: u.Context, Group: style.Group,
 			Role: style.Role, Level: style.Level, Gap: u.Gap, Gaps: u.Gaps, Object: r.Schema().IsObject(n.Kind()), Sketch: true}
 		pr.sketched[i], pr.sketches[u.ID] = p, p
-		out[i] = p
 	}
-	return out
+	if len(ul.chunks) > 0 && r.Root().NumSlots() == 1 && !r.Root().Slot(0).IsInline() {
+		ci := 0
+		matchedAll := true
+		r.Root().Slot(0).EachChunk(func(key any, _ int, _ []*doc.Node) bool {
+			if ci >= len(ul.chunks) {
+				matchedAll = false
+				return false
+			}
+			if key != nil && key == pr.sketchedChunks[ci] {
+				ci++
+				return true
+			}
+			uc := ul.chunks[ci]
+			for i := uc.unitFrom; i < uc.unitTo; i++ {
+				updateUnit(i)
+			}
+			pr.sketchedChunks[ci] = key
+			ci++
+			return true
+		})
+		if matchedAll && ci == len(ul.chunks) {
+			return slices.Clone(pr.sketched)
+		}
+		// Fallback if chunk count differed (e.g. owned Tx).
+		clear(pr.sketchedChunks)
+	}
+	for i := range ul.list {
+		updateUnit(i)
+	}
+	return slices.Clone(pr.sketched)
 }
 
 func samePos(a, b *doc.Pos) bool { return a == b || a != nil && b != nil && *a == *b }

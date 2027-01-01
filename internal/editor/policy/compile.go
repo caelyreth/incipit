@@ -163,13 +163,19 @@ type Program struct {
 	rank     map[string]int
 	orders   []Order
 
-	rules      []*rule
-	phases     map[doc.Phase][]*rewrite
-	observers  []*observer
-	analyzerOf map[FactID]*analyzer
+	rules           []*rule
+	phases          map[doc.Phase][]*rewrite
+	phaseRewriters  map[doc.Phase][]Rewriter
+	phaseHasAnyKind map[doc.Phase]bool
+	phaseHasAnyCls  map[doc.Phase]bool
+	phaseMasks      map[doc.Phase]TriggerMask
+	observers       []*observer
+	compiledObs     []Observer
+	analyzerOf      map[FactID]*analyzer
 	// analyzing are the policies with analyzers, in compile order.
-	analyzing  []string
-	factDecls  map[FactID]*factDecl
+	analyzing      []string
+	projectingPols []int
+	factDecls      map[FactID]*factDecl
 	roleFacts  [16][]FactID
 	scopeKinds []FactID
 	scopeIdx   map[FactID]int
@@ -186,6 +192,8 @@ type Program struct {
 	typeOtherCross    factMask
 	typeCharCrossDirs [128]uint8
 	typeOtherCrossDir uint8
+	guideDemand       factMask
+	guideCrossDirs    uint8
 
 	// Lock-free dense flat dispatch tables, indexed by [coreInt] (0=feature, 1=core).
 	slotRules    [2][][]*rule
@@ -245,20 +253,28 @@ func (p *Program) Command(id vocab.CommandID) (Command, bool) {
 
 // Rewrites returns the rewrites of a phase, in order.
 func (p *Program) Rewrites(ph doc.Phase) []Rewriter {
-	out := make([]Rewriter, len(p.phases[ph]))
-	for i, r := range p.phases[ph] {
-		out[i] = Rewriter{r: r}
+	return p.phaseRewriters[ph]
+}
+
+// PhaseMayMatch reports whether any rewrite in ph could match a journal with
+// bitmask jm (O(1) bitwise gate).
+func (p *Program) PhaseMayMatch(ph doc.Phase, jm doc.Mask) bool {
+	if jm == 0 || len(p.phaseRewriters[ph]) == 0 {
+		return false
 	}
-	return out
+	pm := p.phaseMasks[ph]
+	if !p.phaseHasAnyKind[ph] && jm&pm.Kinds == 0 {
+		return false
+	}
+	if !p.phaseHasAnyCls[ph] && jm&pm.Classes == 0 {
+		return false
+	}
+	return true
 }
 
 // Observers returns the observers, in order.
 func (p *Program) Observers() []Observer {
-	out := make([]Observer, len(p.observers))
-	for i, o := range p.observers {
-		out[i] = Observer{o: o}
-	}
-	return out
+	return p.compiledObs
 }
 
 // Grouping is the history grouping function, or nil.
@@ -277,6 +293,25 @@ func (p *Program) Projecting() []FactID      { return p.projecting }
 func (p *Program) Styled() []Styling         { return p.styling }
 func (p *Program) Decorations() []Decoration { return p.decorations }
 func (p *Program) Guides() []Guide           { return p.guides }
+
+// GuideCrossesForward reports whether any registered guide command has a
+// forward crossing rule.
+func (p *Program) GuideCrossesForward() bool { return p.guideCrossDirs&crossDirFwd != 0 }
+
+// GuideFactTouches reports whether any fact demanded by any registered guide
+// command holds, ends at, or starts at caret.
+func (p *Program) GuideFactTouches(store *Store, r doc.Reader, view *View, caret doc.Caret) bool {
+	if p.guideDemand.empty() {
+		return false
+	}
+	facts := p.factsForMask(store, r, view, caret.Pos.Ref(), p.guideDemand)
+	for i := range facts {
+		if facts[i].Holds(caret) || facts[i].Ends(caret) || facts[i].Starts(caret) {
+			return true
+		}
+	}
+	return false
+}
 // Strict reports whether undeclared rewrite records are rejected.
 func (p *Program) Strict() bool { return p.strict }
 
@@ -355,8 +390,12 @@ func Compile(m Manifest, values Values) (*Program, error) {
 		caps:           caps,
 		rank:           map[string]int{},
 		orders:         m.Resolve,
-		phases:         map[doc.Phase][]*rewrite{},
-		analyzerOf:     map[FactID]*analyzer{},
+		phases:          map[doc.Phase][]*rewrite{},
+		phaseRewriters:  map[doc.Phase][]Rewriter{},
+		phaseHasAnyKind: map[doc.Phase]bool{},
+		phaseHasAnyCls:  map[doc.Phase]bool{},
+		phaseMasks:      map[doc.Phase]TriggerMask{},
+		analyzerOf:      map[FactID]*analyzer{},
 		factDecls:      map[FactID]*factDecl{},
 		scopeIdx:       map[FactID]int{},
 		annotation:     map[annotationKey]AnnotationCheck{},
@@ -572,19 +611,63 @@ func Compile(m Manifest, values Values) (*Program, error) {
 				rep.errorf("rewrite %s has no function", r.id())
 				continue
 			}
+			r.mask = r.trigger.Mask()
 			prog.phases[r.phase] = append(prog.phases[r.phase], r)
 		}
-		prog.observers = append(prog.observers, p.observers...)
+		for _, o := range p.observers {
+			o.mask = o.trigger.Mask()
+			prog.observers = append(prog.observers, o)
+		}
 	}
 	for ph, rs := range prog.phases {
-		prog.phases[ph] = prog.orderRewrites(ph, rs, rep)
+		ordered := prog.orderRewrites(ph, rs, rep)
+		prog.phases[ph] = ordered
+		rws := make([]Rewriter, len(ordered))
+		var pm TriggerMask
+		for i, r := range ordered {
+			rws[i] = Rewriter{r: r}
+			if r.mask.Kinds == 0 {
+				prog.phaseHasAnyKind[ph] = true
+			} else {
+				pm.Kinds |= r.mask.Kinds
+			}
+			if r.mask.Classes == 0 {
+				prog.phaseHasAnyCls[ph] = true
+			} else {
+				pm.Classes |= r.mask.Classes
+			}
+		}
+		prog.phaseRewriters[ph] = rws
+		prog.phaseMasks[ph] = pm
 	}
+	prog.compiledObs = make([]Observer, len(prog.observers))
+	for i, o := range prog.observers {
+		prog.compiledObs[i] = Observer{o: o}
+	}
+	// Precompute analyzing policy indices that own projecting facts (for
+	// projecting-only stop caches).
+	projSeen := map[int]bool{}
+	for _, fk := range prog.projecting {
+		if a, ok := prog.analyzerOf[fk]; ok {
+			if idx := slices.Index(prog.analyzing, a.policy); idx >= 0 && !projSeen[idx] {
+				projSeen[idx] = true
+				prog.projectingPols = append(prog.projectingPols, idx)
+			}
+		}
+	}
+	slices.Sort(prog.projectingPols)
 
 	prog.compileOffers(rep)
 	for _, g := range prog.guides {
-		if _, ok := prog.commands[g.Command]; !ok {
+		cmd, ok := prog.commands[g.Command]
+		if !ok {
 			rep.errorf("a guide shows %s, which no enabled policy declares", g.Command)
+			continue
 		}
+		prog.guideDemand = prog.guideDemand.or(prog.intentDemand(cmd.Intent))
+		cm, cd := prog.crossDemand(cmd.Intent)
+		prog.guideDemand = prog.guideDemand.or(cm)
+		prog.guideCrossDirs |= cd
 	}
 	prog.check(table, rep)
 	if len(rep.Errors) > 0 {

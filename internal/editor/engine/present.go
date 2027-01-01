@@ -77,10 +77,122 @@ func (e *Engine) DecorationsOf(view uint64, pres []*present.Presentation) presen
 	return d
 }
 
+// guideKey is a comparable memo key for a view's key guides. When the caret is
+// a collapsed stop-0 caret in a root-level plain prose paragraph with no
+// composition, modes, scoped annotations, adjacent inline nodes, or touching
+// guide-demanded facts, and the computed guides are empty, version is 0 so
+// subsequent typing keystrokes in that paragraph skip all guide previews.
+type guideKey struct {
+	progVersion uint64
+	shape       *doc.Shape
+	blockID     doc.ID
+	slot        int
+	plainIdle   bool
+	version     uint64
+	sel         doc.Selection
+	presLen     int
+	presFirst   *present.Presentation
+	presLast    *present.Presentation
+}
+
+type guideMemo struct {
+	key    guideKey
+	guides []present.Guide
+}
+
+func (e *Engine) guidePlainIdle(v *policy.View) (doc.ID, int, bool) {
+	sel := v.Selection
+	if sel.Kind != doc.SelectText || !sel.IsCollapsed() || sel.Head.Stop != 0 ||
+		v.Modes.Len() != 0 || hasScopedAnnotations(v.Annotations) {
+		return 0, 0, false
+	}
+	pos := sel.Head.Pos
+	n, ok := e.snap.Node(pos.Node)
+	if !ok || n.Kind() != e.snap.Schema().Plain() || pos.Slot >= n.NumSlots() || !n.Slot(pos.Slot).IsInline() {
+		return 0, 0, false
+	}
+	parent, _, hasParent := e.snap.Parent(n.ID())
+	if !hasParent || parent != e.snap.Root().ID() {
+		return 0, 0, false
+	}
+	spec, ok := vocab.SlotSpec(e.snap, pos.Ref())
+	if !ok || spec.Literal {
+		return 0, 0, false
+	}
+	flat := n.Slot(pos.Slot).Content().Flat()
+	off := pos.Offset
+	// At offset 0, a backward crossing can enter the previous sibling block.
+	if off <= 0 || off > len(flat) || flat[off-1] == doc.NodeByte {
+		return 0, 0, false
+	}
+	if e.prog.GuideCrossesForward() && (off >= len(flat) || flat[off] == doc.NodeByte) {
+		return 0, 0, false
+	}
+	if e.prog.GuideFactTouches(e.store, e.snap, v, sel.Head) {
+		return 0, 0, false
+	}
+	return pos.Node, pos.Slot, true
+}
+
+func presTag(pres []*present.Presentation) (int, *present.Presentation, *present.Presentation) {
+	n := len(pres)
+	if n == 0 {
+		return 0, nil, nil
+	}
+	return n, pres[0], pres[n-1]
+}
+
 // guides previews each guide's command and renders either the command's
 // explicit PreviewHint or, for pure selection moves with no edits, the
 // post-preview caret or selection range. The caller holds mu.
 func (e *Engine) guides(viewID uint64, v *policy.View, pres []*present.Presentation) []present.Guide {
+	if v.Composition != nil || e.prog.SuppressesGuides(v.Annotations) || len(e.prog.Guides()) == 0 {
+		return nil
+	}
+	blockID, slot, plainIdle := e.guidePlainIdle(v)
+	if plainIdle {
+		pk := guideKey{
+			progVersion: e.prog.Version(),
+			shape:       e.snap.Shape(),
+			blockID:     blockID,
+			slot:        slot,
+			plainIdle:   true,
+		}
+		if m, ok := e.guidesMemo[viewID]; ok && m.key == pk {
+			return m.guides
+		}
+	}
+	pLen, pFirst, pLast := presTag(pres)
+	exactKey := guideKey{
+		progVersion: e.prog.Version(),
+		version:     e.version,
+		sel:         v.Selection,
+		presLen:     pLen,
+		presFirst:   pFirst,
+		presLast:    pLast,
+	}
+	if m, ok := e.guidesMemo[viewID]; ok && !m.key.plainIdle && m.key == exactKey {
+		return m.guides
+	}
+	out := e.computeGuides(viewID, v, pres)
+	if plainIdle && len(out) == 0 {
+		e.guidesMemo[viewID] = guideMemo{
+			key: guideKey{
+				progVersion: e.prog.Version(),
+				shape:       e.snap.Shape(),
+				blockID:     blockID,
+				slot:        slot,
+				plainIdle:   true,
+			},
+			guides: nil,
+		}
+	} else {
+		e.guidesMemo[viewID] = guideMemo{key: exactKey, guides: out}
+	}
+	return out
+}
+
+func (e *Engine) computeGuides(viewID uint64, v *policy.View, pres []*present.Presentation) []present.Guide {
 	if v.Composition != nil || e.prog.SuppressesGuides(v.Annotations) {
 		return nil
 	}
@@ -92,7 +204,7 @@ func (e *Engine) guides(viewID uint64, v *policy.View, pres []*present.Presentat
 		if !ok || cmd.Key != "" && claimedKey[cmd.Key] {
 			continue
 		}
-		res, err := e.process(viewID, vocab.Input{Intent: cmd.Intent, At: e.at}, false)
+		res, err := e.process(viewID, vocab.Input{Intent: cmd.Intent, At: e.at}, modeGuide)
 		to := res.preview.Selection
 		if err != nil || !res.preview.Available || to.IsCollapsed() != point {
 			continue

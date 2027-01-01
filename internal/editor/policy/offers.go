@@ -69,8 +69,9 @@ func (p *Program) On(c *Ctx, in vocab.Intent) bool {
 
 // OfferedGroup is a group's offered commands, in their order.
 type OfferedGroup struct {
-	Group    vocab.OfferGroup
-	Commands []Command
+	Group         vocab.OfferGroup
+	Commands      []Command
+	HasFactDemand bool
 }
 
 // Offered are the offered commands of the enabled policies, by group in
@@ -100,7 +101,22 @@ func (p *Program) compileOffers(rep *Report) {
 		p.states = append(p.states, pol.states...)
 	}
 	slices.SortStableFunc(p.offered, func(a, b OfferedGroup) int { return a.Group.Order - b.Group.Order })
-	for _, g := range p.offered {
+	for i := range p.offered {
+		g := &p.offered[i]
 		slices.SortStableFunc(g.Commands, func(a, b Command) int { return a.Offer.Order - b.Offer.Order })
+		for _, cmd := range g.Commands {
+			if !p.intentDemand(cmd.Intent).empty() {
+				g.HasFactDemand = true
+				break
+			}
+			for _, cond := range cmd.Offer.Where {
+				for _, sc := range cond.scopes {
+					if !p.scopeFactMask(sc).empty() {
+						g.HasFactDemand = true
+						break
+					}
+				}
+			}
+		}
 	}
 }

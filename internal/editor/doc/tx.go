@@ -172,6 +172,37 @@ func (tx *Tx) ApplyAll(ops ...Op) error {
 	return nil
 }
 
+// Validate checks every node touched by tx and every ancestor whose kind
+// checks its subtree, without allocating a Snapshot. Used by fast preview
+// availability checks.
+func (tx *Tx) Validate() error {
+	for id := range tx.touched {
+		n, ok := tx.Node(id)
+		if !ok {
+			continue
+		}
+		if err := validateNode(tx.schema, tx.marks, n); err != nil {
+			return err
+		}
+	}
+	checked := map[ID]bool{}
+	for id := range tx.touched {
+		for _, a := range Ancestors(tx, id) {
+			if checked[a] || tx.touched[a] {
+				break
+			}
+			checked[a] = true
+			n, _ := tx.Node(a)
+			if spec, ok := tx.schema.Kind(n.kind); ok && spec.Check != nil {
+				if err := spec.Check(n); err != nil {
+					return fmt.Errorf("%w: %s %s: %v", ErrInvalid, spec.Name, n.id, err)
+				}
+			}
+		}
+	}
+	return nil
+}
+
 // Commit normalises the inline slots the transaction touched, validates
 // every node it touched and checks again every node above one whose kind
 // checks its subtree, and returns the new snapshot. An invalid
@@ -185,29 +216,8 @@ func (tx *Tx) Commit() (*Snapshot, error) {
 		s := &n.slots[ref.Slot]
 		s.content = s.Content().normalized(tx.marks.Empty())
 	}
-	for id := range tx.touched {
-		n, ok := tx.Node(id)
-		if !ok {
-			continue
-		}
-		if err := validateNode(tx.schema, tx.marks, n); err != nil {
-			return nil, err
-		}
-	}
-	checked := map[ID]bool{}
-	for id := range tx.touched {
-		for _, a := range Ancestors(tx, id) {
-			if checked[a] || tx.touched[a] {
-				break
-			}
-			checked[a] = true
-			n, _ := tx.Node(a)
-			if spec, ok := tx.schema.Kind(n.kind); ok && spec.Check != nil {
-				if err := spec.Check(n); err != nil {
-					return nil, fmt.Errorf("%w: %s %s: %v", ErrInvalid, spec.Name, n.id, err)
-				}
-			}
-		}
+	if err := tx.Validate(); err != nil {
+		return nil, err
 	}
 	for n := range tx.fresh {
 		for i := range n.slots {

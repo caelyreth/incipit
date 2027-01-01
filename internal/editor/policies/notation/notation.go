@@ -199,7 +199,13 @@ var Policy = policy.Define(ID, func(p *policy.P) {
 		func(c *policy.Ctx, in vocab.Place, _ policy.At[doc.SlotRef]) policy.Result { return clickBox(c, k, in) }).Any()
 
 	// A stop decides the marks typed text takes.
-	p.Observe("stop-marks", policy.Trigger{}, stopMarks(k))
+	p.Observe("stop-marks", policy.Trigger{
+		Kinds: []doc.RecordKind{
+			doc.RecordSelection, doc.RecordTextInserted, doc.RecordTextDeleted,
+			doc.RecordMarks, doc.RecordTransferred, doc.RecordNodeChanged,
+			doc.RecordNodesInserted, doc.RecordNodesRemoved, doc.RecordNodeMoved,
+		},
+	}, stopMarks(k))
 
 	// The card's demonstration, played by the engine itself.
 	p.Showcase(2600*time.Millisecond,

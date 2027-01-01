@@ -28,7 +28,12 @@ var GroupPulse = vocab.NewGroup("feedback.pulse", 0)
 var Policy = policy.Define(ID, func(p *policy.P) {
 	p.Annotation(Pulse, valid)
 	p.Decorate(Pulse, GroupPulse)
-	p.Observe("pulse", policy.Trigger{}, observe)
+	p.Observe("pulse", policy.Trigger{
+		Kinds: []doc.RecordKind{
+			doc.RecordTextInserted, doc.RecordTextDeleted, doc.RecordMarks,
+			doc.RecordNodeChanged, doc.RecordNodesInserted, doc.RecordTransferred, doc.RecordNodeMoved,
+		},
+	}, observe)
 
 	// The card's demonstration, played by the engine itself.
 	p.Showcase(2400*time.Millisecond,

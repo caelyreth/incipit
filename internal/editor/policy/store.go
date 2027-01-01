@@ -679,9 +679,11 @@ type held struct {
 	notes    []note
 	slots    []*heldSlot
 	// context is the block's Program.FactContext, once read.
-	context   FactContextKey
-	contexted bool
-	gen       uint64
+	context       FactContextKey
+	contexted     bool
+	projContext   FactContextKey
+	projContexted bool
+	gen           uint64
 }
 
 // heldSlot is one slot's unit contexts (unitContext), one per analyzing

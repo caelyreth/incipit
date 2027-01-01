@@ -2,6 +2,7 @@ package doc
 
 import (
 	"errors"
+	"fmt"
 	"math/rand"
 	"slices"
 	"strings"
@@ -934,5 +935,112 @@ func TestRegionSelectionMappingAndHistory(t *testing.T) {
 	}
 	if rplan.Selection != afterEditSel {
 		t.Fatalf("Redo selection = %+v, want %+v", rplan.Selection, afterEditSel)
+	}
+}
+
+func TestBulkTrieBuildPreservesPersistence(t *testing.T) {
+	t.Parallel()
+	s := testSchema(t)
+	intern := NewInterner()
+	children := make([]*Node, 200)
+	prov := make(map[ID]Provenance, 200)
+	for i := range children {
+		id := ID(i + 2)
+		children[i] = NewNodeWithID(id, kPara, Attrs{}, fmt.Sprintf("o%04d", i), InlineSlot(TextItem("p", intern.Empty())))
+		prov[id] = Provenance{Style: StyleToken{Variant: uint8(i % 7), Indent: uint8(i % 4)}}
+	}
+	root := NewNodeWithID(1, kPage, Attrs{}, "", BlockSlot(children...))
+	snap, err := NewSnapshot(s, intern, root, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap = snap.WithProvenance(nil, prov)
+	for i := range children {
+		id := ID(i + 2)
+		if _, ok := snap.Node(id); !ok {
+			t.Fatalf("missing node %d after bulk NewSnapshot", id)
+		}
+		if p, ok := snap.Provenance(id); !ok || p.Style.Variant != uint8(i%7) {
+			t.Fatalf("provenance(%d) = %+v, %v", id, p, ok)
+		}
+	}
+	// Mutating via a transaction must leave the original snapshot and its provenance intact.
+	tx := snap.Begin(Origin{Class: OriginTyping})
+	if err := tx.Apply(EditText{At: SlotRef{Node: 2, Slot: 0}, From: 1, To: 1, Items: []Item{TextItem("!", nil)}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Apply(Remove{IDs: []ID{50}}); err != nil {
+		t.Fatal(err)
+	}
+	next, err := tx.Commit()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, ok := snap.Node(2); !ok || n.Slot(0).Content().Text() != "p" {
+		t.Fatalf("original snapshot node 2 mutated: %v", n)
+	}
+	if _, ok := snap.Node(50); !ok {
+		t.Fatal("original snapshot lost node 50")
+	}
+	if p, ok := snap.Provenance(50); !ok || p.Style.Variant != uint8(48%7) {
+		t.Fatalf("original snapshot provenance(50) mutated: %+v, %v", p, ok)
+	}
+	if _, ok := next.Node(50); ok {
+		t.Fatal("next snapshot still has removed node 50")
+	}
+}
+
+func TestSlotEachChunkSharesUnchangedChunks(t *testing.T) {
+	t.Parallel()
+	s := testSchema(t)
+	intern := NewInterner()
+	children := make([]*Node, 300)
+	for i := range children {
+		children[i] = NewNodeWithID(ID(i+2), kPara, Attrs{}, fmt.Sprintf("o%04d", i), InlineSlot(TextItem("x", intern.Empty())))
+	}
+	snap, err := NewSnapshot(s, intern, NewNodeWithID(1, kPage, Attrs{}, "", BlockSlot(children...)), 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var keysBefore []any
+	count := 0
+	snap.Root().Slot(0).EachChunk(func(key any, start int, nodes []*Node) bool {
+		if key == nil {
+			t.Fatalf("expected non-nil immutable chunk key at start=%d", start)
+		}
+		if start != count {
+			t.Fatalf("chunk start=%d, want %d", start, count)
+		}
+		keysBefore = append(keysBefore, key)
+		count += len(nodes)
+		return true
+	})
+	if count != 300 || len(keysBefore) < 4 {
+		t.Fatalf("count=%d chunks=%d", count, len(keysBefore))
+	}
+	// Edit paragraph 0 (chunk 0); trailing chunks must keep identical keys.
+	tx := snap.Begin(Origin{Class: OriginTyping})
+	if err := tx.Apply(EditText{At: SlotRef{Node: 2, Slot: 0}, From: 1, To: 1, Items: []Item{TextItem("y", nil)}}); err != nil {
+		t.Fatal(err)
+	}
+	next, err := tx.Commit()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var keysAfter []any
+	next.Root().Slot(0).EachChunk(func(key any, _ int, _ []*Node) bool {
+		keysAfter = append(keysAfter, key)
+		return true
+	})
+	if len(keysAfter) != len(keysBefore) {
+		t.Fatalf("chunk count changed: %d vs %d", len(keysAfter), len(keysBefore))
+	}
+	if keysAfter[0] == keysBefore[0] {
+		t.Fatal("edited chunk 0 reused old key")
+	}
+	for i := 1; i < len(keysBefore); i++ {
+		if keysAfter[i] != keysBefore[i] {
+			t.Fatalf("unchanged chunk %d changed key", i)
+		}
 	}
 }

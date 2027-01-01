@@ -73,6 +73,9 @@ type modeOf struct {
 	value any
 }
 
+// Len is the number of active modes on the view.
+func (m Modes) Len() int { return len(m.list) }
+
 // Of is the mode owner keeps, or nil.
 func (m Modes) Of(owner string) any {
 	for _, x := range m.list {
@@ -462,6 +465,40 @@ type Trigger struct {
 	Classes []doc.OriginClass
 }
 
+// TriggerMask is a pre-compiled doc.Mask summary of a Trigger for O(1)
+// bitwise journal gating before scanning individual records.
+type TriggerMask struct {
+	Kinds   doc.Mask
+	Classes doc.Mask
+}
+
+// Mask compiles t into a bitwise TriggerMask.
+func (t Trigger) Mask() TriggerMask {
+	var m TriggerMask
+	for _, k := range t.Kinds {
+		m.Kinds |= doc.KindBit(k)
+	}
+	for _, c := range t.Classes {
+		m.Classes |= doc.ClassBit(c)
+	}
+	return m
+}
+
+// MayMatch reports whether any record in a journal with bitmask jm could
+// match this trigger.
+func (m TriggerMask) MayMatch(jm doc.Mask) bool {
+	if jm == 0 {
+		return false
+	}
+	if m.Kinds != 0 && jm&m.Kinds == 0 {
+		return false
+	}
+	if m.Classes != 0 && jm&m.Classes == 0 {
+		return false
+	}
+	return true
+}
+
 // Matches reports whether a record triggers.
 func (t Trigger) Matches(r doc.Record) bool {
 	ok := len(t.Kinds) == 0
@@ -513,6 +550,7 @@ type rewrite struct {
 	name     string
 	phase    doc.Phase
 	trigger  Trigger
+	mask     TriggerMask
 	extent   Extent
 	spares   []vocab.RoleID
 	produces []doc.RecordKind
@@ -570,6 +608,7 @@ type observer struct {
 	policy  string
 	name    string
 	trigger Trigger
+	mask    TriggerMask
 	fn      ObserverFunc
 }
 
@@ -587,6 +626,7 @@ func (w Rewriter) ID() string                 { return w.r.id() }
 func (w Rewriter) Policy() string             { return w.r.policy }
 func (w Rewriter) Phase() doc.Phase           { return w.r.phase }
 func (w Rewriter) Trigger() Trigger           { return w.r.trigger }
+func (w Rewriter) MayMatch(jm doc.Mask) bool  { return w.r.mask.MayMatch(jm) }
 func (w Rewriter) Undo() UndoMode             { return w.r.undo }
 func (w Rewriter) Extent() Extent             { return w.r.extent }
 func (w Rewriter) Produces() []doc.RecordKind { return w.r.produces }
@@ -623,7 +663,8 @@ type Observer struct{ o *observer }
 
 func (o Observer) ID() string       { return o.o.id() }
 func (o Observer) Policy() string   { return o.o.policy }
-func (o Observer) Trigger() Trigger { return o.o.trigger }
+func (o Observer) Trigger() Trigger          { return o.o.trigger }
+func (o Observer) MayMatch(jm doc.Mask) bool { return o.o.mask.MayMatch(jm) }
 
 // Run observes a transaction's records.
 func (o Observer) Run(c *Ctx, records []doc.Record) Result { return o.o.fn(c, records) }

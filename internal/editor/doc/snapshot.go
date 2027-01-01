@@ -75,7 +75,7 @@ func NewSnapshot(schema *Schema, marks *Interner, root *Node, seed uint64) (*Sna
 			err = fmt.Errorf("%w: id %s is used twice", ErrInvalid, n.id)
 			return
 		}
-		index = index.set(n.id, entry{node: n, parent: parent, slot: slot, root: isRoot})
+		index = index.setMut(n.id, entry{node: n, parent: parent, slot: slot, root: isRoot})
 		if verr := validateNode(schema, marks, n); verr != nil {
 			err = verr
 			return

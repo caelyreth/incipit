@@ -77,7 +77,7 @@ func (s *Snapshot) SourceFile() *SourceFile { return s.file }
 func (s *Snapshot) WithProvenance(file *SourceFile, entries map[ID]Provenance) *Snapshot {
 	var pt *trie[Provenance]
 	for id, p := range entries {
-		pt = pt.set(id, p)
+		pt = pt.setMut(id, p)
 	}
 	c := *s
 	c.file = file
