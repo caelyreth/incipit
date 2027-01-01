@@ -92,7 +92,7 @@ func TestTheIndexOutlivesAQuitAndIsMadeAgainWhenLost(t *testing.T) {
 
 	// An index lost or unreadable is made again from the store's pages,
 	// none of them open.
-	if err := os.RemoveAll(filepath.Join(root, indexFolder)); err != nil {
+	if err := os.RemoveAll(filepath.Join(root, ".nosync", "index.scorch")); err != nil {
 		t.Fatal(err)
 	}
 	app = openNotebookApp(t, root)

@@ -3,7 +3,6 @@ package storage
 import (
 	"bytes"
 	"crypto/sha256"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -344,116 +343,9 @@ func verifyContent(format syntax.FormatID, _, next *doc.Snapshot, raw []byte) er
 	return nil
 }
 
-func encodeNodeIDs(root *doc.Node) []byte {
-	var out []byte
-	var walk func(n *doc.Node)
-	walk = func(n *doc.Node) {
-		out = binary.AppendUvarint(out, uint64(n.ID()))
-		for _, sl := range n.Slots() {
-			if sl.IsInline() {
-				sl.Content().Nodes(func(_ int, child *doc.Node) bool {
-					walk(child)
-					return true
-				})
-				continue
-			}
-			for _, child := range sl.Children() {
-				walk(child)
-			}
-		}
-	}
-	walk(root)
-	return out
-}
-
-func decodeNodeIDs(b []byte) []doc.ID {
-	var ids []doc.ID
-	for len(b) > 0 {
-		v, n := binary.Uvarint(b)
-		if n <= 0 {
-			return nil
-		}
-		ids = append(ids, doc.ID(v))
-		b = b[n:]
-	}
-	return ids
-}
-
-// reapplyNodeIDs maps a freshly parsed snapshot onto cached pre-order node IDs
-// (local UI selection hint in .nosync/cache.sqlite), preserving detached
-// provenance on the remapped IDs.
-func reapplyNodeIDs(snap *doc.Snapshot, ids []doc.ID, seed uint64) (*doc.Snapshot, error) {
-	if len(ids) == 0 {
-		return snap, nil
-	}
-	count := 0
-	var countWalk func(n *doc.Node)
-	countWalk = func(n *doc.Node) {
-		count++
-		for _, sl := range n.Slots() {
-			if sl.IsInline() {
-				sl.Content().Nodes(func(_ int, child *doc.Node) bool {
-					countWalk(child)
-					return true
-				})
-				continue
-			}
-			for _, child := range sl.Children() {
-				countWalk(child)
-			}
-		}
-	}
-	countWalk(snap.Root())
-	if count != len(ids) {
-		return snap, nil
-	}
-	idx := 0
-	provEntries := map[doc.ID]doc.Provenance{}
-	var rebuild func(n *doc.Node) *doc.Node
-	rebuild = func(n *doc.Node) *doc.Node {
-		id := ids[idx]
-		idx++
-		if p, ok := snap.Provenance(n.ID()); ok {
-			provEntries[id] = p
-		}
-		slots := make([]doc.Slot, n.NumSlots())
-		for i, sl := range n.Slots() {
-			if sl.IsInline() {
-				var items []doc.Item
-				sl.Content().Each(func(_ int, it doc.Item) bool {
-					if it.Node != nil {
-						it.Node = rebuild(it.Node)
-					}
-					items = append(items, it)
-					return true
-				})
-				slots[i] = doc.InlineSlot(items...)
-				continue
-			}
-			kids := make([]*doc.Node, sl.Len())
-			for j, child := range sl.Children() {
-				kids[j] = rebuild(child)
-			}
-			slots[i] = doc.BlockSlot(kids...)
-		}
-		return doc.NewNodeWithID(id, n.Kind(), n.Attrs(), n.Ord(), slots...)
-	}
-	rebuilt := rebuild(snap.Root())
-	if seed == 0 {
-		seed = snap.Seed()
-	}
-	next, err := doc.NewSnapshot(snap.Schema(), snap.Marks(), rebuilt, seed)
-	if err != nil {
-		return nil, err
-	}
-	if sf := snap.SourceFile(); sf != nil {
-		next = next.WithProvenance(sf, provEntries)
-	}
-	return next, nil
-}
-
 // CachedTask is one task item extracted from a sheet and keyed by its
-// deterministic structural block path (e.g. "0.1.0"), independent of node IDs.
+// deterministic structural anchor ("#<id>" if FieldAnchor is set, else its
+// slot/child block path such as "0.1.0"), independent of volatile node IDs.
 type CachedTask struct {
 	Anchor string
 	Text   string
@@ -467,19 +359,25 @@ func collectTasks(root *doc.Node) []CachedTask {
 	walk = func(n *doc.Node) {
 		if n.Kind() == profile.Item {
 			if state := profile.TaskOf(n); state != profile.NoTask {
-				var b strings.Builder
-				for i, idx := range path {
-					if i > 0 {
-						b.WriteByte('.')
+				anchor := ""
+				if v, ok := n.Attrs().Get(profile.FieldAnchor); ok && v.Text() != "" {
+					anchor = "#" + v.Text()
+				} else {
+					var b strings.Builder
+					for i, idx := range path {
+						if i > 0 {
+							b.WriteByte('.')
+						}
+						b.WriteString(strconv.Itoa(idx))
 					}
-					b.WriteString(strconv.Itoa(idx))
+					anchor = b.String()
 				}
 				text := ""
 				if n.NumSlots() > 0 && n.Slot(0).IsInline() {
 					text = strings.Join(strings.Fields(n.Slot(0).Content().Text()), " ")
 				}
 				out = append(out, CachedTask{
-					Anchor: b.String(),
+					Anchor: anchor,
 					Text:   text,
 					Done:   state == profile.TaskDone,
 				})

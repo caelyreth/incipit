@@ -7,7 +7,6 @@ import (
 	"log"
 	"maps"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -25,10 +24,6 @@ import (
 )
 
 const (
-	// indexFolder is where the notebook's search index is kept, beside the
-	// notebook in its folder. It is a cache (internal/app/search): losing it costs a
-	// rebuild, never a page.
-	indexFolder       = "Search Index"
 	searchWriteNotice = "search.write"
 )
 
@@ -148,7 +143,7 @@ func (a *AppState) openFinder(store *storage.Store) error {
 	if store == nil {
 		x, err = search.Memory()
 	} else {
-		dir := filepath.Join(store.Root(), indexFolder)
+		dir := store.SearchIndexPath()
 		_, statErr := os.Stat(dir)
 		existed := statErr == nil
 		var fresh bool
@@ -194,7 +189,7 @@ func (a *AppState) openFinder(store *storage.Store) error {
 			_ = x.Close()
 			x = nil
 			if store != nil {
-				dir := filepath.Join(store.Root(), indexFolder)
+				dir := store.SearchIndexPath()
 				_ = os.RemoveAll(dir)
 				if nx, _, oerr := search.Open(dir); oerr == nil {
 					if ni, nerr := search.NewIndexer(nx, indexed, failed); nerr == nil {

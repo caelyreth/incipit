@@ -30,8 +30,7 @@ CREATE TABLE files (
 	viewed    INTEGER,
 	meta_only INTEGER NOT NULL DEFAULT 0,
 	is_stub   INTEGER NOT NULL DEFAULT 0,
-	seed      INTEGER NOT NULL DEFAULT 0,
-	node_ids  BLOB    NOT NULL DEFAULT X''
+	seed      INTEGER NOT NULL DEFAULT 0
 ) STRICT;
 
 CREATE TABLE summaries (

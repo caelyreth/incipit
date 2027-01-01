@@ -210,7 +210,7 @@ func TestRestoreReturnsTheLayoutItWasGiven(t *testing.T) {
 	t.Parallel()
 	sessions := []Session{newTestSession(0, "a"), newTestSession(1, "b"), newTestSession(2, "c")}
 	create := func(id PageID) (Session, error) { return newTestSession(id, ""), nil }
-	view := ViewState{Kind: SelectNode, Node: 7}
+	view := ViewState{Kind: SelectNode, NodePath: []int{0, 0, 7}}
 	layout := Layout{
 		Columns: []LayoutColumn{
 			{Page: 2, Place: Place{Scroll: ScrollPosition{Y: 80}}},
@@ -229,7 +229,9 @@ func TestRestoreReturnsTheLayoutItWasGiven(t *testing.T) {
 		t.Fatalf("mounted %#v", mounted)
 	}
 	got := workspace.Layout()
-	if !slices.Equal(got.Columns, layout.Columns) || got.Front != 1 || !got.HasFront ||
+	if !slices.EqualFunc(got.Columns, layout.Columns, func(a, b LayoutColumn) bool {
+		return a.Page == b.Page && a.Place.Scroll == b.Place.Scroll && a.Place.View.Equal(b.Place.View)
+	}) || got.Front != 1 || !got.HasFront ||
 		len(got.Left) != 1 || got.Left[1].Scroll.Y != 5 {
 		t.Fatalf("layout %#v", got)
 	}
@@ -293,7 +295,7 @@ func TestASplitColumnShowsThePageAgainAtAPlaceOfItsOwn(t *testing.T) {
 	if place, _ := workspace.Place(split); place.Scroll.Y != 30 {
 		t.Fatalf("the split starts at %#v, not where it split from", place)
 	}
-	workspace.SetView(split, ViewState{Kind: SelectNode, Node: 3})
+	workspace.SetView(split, ViewState{Kind: SelectNode, NodePath: []int{0, 0, 3}})
 	if place, _ := workspace.Place(from); place.View.Valid() {
 		t.Fatalf("one column's selection reached the other: %#v", place)
 	}

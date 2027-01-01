@@ -78,13 +78,13 @@ func (w *Workspace) setPlace(id ColumnID, set func(*Place)) {
 		return
 	}
 	col := &w.columns[at]
-	place := col.place
+	place := col.place.Clone()
 	set(&place)
-	if place == col.place {
+	if place.Equal(col.place) {
 		return
 	}
-	col.place = place
-	w.pages[col.page].left = place
+	col.place = place.Clone()
+	w.pages[col.page].left = place.Clone()
 	w.layoutRev++
 }
 

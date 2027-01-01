@@ -25,6 +25,22 @@ type Place struct {
 	View   ViewState
 }
 
+// Equal reports whether two places have the same scroll position and view state.
+func (p Place) Equal(other Place) bool {
+	return p.Scroll == other.Scroll && p.View.Equal(other.View)
+}
+
+// IsZero reports whether the place carries neither scroll nor selection state.
+func (p Place) IsZero() bool {
+	return p.Equal(Place{})
+}
+
+// Clone returns a copy of p with independent slice backing storage.
+func (p Place) Clone() Place {
+	p.View = p.View.Clone()
+	return p
+}
+
 // Page is an immutable metadata snapshot. The page session itself is never
 // exposed, which keeps ownership exclusively with Workspace.
 type Page struct {

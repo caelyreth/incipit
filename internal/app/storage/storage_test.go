@@ -59,7 +59,7 @@ func TestANotebookReopensAsItWasLeft(t *testing.T) {
 		t.Fatalf("times %+v", notebook.Pages[0])
 	}
 	layout := notebook.Layout
-	if !notebook.HasLayout || !slices.Equal(layout.Columns, []Column{{Page: 2}, {Page: 1, Scroll: 40}, {Page: 2, Scroll: 9}}) ||
+	if !notebook.HasLayout || !slices.EqualFunc(layout.Columns, []Column{{Page: 2}, {Page: 1, Scroll: 40}, {Page: 2, Scroll: 9}}, Column.equal) ||
 		layout.Front != 1 || !layout.HasFront || layout.Scroll[1] != 120 {
 		t.Fatalf("layout %+v", layout)
 	}

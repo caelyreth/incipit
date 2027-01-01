@@ -1,6 +1,7 @@
 package window
 
 import (
+	"slices"
 	"time"
 
 	"github.com/caelyreth/incipit/internal/app/library"
@@ -256,14 +257,21 @@ func workspaceView(view storage.ViewState) workspace.ViewState {
 	return workspace.ViewState{
 		Kind: workspace.SelectionKind(view.Kind),
 		Anchor: workspace.Caret{
-			Node: view.Anchor.Node, Slot: view.Anchor.Slot,
-			Offset: view.Anchor.Offset, Stop: view.Anchor.Stop,
+			BlockPath: slices.Clone(view.Anchor.BlockPath),
+			Anchor:    view.Anchor.Anchor,
+			Slot:      view.Anchor.Slot,
+			Offset:    view.Anchor.Offset,
+			Stop:      view.Anchor.Stop,
 		},
 		Head: workspace.Caret{
-			Node: view.Head.Node, Slot: view.Head.Slot,
-			Offset: view.Head.Offset, Stop: view.Head.Stop,
+			BlockPath: slices.Clone(view.Head.BlockPath),
+			Anchor:    view.Head.Anchor,
+			Slot:      view.Head.Slot,
+			Offset:    view.Head.Offset,
+			Stop:      view.Head.Stop,
 		},
-		Node: view.Node,
+		NodePath:   slices.Clone(view.NodePath),
+		NodeAnchor: view.NodeAnchor,
 	}
 }
 
@@ -271,14 +279,21 @@ func storageView(view workspace.ViewState) storage.ViewState {
 	return storage.ViewState{
 		Kind: uint8(view.Kind),
 		Anchor: storage.ViewCaret{
-			Node: view.Anchor.Node, Slot: view.Anchor.Slot,
-			Offset: view.Anchor.Offset, Stop: view.Anchor.Stop,
+			BlockPath: slices.Clone(view.Anchor.BlockPath),
+			Anchor:    view.Anchor.Anchor,
+			Slot:      view.Anchor.Slot,
+			Offset:    view.Anchor.Offset,
+			Stop:      view.Anchor.Stop,
 		},
 		Head: storage.ViewCaret{
-			Node: view.Head.Node, Slot: view.Head.Slot,
-			Offset: view.Head.Offset, Stop: view.Head.Stop,
+			BlockPath: slices.Clone(view.Head.BlockPath),
+			Anchor:    view.Head.Anchor,
+			Slot:      view.Head.Slot,
+			Offset:    view.Head.Offset,
+			Stop:      view.Head.Stop,
 		},
-		Node: view.Node,
+		NodePath:   slices.Clone(view.NodePath),
+		NodeAnchor: view.NodeAnchor,
 	}
 }
 

@@ -30,7 +30,7 @@ type Content struct {
 // kind they are, not as their source.
 func Read(root *doc.Node) Content {
 	r := reader{kinds: map[string]bool{}, domains: map[string]bool{}}
-	r.node(root, false)
+	r.node(root, false, nil)
 	c := Content{
 		Headings: strings.Join(r.headings, "\n"),
 		Body:     strings.Join(r.body, "\n"),
@@ -61,29 +61,44 @@ var kindNames = map[doc.Kind]string{
 	profile.Math: "math", profile.Formula: "math", profile.Quote: "quote", profile.Table: "table",
 }
 
-func (r *reader) node(n *doc.Node, quoted bool) {
+func (r *reader) node(n *doc.Node, quoted bool, path []int) {
 	if name, ok := kindNames[n.Kind()]; ok {
 		r.kinds[name] = true
 	}
 	if n.Kind() == profile.Math {
 		return
 	}
-	// A task is its item's own line, what is nested in it apart.
+	// A task is its item's own line, keyed by its stable FieldAnchor (#id) or
+	// deterministic structural block path (e.g. "0.1.0"), never volatile doc.ID.
 	if task := profile.TaskOf(n); n.Kind() == profile.Item && task != profile.NoTask {
 		r.kinds["task"] = true
 		text := strings.Join(strings.Fields(n.Slot(0).Content().Text()), " ")
-		r.tasks = append(r.tasks, Task{ID: strconv.FormatUint(uint64(n.ID()), 10), Text: text, Done: task == profile.TaskDone})
+		r.tasks = append(r.tasks, Task{ID: taskAnchor(n, path), Text: text, Done: task == profile.TaskDone})
 	}
 	quoted = quoted || n.Kind() == profile.Quote
-	for _, slot := range n.Slots() {
+	for si, slot := range n.Slots() {
 		if !slot.IsInline() {
-			for _, c := range slot.Children() {
-				r.node(c, quoted)
+			for ci, c := range slot.Children() {
+				r.node(c, quoted, append(path, si, ci))
 			}
 			continue
 		}
 		r.inline(n, slot.Content(), quoted)
 	}
+}
+
+func taskAnchor(n *doc.Node, path []int) string {
+	if v, ok := n.Attrs().Get(profile.FieldAnchor); ok && v.Text() != "" {
+		return "#" + v.Text()
+	}
+	var b strings.Builder
+	for i, idx := range path {
+		if i > 0 {
+			b.WriteByte('.')
+		}
+		b.WriteString(strconv.Itoa(idx))
+	}
+	return b.String()
 }
 
 // inline reads one inline slot of n.

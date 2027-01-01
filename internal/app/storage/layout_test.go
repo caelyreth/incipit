@@ -15,7 +15,7 @@ func TestLayoutEqualComparesByValue(t *testing.T) {
 	}
 	changed := []func(*Layout){
 		func(l *Layout) { l.Columns[0].Page = 3 },
-		func(l *Layout) { l.Columns[1].View.Node = 3 },
+		func(l *Layout) { l.Columns[1].View.NodePath = []int{0, 0, 3} },
 		func(l *Layout) { l.Front = 0 },
 		func(l *Layout) { l.HasFront = false },
 		func(l *Layout) { l.Scroll[1] = 13 },
@@ -70,7 +70,7 @@ func TestSaverOwnsQueuedLayoutAndLibrary(t *testing.T) {
 		t.Fatal(err)
 	}
 	stored := notebook.Layout
-	if !slices.Equal(stored.Columns, []Column{{Page: 1}}) || !stored.HasFront || stored.Scroll[1] != 12 {
+	if !slices.EqualFunc(stored.Columns, []Column{{Page: 1}}, Column.equal) || !stored.HasFront || stored.Scroll[1] != 12 {
 		t.Fatalf("layout after caller mutation = %+v", stored)
 	}
 	if len(notebook.Library.Groups) != 1 || notebook.Library.Groups[0].Name != "Original" {

@@ -28,12 +28,13 @@ var (
 )
 
 const (
-	cacheDBName    = "cache.sqlite"
-	lockName       = ".lock"
-	restoredMarker = ".restored"
-	trashDir       = ".trash"
-	backupDir      = "Backups"
-	recoveryDir    = "Recovery"
+	cacheDBName     = "cache.sqlite"
+	searchIndexName = "index.scorch"
+	lockName        = ".lock"
+	restoredMarker  = ".restored"
+	trashDir        = ".trash"
+	backupDir       = "Backups"
+	recoveryDir     = "Recovery"
 )
 
 // Store is one open plain-file notebook with a 100% rebuildable local cache at
@@ -79,6 +80,11 @@ func lockPath(root string) string {
 
 func cacheDBPath(root string) string {
 	return filepath.Join(root, noSyncName, cacheDBName)
+}
+
+// SearchIndexPath returns the rebuildable Bleve index path inside .nosync/.
+func (s *Store) SearchIndexPath() string {
+	return filepath.Join(s.root, noSyncName, searchIndexName)
 }
 
 func restoredMarkerPath(root string) string {

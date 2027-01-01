@@ -63,7 +63,7 @@ func TestCorruptSearchIndexRebuildsAndNotifies(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	indexDir := filepath.Join(root, indexFolder)
+	indexDir := filepath.Join(root, ".nosync", "index.scorch")
 	entries, _ := os.ReadDir(indexDir)
 	for _, entry := range entries {
 		if !entry.IsDir() {

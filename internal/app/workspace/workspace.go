@@ -113,11 +113,11 @@ func (w *Workspace) Layout() Layout {
 		if w.hasFront && col.id == w.front {
 			layout.Front = index
 		}
-		layout.Columns = append(layout.Columns, LayoutColumn{Page: col.page, Place: col.place})
+		layout.Columns = append(layout.Columns, LayoutColumn{Page: col.page, Place: col.place.Clone()})
 	}
 	for _, page := range w.pages {
-		if !page.discarded && page.left != (Place{}) {
-			layout.Left[page.id] = page.left
+		if !page.discarded && !page.left.IsZero() {
+			layout.Left[page.id] = page.left.Clone()
 		}
 	}
 	return layout

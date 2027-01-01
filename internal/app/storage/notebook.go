@@ -81,20 +81,49 @@ type Page struct {
 	Viewed time.Time
 }
 
-// ViewCaret is one end of a saved selection.
+// ViewCaret is one end of a saved selection, anchored structurally without
+// volatile session doc.IDs.
 type ViewCaret struct {
-	Node   uint64 `json:"node"`
-	Slot   int    `json:"slot"`
-	Offset int    `json:"offset"`
-	Stop   int    `json:"stop"`
+	BlockPath []int  `json:"blockPath,omitempty"`
+	Anchor    string `json:"anchor,omitempty"`
+	Slot      int    `json:"slot"`
+	Offset    int    `json:"offset"`
+	Stop      int    `json:"stop"`
+}
+
+func (c ViewCaret) equal(other ViewCaret) bool {
+	return c.Anchor == other.Anchor && c.Slot == other.Slot &&
+		c.Offset == other.Offset && c.Stop == other.Stop &&
+		slices.Equal(c.BlockPath, other.BlockPath)
+}
+
+func (c ViewCaret) clone() ViewCaret {
+	c.BlockPath = slices.Clone(c.BlockPath)
+	return c
 }
 
 // ViewState is a page's selection as the workspace keeps it.
 type ViewState struct {
-	Kind   uint8     `json:"kind"`
-	Anchor ViewCaret `json:"anchor"`
-	Head   ViewCaret `json:"head"`
-	Node   uint64    `json:"node,omitempty"`
+	Kind       uint8     `json:"kind"`
+	Anchor     ViewCaret `json:"anchor"`
+	Head       ViewCaret `json:"head"`
+	NodePath   []int     `json:"nodePath,omitempty"`
+	NodeAnchor string    `json:"nodeAnchor,omitempty"`
+}
+
+func (v ViewState) equal(other ViewState) bool {
+	return v.Kind == other.Kind &&
+		v.Anchor.equal(other.Anchor) &&
+		v.Head.equal(other.Head) &&
+		v.NodeAnchor == other.NodeAnchor &&
+		slices.Equal(v.NodePath, other.NodePath)
+}
+
+func (v ViewState) clone() ViewState {
+	v.Anchor = v.Anchor.clone()
+	v.Head = v.Head.clone()
+	v.NodePath = slices.Clone(v.NodePath)
+	return v
 }
 
 // Layout is how the notebook was left: its open columns in order, each
@@ -116,17 +145,35 @@ type Column struct {
 	View   ViewState `json:"view"`
 }
 
+func (c Column) equal(other Column) bool {
+	return c.Page == other.Page && c.Scroll == other.Scroll && c.View.equal(other.View)
+}
+
 // Equal reports whether two layouts say the same thing.
 func (l Layout) Equal(other Layout) bool {
 	return l.Front == other.Front && l.HasFront == other.HasFront &&
-		slices.Equal(l.Columns, other.Columns) && maps.Equal(l.Scroll, other.Scroll) &&
-		maps.Equal(l.Views, other.Views)
+		slices.EqualFunc(l.Columns, other.Columns, Column.equal) &&
+		maps.Equal(l.Scroll, other.Scroll) &&
+		maps.EqualFunc(l.Views, other.Views, ViewState.equal)
 }
 
 func (l Layout) clone() Layout {
-	l.Columns = slices.Clone(l.Columns)
+	if l.Columns != nil {
+		cols := make([]Column, len(l.Columns))
+		for i, c := range l.Columns {
+			c.View = c.View.clone()
+			cols[i] = c
+		}
+		l.Columns = cols
+	}
 	l.Scroll = maps.Clone(l.Scroll)
-	l.Views = maps.Clone(l.Views)
+	if l.Views != nil {
+		views := make(map[PageKey]ViewState, len(l.Views))
+		for k, v := range l.Views {
+			views[k] = v.clone()
+		}
+		l.Views = views
+	}
 	return l
 }
 
@@ -160,7 +207,6 @@ type cachedFileRow struct {
 	metaOnly  bool
 	isStub    bool
 	seed      uint64
-	nodeIDs   []byte
 	summary   Summary
 	mediaRefs []string
 }
@@ -249,7 +295,7 @@ func scanNotebookDisk(root string) (diskScan, error) {
 func (s *Store) loadCachedFiles(ctx context.Context) (map[string]cachedFileRow, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT f.page_key, f.rel_path, f.format, f.mtime_ns, f.size, f.sha256,
-		       f.created, f.updated, f.viewed, f.meta_only, f.is_stub, f.seed, f.node_ids,
+		       f.created, f.updated, f.viewed, f.meta_only, f.is_stub, f.seed,
 		       COALESCE(s.title, ''), COALESCE(s.excerpt, ''), COALESCE(s.words, 0),
 		       COALESCE(s.tags, '[]'), COALESCE(s.open_tasks, 0), COALESCE(s.done_tasks, 0),
 		       COALESCE(s.picture, ''), COALESCE(s.media_refs, '[]')
@@ -267,7 +313,7 @@ func (s *Store) loadCachedFiles(ctx context.Context) (map[string]cachedFileRow, 
 		var tagsJSON, mediaJSON string
 		if err := rows.Scan(
 			&r.key, &r.relPath, &fmtID, &r.mtimeNS, &r.size, &r.hash,
-			&r.createdMS, &r.updatedMS, &r.viewedMS, &metaOnly, &isStub, &seed, &r.nodeIDs,
+			&r.createdMS, &r.updatedMS, &r.viewedMS, &metaOnly, &isStub, &seed,
 			&r.summary.Title, &r.summary.Excerpt, &r.summary.Words,
 			&tagsJSON, &r.summary.Tasks.Open, &r.summary.Tasks.Done,
 			&r.summary.Picture, &mediaJSON,
@@ -489,7 +535,6 @@ func indexDiskFile(fullPath string, df diskFile, key PageKey, prev cachedFileRow
 	}
 	if hadPrev && bytes.Equal(prev.hash, sum[:]) {
 		row.seed = prev.seed
-		row.nodeIDs = prev.nodeIDs
 	}
 	return row, tasks, nil
 }
@@ -529,17 +574,13 @@ func upsertCachePageTx(ctx context.Context, tx *sql.Tx, r cachedFileRow, tasks [
 	if r.isStub {
 		isStub = 1
 	}
-	nodeIDs := r.nodeIDs
-	if nodeIDs == nil {
-		nodeIDs = []byte{}
-	}
 	hash := r.hash
 	if hash == nil {
 		hash = []byte{}
 	}
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO files (page_key, rel_path, format, mtime_ns, size, sha256, created, updated, viewed, meta_only, is_stub, seed, node_ids)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO files (page_key, rel_path, format, mtime_ns, size, sha256, created, updated, viewed, meta_only, is_stub, seed)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (page_key) DO UPDATE SET
 			rel_path = excluded.rel_path,
 			format = excluded.format,
@@ -550,10 +591,9 @@ func upsertCachePageTx(ctx context.Context, tx *sql.Tx, r cachedFileRow, tasks [
 			viewed = COALESCE(excluded.viewed, files.viewed),
 			meta_only = excluded.meta_only,
 			is_stub = excluded.is_stub,
-			seed = excluded.seed,
-			node_ids = excluded.node_ids`,
+			seed = excluded.seed`,
 		r.key, r.relPath, int(r.format), r.mtimeNS, r.size, hash,
-		r.createdMS, r.updatedMS, r.viewedMS, metaOnly, isStub, int64(r.seed), nodeIDs,
+		r.createdMS, r.updatedMS, r.viewedMS, metaOnly, isStub, int64(r.seed),
 	); err != nil {
 		return err
 	}
@@ -627,18 +667,16 @@ func (s *Store) LoadPage(key PageKey, schema *doc.Schema, _ *doc.Interner) (*doc
 	ctx := context.Background()
 	var relPath string
 	var fmtID, isStub int
-	var cachedHash, nodeIDs []byte
-	var seed int64
 	err := s.db.QueryRowContext(ctx,
-		`SELECT rel_path, format, sha256, is_stub, seed, node_ids FROM files WHERE page_key = ?`, key,
-	).Scan(&relPath, &fmtID, &cachedHash, &isStub, &seed, &nodeIDs)
+		`SELECT rel_path, format, is_stub FROM files WHERE page_key = ?`, key,
+	).Scan(&relPath, &fmtID, &isStub)
 	if errors.Is(err, sql.ErrNoRows) {
 		if _, serr := s.syncIndex(ctx); serr != nil {
 			return nil, serr
 		}
 		err = s.db.QueryRowContext(ctx,
-			`SELECT rel_path, format, sha256, is_stub, seed, node_ids FROM files WHERE page_key = ?`, key,
-		).Scan(&relPath, &fmtID, &cachedHash, &isStub, &seed, &nodeIDs)
+			`SELECT rel_path, format, is_stub FROM files WHERE page_key = ?`, key,
+		).Scan(&relPath, &fmtID, &isStub)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -676,14 +714,6 @@ func (s *Store) LoadPage(key PageKey, schema *doc.Schema, _ *doc.Interner) (*doc
 	}
 	if err != nil {
 		return nil, fmt.Errorf("storage: page %d: %w", key, err)
-	}
-	sum := sha256.Sum256(raw)
-	if bytes.Equal(sum[:], cachedHash) && len(nodeIDs) > 0 {
-		if ids := decodeNodeIDs(nodeIDs); len(ids) > 0 {
-			if restored, rerr := reapplyNodeIDs(snap, ids, uint64(seed)); rerr == nil {
-				snap = restored
-			}
-		}
 	}
 	return snap, nil
 }
@@ -1124,7 +1154,6 @@ func (s *Store) write(ctx context.Context, ch change, now time.Time) (map[PageKe
 				viewedMS:  row.viewedMS,
 				isStub:    false,
 				seed:      page.snap.Seed(),
-				nodeIDs:   encodeNodeIDs(page.snap.Root()),
 				summary:   summary,
 				mediaRefs: mediaRefs,
 			}
@@ -1182,7 +1211,6 @@ func (s *Store) write(ctx context.Context, ch change, now time.Time) (map[PageKe
 				viewedMS:  row.viewedMS,
 				isStub:    isStub,
 				seed:      row.seed,
-				nodeIDs:   row.nodeIDs,
 				summary:   page.summary,
 				mediaRefs: row.mediaRefs,
 			}
