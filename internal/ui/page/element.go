@@ -1028,7 +1028,7 @@ func (el *Element) commandEnabled(name string) bool {
 	switch name {
 	case "copy", "cut":
 		sel := ed.Selection()
-		if sel.Kind == doc.SelectText && !sel.IsCollapsed() || sel.Kind == doc.SelectCells {
+		if sel.Kind == doc.SelectText && !sel.IsCollapsed() || sel.Kind == doc.SelectRegion {
 			return true
 		}
 		slice, txt := ed.copy()

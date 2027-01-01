@@ -4,7 +4,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 	"github.com/caelyreth/incipit/internal/ui/page/table"
@@ -66,15 +65,15 @@ func (c *chromePage) drag(x0, y0, x1, y1 float32) {
 func center(r text.Rect) (float32, float32) { return r.X + r.W/2, r.Y + r.H/2 }
 
 // cellPoint is the middle of a cell, in the page.
-func (c *chromePage) cellPoint(cc doc.CellCoord) (float32, float32) {
+func (c *chromePage) cellPoint(cc profile.CellCoord) (float32, float32) {
 	u := c.table()
 	r := u.table.CellRect(cc)
 	return u.x + r.X + r.W/2, u.y + r.Y + r.H/2
 }
 
-func (c *chromePage) grid() vocab.Grid {
+func (c *chromePage) grid() profile.Grid {
 	c.t.Helper()
-	g, ok := vocab.GridOf(c.el.Editor.Engine.Snapshot(), c.table().pres.Unit)
+	g, ok := profile.GridOf(c.el.Editor.Engine.Snapshot(), c.table().pres.Unit)
 	if !ok {
 		c.t.Fatal("no grid")
 	}
@@ -87,7 +86,7 @@ func (c *chromePage) texts() [][]string {
 	out := make([][]string, rows)
 	for r := range rows {
 		for col := range columns {
-			out[r] = append(out[r], g.Cell(doc.CellCoord{Row: r, Column: col}).Text())
+			out[r] = append(out[r], g.Cell(profile.CellCoord{Row: r, Column: col}).Text())
 		}
 	}
 	return out
@@ -98,7 +97,7 @@ func (c *chromePage) texts() [][]string {
 func TestARowsGripPicksItsCells(t *testing.T) {
 	t.Parallel()
 	c := newChromePage(t, 3, 2, "a", "b", "c", "d", "e", "f")
-	c.move(c.cellPoint(doc.CellCoord{Row: 1}))
+	c.move(c.cellPoint(profile.CellCoord{Row: 1}))
 	if row, _ := table.GripLines(c.el.tableHost(), c.el.tableUnit(c.table())); c.el.near != c.table().pres.Unit || row != 1 {
 		t.Fatalf("the pointer over row 1 is by %v row %d", c.el.near, row)
 	}
@@ -107,7 +106,7 @@ func TestARowsGripPicksItsCells(t *testing.T) {
 	c.press(center(rr))
 	c.release(center(rr))
 	s := c.el.Editor.Selection()
-	if s.Kind != doc.SelectCells || !s.Cells.WholeRows || s.Cells.Anchor.Row != 1 || s.Cells.Head.Row != 1 {
+	if cr, ok := profile.CellRangeOf(s); !ok || !cr.WholeRows || cr.Anchor.Row != 1 || cr.Head.Row != 1 {
 		t.Fatalf("a row's grip picked %+v", s)
 	}
 }
@@ -119,10 +118,10 @@ func TestARowsGripPicksItsCells(t *testing.T) {
 func TestARowsGripCarriesIt(t *testing.T) {
 	t.Parallel()
 	c := newChromePage(t, 3, 2, "a", "b", "c", "d", "e", "f")
-	c.move(c.cellPoint(doc.CellCoord{Row: 0}))
+	c.move(c.cellPoint(profile.CellCoord{Row: 0}))
 	rr, _, _ := table.GripRects(c.el.tableHost(), c.el.tableUnit(c.table()), 0, -1)
 	x, y := center(rr)
-	_, below := c.cellPoint(doc.CellCoord{Row: 2})
+	_, below := c.cellPoint(profile.CellCoord{Row: 2})
 	h0 := c.table().h
 	c.press(x, y)
 	c.move(x, y+5)
@@ -167,7 +166,7 @@ func TestARowsGripCarriesIt(t *testing.T) {
 func TestARowLetGoInItsPlaceStays(t *testing.T) {
 	t.Parallel()
 	c := newChromePage(t, 3, 2, "a", "b", "c", "d", "e", "f")
-	c.move(c.cellPoint(doc.CellCoord{Row: 1}))
+	c.move(c.cellPoint(profile.CellCoord{Row: 1}))
 	rr, _, _ := table.GripRects(c.el.tableHost(), c.el.tableUnit(c.table()), 1, -1)
 	x, y := center(rr)
 	c.press(x, y)
@@ -187,7 +186,7 @@ func TestARowLetGoInItsPlaceStays(t *testing.T) {
 func TestTheCornerResizesTheTable(t *testing.T) {
 	t.Parallel()
 	c := newChromePage(t, 2, 2, "a", "b", "c", "d")
-	c.move(c.cellPoint(doc.CellCoord{Row: 1, Column: 1}))
+	c.move(c.cellPoint(profile.CellCoord{Row: 1, Column: 1}))
 	_, _, corner := table.GripRects(c.el.tableHost(), c.el.tableUnit(c.table()), -1, -1)
 	x, y := center(corner)
 	u := c.table()
@@ -201,7 +200,7 @@ func TestTheCornerResizesTheTable(t *testing.T) {
 	if r, cols := c.grid().Size(); r != 2 || cols != 2 {
 		t.Fatalf("an escaped resize made the table %d × %d", r, cols)
 	}
-	c.move(c.cellPoint(doc.CellCoord{Row: 1, Column: 1}))
+	c.move(c.cellPoint(profile.CellCoord{Row: 1, Column: 1}))
 	c.drag(x, y, x+w, y+h)
 	if r, cols := c.grid().Size(); r != 3 || cols != 3 {
 		t.Fatalf("a resize by a row and a column made the table %d × %d", r, cols)
@@ -214,7 +213,7 @@ func TestAColumnsBorderSetsItsWidth(t *testing.T) {
 	t.Parallel()
 	c := newChromePage(t, 2, 2, "a", "b", "c", "d")
 	u := c.table()
-	r := u.table.CellRect(doc.CellCoord{Column: 0})
+	r := u.table.CellRect(profile.CellCoord{Column: 0})
 	x, y := u.x+r.X+r.W, u.y+r.Y+r.H/2
 	c.move(x, y)
 	if cursor, ok := c.el.cursorAt(x, y); !ok || cursor != input.CursorResizeEW {
@@ -309,7 +308,7 @@ func TestAreasOpenBetweenLines(t *testing.T) {
 	if u.table.Rows()[1] <= top-u.y+1 {
 		t.Fatal("the rows below the area do not part")
 	}
-	left := u.x + u.table.CellRect(doc.CellCoord{Column: 1}).X
+	left := u.x + u.table.CellRect(profile.CellCoord{Column: 1}).X
 	c.move(b.X+b.W/2, b.Y+b.H+200)
 	c.tt.Advance(time.Second)
 	c.move(left, b.Y-10)
@@ -325,7 +324,7 @@ func TestGripsComeAndGo(t *testing.T) {
 	t.Parallel()
 	c := newChromePage(t, 2, 2, "a", "b", "c", "d")
 	id := c.table().pres.Unit
-	c.move(c.cellPoint(doc.CellCoord{}))
+	c.move(c.cellPoint(profile.CellCoord{}))
 	c.tt.Advance(time.Second)
 	if v := c.el.springs.value(springKey{unit: id, name: "grips", of: shareValue}); v < 0.99 {
 		t.Fatal("the grips did not come in")
@@ -409,10 +408,10 @@ func TestAnAreasRoomEasesOpen(t *testing.T) {
 func TestACellsMenuHasTheTablesCommands(t *testing.T) {
 	t.Parallel()
 	c := newChromePage(t, 2, 2, "a", "b", "c", "d")
-	wx, wy := c.at(c.cellPoint(doc.CellCoord{Row: 0, Column: 1}))
+	wx, wy := c.at(c.cellPoint(profile.CellCoord{Row: 0, Column: 1}))
 	c.tt.RightClickAt(wx, wy)
 	c.tt.Advance(100 * time.Millisecond)
-	if at := cellOf(t, c.el, c.el.Editor.Selection().Head); at != (doc.CellCoord{Row: 0, Column: 1}) {
+	if at := cellOf(t, c.el, c.el.Editor.Selection().Head); at != (profile.CellCoord{Row: 0, Column: 1}) {
 		t.Fatalf("a secondary click put the caret in %v", at)
 	}
 	items := c.tt.Menu()
@@ -439,13 +438,16 @@ func TestACellsMenuHasTheTablesCommands(t *testing.T) {
 func TestALinesGripMenuIsItsLines(t *testing.T) {
 	t.Parallel()
 	c := newChromePage(t, 2, 3, "a", "b", "c", "d", "e", "f")
-	c.move(c.cellPoint(doc.CellCoord{Row: 1, Column: 1}))
+	c.move(c.cellPoint(profile.CellCoord{Row: 1, Column: 1}))
 	_, cr, _ := table.GripRects(c.el.tableHost(), c.el.tableUnit(c.table()), -1, 1)
 	c.move(center(cr))
 	wx, wy := c.at(center(cr))
 	c.tt.RightClickAt(wx, wy)
 	c.tt.Advance(100 * time.Millisecond)
-	if s := c.el.Editor.Selection(); s.Kind != doc.SelectCells || !s.Cells.WholeColumns || s.Cells.Head.Column != 1 {
+	if s := c.el.Editor.Selection(); func() bool {
+		cr, ok := profile.CellRangeOf(s)
+		return !ok || !cr.WholeColumns || cr.Head.Column != 1
+	}() {
 		t.Fatalf("a secondary click on a column's grip picked %+v", s)
 	}
 	items := c.tt.Menu()
@@ -467,7 +469,7 @@ func TestALinesGripMenuIsItsLines(t *testing.T) {
 	if got := c.texts(); len(got[0]) != 2 || got[0][1] != "c" {
 		t.Fatalf("the column's delete left %v", got)
 	}
-	c.move(c.cellPoint(doc.CellCoord{Row: 1, Column: 0}))
+	c.move(c.cellPoint(profile.CellCoord{Row: 1, Column: 0}))
 	rr, _, _ := table.GripRects(c.el.tableHost(), c.el.tableUnit(c.table()), 1, -1)
 	c.move(center(rr))
 	wx, wy = c.at(center(rr))

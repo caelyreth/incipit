@@ -56,14 +56,14 @@ func TestACellRangeSpansItsCells(t *testing.T) {
 	table := p.placeTable()
 	r := p.e.Snapshot()
 	for _, tc := range []struct {
-		cr   doc.CellRange
+		cr   profile.CellRange
 		want []string
 	}{
-		{doc.CellRange{Table: table.ID(), Anchor: doc.CellCoord{Row: 1, Column: 1}, Head: doc.CellCoord{}}, []string{"a", "b", "c", "d"}},
-		{doc.CellRange{Table: table.ID(), Anchor: doc.CellCoord{Column: 1}, Head: doc.CellCoord{Column: 1}, WholeColumns: true}, []string{"b", "d"}},
-		{doc.CellRange{Table: table.ID(), Anchor: doc.CellCoord{Row: 1}, Head: doc.CellCoord{Row: 1}, WholeRows: true}, []string{"c", "d"}},
+		{profile.CellRange{Table: table.ID(), Anchor: profile.CellCoord{Row: 1, Column: 1}, Head: profile.CellCoord{}}, []string{"a", "b", "c", "d"}},
+		{profile.CellRange{Table: table.ID(), Anchor: profile.CellCoord{Column: 1}, Head: profile.CellCoord{Column: 1}, WholeColumns: true}, []string{"b", "d"}},
+		{profile.CellRange{Table: table.ID(), Anchor: profile.CellCoord{Row: 1}, Head: profile.CellCoord{Row: 1}, WholeRows: true}, []string{"c", "d"}},
 	} {
-		pieces := vocab.SelectionExtent(r, doc.CellSelection(tc.cr))
+		pieces := vocab.SelectionExtent(r, profile.CellSelection(tc.cr))
 		if len(pieces) != len(tc.want) {
 			t.Fatalf("%+v spans %d pieces, want %d", tc.cr, len(pieces), len(tc.want))
 		}
@@ -78,13 +78,13 @@ func TestACellRangeSpansItsCells(t *testing.T) {
 
 // inCell is where the caret stands in the table: the cell's row and column
 // and the offset in its text.
-func (p *page) inCell() (doc.CellCoord, int) {
+func (p *page) inCell() (profile.CellCoord, int) {
 	p.t.Helper()
 	s := p.selection()
 	if s.Kind != doc.SelectText || !s.IsCollapsed() {
 		p.t.Fatalf("selection %+v, want a caret", s)
 	}
-	_, at, ok := vocab.Locate(p.e.Snapshot(), s.Head.Pos.Node)
+	_, at, ok := profile.Locate(p.e.Snapshot(), s.Head.Pos.Node)
 	if !ok {
 		p.t.Fatalf("caret at %v, not in a cell", s.Head.Pos)
 	}
@@ -93,7 +93,7 @@ func (p *page) inCell() (doc.CellCoord, int) {
 
 func (p *page) wantCell(row, col, offset int) {
 	p.t.Helper()
-	if at, off := p.inCell(); at != (doc.CellCoord{Row: row, Column: col}) || off != offset {
+	if at, off := p.inCell(); at != (profile.CellCoord{Row: row, Column: col}) || off != offset {
 		p.t.Fatalf("caret in cell %v at %d, want %d,%d at %d", at, off, row, col, offset)
 	}
 }
@@ -130,7 +130,7 @@ func TestTabLeavesAFormulaInACellFirst(t *testing.T) {
 	p.do(profile.InsertTable{Rows: 1, Columns: 2})
 	p.typeText("$x\t")
 	p.do(vocab.Leave{})
-	if _, _, ok := vocab.Locate(p.e.Snapshot(), p.selection().Head.Pos.Node); !ok {
+	if _, _, ok := profile.Locate(p.e.Snapshot(), p.selection().Head.Pos.Node); !ok {
 		t.Fatalf("caret at %v, want it out of the formula in its cell", p.selection().Head.Pos)
 	}
 	p.wantCell(0, 0, 1)
@@ -311,22 +311,23 @@ func TestAPipeRowBecomesATable(t *testing.T) {
 }
 
 // cells is the selection's cell range, failing when it is none.
-func (p *page) cells() doc.CellRange {
+func (p *page) cells() profile.CellRange {
 	p.t.Helper()
 	s := p.selection()
-	if s.Kind != doc.SelectCells {
+	cr, ok := profile.CellRangeOf(s)
+	if !ok {
 		p.t.Fatalf("selection %+v, want a cell range", s)
 	}
-	return s.Cells
+	return cr
 }
 
-func at(row, col int) doc.CellCoord { return doc.CellCoord{Row: row, Column: col} }
+func at(row, col int) profile.CellCoord { return profile.CellCoord{Row: row, Column: col} }
 
 // placeCaret puts the caret in the cell at row, col of the page's table
 // at offset.
 func (p *page) placeCaret(table doc.ID, row, col, offset int) {
 	p.t.Helper()
-	g, _ := vocab.GridOf(p.e.Snapshot(), table)
+	g, _ := profile.GridOf(p.e.Snapshot(), table)
 	p.do(vocab.Place{Stop: doc.CaretAt(doc.Pos{Node: g.Cell(at(row, col)).ID(), Offset: offset})})
 }
 
@@ -344,7 +345,7 @@ func TestARangeAcrossCellsIsACellRange(t *testing.T) {
 	if cr := p.cells(); cr.Anchor != at(0, 0) || cr.Head != at(0, 1) {
 		t.Fatalf("Shift+Right selects %+v", cr)
 	}
-	g, _ := vocab.GridOf(p.e.Snapshot(), table)
+	g, _ := profile.GridOf(p.e.Snapshot(), table)
 	p.do(vocab.Place{Stop: doc.CaretAt(doc.Pos{Node: g.Cell(at(1, 1)).ID()}), Extend: true})
 	if cr := p.cells(); cr.Anchor != at(0, 0) || cr.Head != at(1, 1) {
 		t.Fatalf("Shift+click selects %+v", cr)
@@ -373,7 +374,7 @@ func TestARangeAcrossCellsIsACellRange(t *testing.T) {
 
 func (p *page) placeCaretExtend(table doc.ID, row, col, offset int) {
 	p.t.Helper()
-	g, _ := vocab.GridOf(p.e.Snapshot(), table)
+	g, _ := profile.GridOf(p.e.Snapshot(), table)
 	p.do(vocab.Place{Stop: doc.CaretAt(doc.Pos{Node: g.Cell(at(row, col)).ID(), Offset: offset}), Extend: true})
 }
 
@@ -388,7 +389,7 @@ func TestKeysStretchACellRange(t *testing.T) {
 	p.placeCaretExtend(table, 1, 2, 0)
 	for _, s := range []struct {
 		in   vocab.Intent
-		head doc.CellCoord
+		head profile.CellCoord
 	}{
 		{vocab.VisualMove{Dir: vocab.Down, Extend: true}, at(2, 2)},
 		{extend(left), at(2, 1)},
@@ -471,7 +472,7 @@ func TestEditsOfACellRangeGoOverItsCells(t *testing.T) {
 	table := selectAll(p)
 	p.do(profile.Format{Mark: profile.Strong})
 	r := p.e.Snapshot()
-	for _, c := range vocab.Cells(r, doc.CellRange{Table: table, Head: at(1, 1)}) {
+	for _, c := range profile.Cells(r, profile.CellRange{Table: table, Head: at(1, 1)}) {
 		e, _ := vocab.TextEdge(c)
 		if vocab.CoverageOf(r, vocab.TextSpans(r, e.From.Pos, e.To.Pos), profile.Strong) != vocab.CoverFull {
 			t.Fatalf("cell %q is not strong", c.Text())

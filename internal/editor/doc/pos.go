@@ -70,20 +70,26 @@ const (
 	SelectText SelectionKind = iota
 	// SelectNode selects a whole object, such as a figure.
 	SelectNode
-	// SelectCells selects a rectangle of a table's cells.
-	SelectCells
+	// SelectRegion selects an extensible object-owned sub-selection
+	// (Region), such as a table's cell range.
+	SelectRegion
 )
 
-// CellCoord is a cell by row and column.
-type CellCoord struct{ Row, Column int }
-
-// CellRange is a rectangle of a table's cells between an anchor and a
-// head, or whole rows or columns of it.
-type CellRange struct {
-	Table        ID
-	Anchor, Head CellCoord
-	WholeRows    bool
-	WholeColumns bool
+// Region is a structured sub-selection owned by an object node.
+// Concrete implementations MUST be comparable value types so Selection
+// remains comparable with ==.
+type Region interface {
+	// Owner is the object node owning this region.
+	Owner() ID
+	// AnchorCaret is the caret at the region's anchor in r.
+	AnchorCaret(r Reader) Caret
+	// HeadCaret is the caret at the region's head in r.
+	HeadCaret(r Reader) Caret
+	// Extent returns the nodes covered by the region in reading order.
+	Extent(r Reader) []*Node
+	// Map carries the region through a document change; returns false when
+	// the region no longer exists (for example, its owner was removed).
+	Map(m Mapper) (Region, bool)
 }
 
 // Selection is a view's selection. A text selection keeps its direction.
@@ -91,7 +97,7 @@ type Selection struct {
 	Kind         SelectionKind
 	Anchor, Head Caret
 	Node         ID
-	Cells        CellRange
+	Region       Region
 }
 
 // TextRange selects from anchor to head.
@@ -105,8 +111,8 @@ func Collapsed(c Caret) Selection { return Selection{Kind: SelectText, Anchor: c
 // NodeSelection selects the object id.
 func NodeSelection(id ID) Selection { return Selection{Kind: SelectNode, Node: id} }
 
-// CellSelection selects cells.
-func CellSelection(r CellRange) Selection { return Selection{Kind: SelectCells, Cells: r} }
+// RegionSelection selects reg.
+func RegionSelection(reg Region) Selection { return Selection{Kind: SelectRegion, Region: reg} }
 
 // IsCollapsed reports a text selection that selects nothing.
 func (s Selection) IsCollapsed() bool { return s.Kind == SelectText && s.Anchor == s.Head }
@@ -190,10 +196,16 @@ func MapSelection(m Mapper, s Selection, carry Carry) Selection {
 		if p, ok := m.Map(Pos{Node: s.Node}, BiasAfter); !ok {
 			return Collapsed(CaretAt(p))
 		}
-	case SelectCells:
-		if p, ok := m.Map(Pos{Node: s.Cells.Table}, BiasAfter); !ok {
-			return Collapsed(CaretAt(p))
+	case SelectRegion:
+		if s.Region == nil {
+			return s
 		}
+		if mapped, ok := s.Region.Map(m); ok {
+			s.Region = mapped
+			return s
+		}
+		p, _ := m.Map(Pos{Node: s.Region.Owner()}, BiasAfter)
+		return Collapsed(CaretAt(p))
 	}
 	return s
 }

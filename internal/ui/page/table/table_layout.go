@@ -8,7 +8,6 @@ import (
 	"github.com/caelyreth/incipit/internal/editor/policy"
 	"github.com/caelyreth/incipit/internal/editor/present"
 	"github.com/caelyreth/incipit/internal/editor/profile"
-	"github.com/caelyreth/incipit/internal/editor/vocab"
 	"ekesti.dev/etch/gfx/text"
 )
 
@@ -18,23 +17,23 @@ import (
 func (Kind) Margins() bool { return true }
 
 func (Kind) Lay(lc Layouter, u *Unit, p *present.Presentation, comp *policy.Composition, th present.Theme, m Metrics, width float32, tin In) bool {
-	g, ok := vocab.GridNode(profile.Schema(), p.Node)
+	g, ok := profile.GridNode(profile.Schema(), p.Node)
 	if !ok {
 		return false
 	}
 	shape := profile.TableShapeOf(p.Node)
 	rows, columns := g.Size()
-	at := make(map[doc.ID]doc.CellCoord, rows*columns)
+	at := make(map[doc.ID]profile.CellCoord, rows*columns)
 	for r := range rows {
 		for c := range columns {
-			cc := doc.CellCoord{Row: r, Column: c}
+			cc := profile.CellCoord{Row: r, Column: c}
 			at[g.Cell(cc).ID()] = cc
 		}
 	}
 	line := m.Line()
 	padX := float32(math.Round(float64(line * cellPadX)))
 	padY := float32(math.Round(float64(line * cellPadY)))
-	t := &Layout{header: shape.Header, cells: make([]doc.CellCoord, len(p.Surfaces)),
+	t := &Layout{header: shape.Header, cells: make([]profile.CellCoord, len(p.Surfaces)),
 		base: make([]float32, len(p.Surfaces)), baseY: make([]float32, len(p.Surfaces)),
 		rows: make([]float32, rows), heights: make([]float32, rows), in: tin}
 	if tin.width > 0 && tin.sized < len(shape.Columns) {
@@ -50,7 +49,7 @@ func (Kind) Lay(lc Layouter, u *Unit, p *present.Presentation, comp *policy.Comp
 	for i, s := range p.Surfaces {
 		cc, ok := at[s.Flow.Slot.Node]
 		if !ok {
-			t.cells[i] = doc.CellCoord{Row: -1}
+			t.cells[i] = profile.CellCoord{Row: -1}
 			continue
 		}
 		t.cells[i] = cc

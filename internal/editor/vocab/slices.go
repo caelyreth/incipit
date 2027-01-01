@@ -28,7 +28,7 @@ func Fresh(n *doc.Node) *doc.Node {
 	slots := make([]doc.Slot, n.NumSlots())
 	for i, s := range n.Slots() {
 		if s.IsInline() {
-			slots[i] = doc.InlineSlot(freshItems(s.Content().Slice(0, s.Len()))...)
+			slots[i] = doc.InlineSlot(FreshItems(s.Content().Slice(0, s.Len()))...)
 			continue
 		}
 		children := make([]*doc.Node, s.Len())
@@ -40,7 +40,8 @@ func Fresh(n *doc.Node) *doc.Node {
 	return doc.NewNode(n.Kind(), n.Attrs(), slots...)
 }
 
-func freshItems(items []doc.Item) []doc.Item {
+// FreshItems copies inline items, cloning any inline nodes without ids.
+func FreshItems(items []doc.Item) []doc.Item {
 	out := make([]doc.Item, len(items))
 	for i, it := range items {
 		if it.Node != nil {
@@ -62,7 +63,7 @@ func Copy(r doc.Reader, from, to doc.Pos) Slice {
 	}
 	if from.Ref() == to.Ref() && isInline(r, from.Ref()) {
 		n, _ := r.Node(from.Node)
-		return Slice{Inline: freshItems(n.Slot(from.Slot).Content().Slice(from.Offset, to.Offset))}
+		return Slice{Inline: FreshItems(n.Slot(from.Slot).Content().Slice(from.Offset, to.Offset))}
 	}
 	a, b := pathTo(r, liftOut(r, from, false)), pathTo(r, liftOut(r, to, true))
 	d := 0
@@ -130,7 +131,7 @@ func cutNode(n *doc.Node, from, to []step) (*doc.Node, int, int) {
 		case s.IsInline() && empty:
 			slots[si] = doc.InlineSlot()
 		case s.IsInline():
-			slots[si] = doc.InlineSlot(freshItems(s.Content().Slice(lo, hi))...)
+			slots[si] = doc.InlineSlot(FreshItems(s.Content().Slice(lo, hi))...)
 		case empty:
 			slots[si] = doc.BlockSlot()
 		default:
@@ -745,9 +746,9 @@ func WrapRun(r doc.Reader, ids []doc.ID, kind doc.Kind) ([]doc.ID, bool) {
 	return run, true
 }
 
-// PlainText is a slice's text: blocks on lines of their own, a grid's
-// rows on lines and its cells between tabs.
-func PlainText(schema *doc.Schema, s Slice) string {
+// PlainText is a slice's text: blocks on lines of their own, delegating
+// custom object nodes (when p != nil) to Profile.PlainText.
+func PlainText(p Profile, s Slice) string {
 	var b strings.Builder
 	inline := func(items []doc.Item) {
 		for _, it := range items {
@@ -761,21 +762,14 @@ func PlainText(schema *doc.Schema, s Slice) string {
 	inline(s.Inline)
 	var walk func(n *doc.Node)
 	walk = func(n *doc.Node) {
-		if g, ok := GridNode(schema, n); ok {
-			// A grid reads as a spreadsheet copies one: its rows on lines,
-			// its cells between tabs, each cell on one line.
-			for _, row := range g.Rows {
-				if b.Len() > 0 {
+		if p != nil {
+			if text, ok := p.PlainText(n); ok {
+				if b.Len() > 0 && text != "" {
 					b.WriteByte('\n')
 				}
-				for j, cell := range row.Slot(0).Children() {
-					if j > 0 {
-						b.WriteByte('\t')
-					}
-					b.WriteString(strings.Join(strings.Fields(PlainText(schema, Slice{Nodes: []*doc.Node{cell}})), " "))
-				}
+				b.WriteString(text)
+				return
 			}
-			return
 		}
 		if n.NumSlots() > 0 && n.Slot(0).IsInline() {
 			if b.Len() > 0 {

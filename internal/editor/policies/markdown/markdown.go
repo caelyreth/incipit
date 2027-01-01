@@ -273,8 +273,8 @@ func fenceBlock(c *policy.Ctx, _ vocab.Break, at policy.At[fence]) policy.Result
 		res := policy.Do(func(tx *doc.Tx) error { return replace(tx, block.ID(), nodes...) })
 		res.Then = func(r doc.Reader) doc.Selection {
 			pn, _ := r.Node(parent)
-			g, _ := vocab.GridOf(r, pn.Slot(slot).Child(index).ID())
-			e, _ := vocab.TextEdge(g.Cell(doc.CellCoord{Row: 1}))
+			g, _ := profile.GridOf(r, pn.Slot(slot).Child(index).ID())
+			e, _ := vocab.TextEdge(g.Cell(profile.CellCoord{Row: 1}))
 			return doc.Collapsed(e.To)
 		}
 		return res

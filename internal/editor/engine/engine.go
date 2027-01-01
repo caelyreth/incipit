@@ -749,9 +749,11 @@ func clampSelection(r doc.Reader, s doc.Selection) doc.Selection {
 			return s
 		}
 		return startSelection(r)
-	case doc.SelectCells:
-		if _, ok := r.Node(s.Cells.Table); ok {
-			return s
+	case doc.SelectRegion:
+		if s.Region != nil {
+			if _, ok := r.Node(s.Region.Owner()); ok {
+				return s
+			}
 		}
 		return startSelection(r)
 	}

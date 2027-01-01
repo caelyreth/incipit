@@ -47,14 +47,14 @@ func TestGridEditsKeepTheTable(t *testing.T) {
 		want   string
 		aligns string
 	}{
-		{"row first", func(id doc.ID) vocab.Edit { return vocab.InsertRows(id, 0, 1) }, "table(row(cell() cell() cell()) row(cell(a) cell(b) cell(c)) row(cell(d) cell(e) cell(f)))", "012"},
-		{"rows last", func(id doc.ID) vocab.Edit { return vocab.InsertRows(id, 2, 2) }, "table(row(cell(a) cell(b) cell(c)) row(cell(d) cell(e) cell(f)) row(cell() cell() cell()) row(cell() cell() cell()))", "012"},
+		{"row first", func(id doc.ID) vocab.Edit { return InsertRows(id, 0, 1) }, "table(row(cell() cell() cell()) row(cell(a) cell(b) cell(c)) row(cell(d) cell(e) cell(f)))", "012"},
+		{"rows last", func(id doc.ID) vocab.Edit { return InsertRows(id, 2, 2) }, "table(row(cell(a) cell(b) cell(c)) row(cell(d) cell(e) cell(f)) row(cell() cell() cell()) row(cell() cell() cell()))", "012"},
 		{"column first", func(id doc.ID) vocab.Edit { return InsertColumns(id, 0, 1) }, "table(row(cell() cell(a) cell(b) cell(c)) row(cell() cell(d) cell(e) cell(f)))", "0012"},
 		{"columns last", func(id doc.ID) vocab.Edit { return InsertColumns(id, 3, 2) }, "table(row(cell(a) cell(b) cell(c) cell() cell()) row(cell(d) cell(e) cell(f) cell() cell()))", "01222"},
-		{"remove row", func(id doc.ID) vocab.Edit { return vocab.RemoveRows(id, 0, 1) }, "table(row(cell(d) cell(e) cell(f)))", "012"},
+		{"remove row", func(id doc.ID) vocab.Edit { return RemoveRows(id, 0, 1) }, "table(row(cell(d) cell(e) cell(f)))", "012"},
 		{"remove columns", func(id doc.ID) vocab.Edit { return RemoveColumns(id, 1, 3) }, "table(row(cell(a)) row(cell(d)))", "0"},
-		{"move row down", func(id doc.ID) vocab.Edit { return vocab.MoveRow(id, 0, 1) }, "table(row(cell(d) cell(e) cell(f)) row(cell(a) cell(b) cell(c)))", "012"},
-		{"move row up", func(id doc.ID) vocab.Edit { return vocab.MoveRow(id, 1, 0) }, "table(row(cell(d) cell(e) cell(f)) row(cell(a) cell(b) cell(c)))", "012"},
+		{"move row down", func(id doc.ID) vocab.Edit { return MoveRow(id, 0, 1) }, "table(row(cell(d) cell(e) cell(f)) row(cell(a) cell(b) cell(c)))", "012"},
+		{"move row up", func(id doc.ID) vocab.Edit { return MoveRow(id, 1, 0) }, "table(row(cell(d) cell(e) cell(f)) row(cell(a) cell(b) cell(c)))", "012"},
 		{"move column last", func(id doc.ID) vocab.Edit { return MoveColumn(id, 0, 2) }, "table(row(cell(b) cell(c) cell(a)) row(cell(e) cell(f) cell(d)))", "120"},
 		{"move column first", func(id doc.ID) vocab.Edit { return MoveColumn(id, 2, 0) }, "table(row(cell(c) cell(a) cell(b)) row(cell(f) cell(d) cell(e)))", "201"},
 		{"move in place", func(id doc.ID) vocab.Edit { return MoveColumn(id, 1, 1) }, ab, "012"},
@@ -79,12 +79,12 @@ func TestGridEditsKeepTheTable(t *testing.T) {
 func TestGridEditsOutOfRangeAreRefused(t *testing.T) {
 	t.Parallel()
 	for name, e := range map[string]func(doc.ID) vocab.Edit{
-		"every row":     func(id doc.ID) vocab.Edit { return vocab.RemoveRows(id, 0, 1) },
+		"every row":     func(id doc.ID) vocab.Edit { return RemoveRows(id, 0, 1) },
 		"every column":  func(id doc.ID) vocab.Edit { return RemoveColumns(id, 0, 1) },
-		"row past":      func(id doc.ID) vocab.Edit { return vocab.InsertRows(id, 2, 1) },
+		"row past":      func(id doc.ID) vocab.Edit { return InsertRows(id, 2, 1) },
 		"column past":   func(id doc.ID) vocab.Edit { return InsertColumns(id, 2, 1) },
 		"move past":     func(id doc.ID) vocab.Edit { return MoveColumn(id, 0, 1) },
-		"no rows added": func(id doc.ID) vocab.Edit { return vocab.InsertRows(id, 0, 0) },
+		"no rows added": func(id doc.ID) vocab.Edit { return InsertRows(id, 0, 0) },
 	} {
 		s := page(t, grid([]string{"a"}))
 		table := s.Root().Slot(0).Child(0)
@@ -95,22 +95,38 @@ func TestGridEditsOutOfRangeAreRefused(t *testing.T) {
 	}
 }
 
-// A cell is located by its row and column, and clearing cells empties
-// their text and keeps them.
-func TestCellsAreLocatedAndCleared(t *testing.T) {
+// A cell is located by its row and column, and CellRange implements
+// doc.Region and vocab.RegionCopier cleanly.
+func TestCellsAreLocatedAndRegionSpans(t *testing.T) {
 	t.Parallel()
 	s := page(t, grid([]string{"a", "b"}, []string{"c", "d"}))
 	table := s.Root().Slot(0).Child(0)
-	g, _ := vocab.GridOf(s, table.ID())
-	d := g.Cell(doc.CellCoord{Row: 1, Column: 1})
-	if _, at, ok := vocab.Locate(s, d.ID()); !ok || at != (doc.CellCoord{Row: 1, Column: 1}) {
+	g, _ := GridOf(s, table.ID())
+	d := g.Cell(CellCoord{Row: 1, Column: 1})
+	if _, at, ok := Locate(s, d.ID()); !ok || at != (CellCoord{Row: 1, Column: 1}) {
 		t.Fatalf("d located at %v, %v", at, ok)
 	}
-	cells := vocab.Cells(s, doc.CellRange{Table: table.ID(), Anchor: doc.CellCoord{Column: 1}, Head: doc.CellCoord{Column: 1}, WholeColumns: true})
-	s = edit(t, s, vocab.ClearCells([]doc.ID{cells[0].ID(), cells[1].ID()}))
-	table, _ = s.Node(table.ID())
-	if got, want := outline(table), "table(row(cell(a) cell()) row(cell(c) cell()))"; got != want {
-		t.Errorf("got %s, want %s", got, want)
+	cr := CellRange{Table: table.ID(), Anchor: CellCoord{Column: 1}, Head: CellCoord{Column: 1}, WholeColumns: true}
+	cells := cr.Extent(s)
+	if len(cells) != 2 || cells[0].Text() != "b" || cells[1].Text() != "d" {
+		t.Fatalf("Extent = %v, want [b d]", cells)
+	}
+	copied, ok := cr.Copy(s)
+	if !ok || len(copied.Nodes) != 1 || outline(copied.Nodes[0]) != "table(row(cell(b)) row(cell(d)))" {
+		t.Fatalf("Copy = %+v, %v", copied, ok)
+	}
+	// Removing the table collapses a region selection via MapSelection.
+	tx := s.Begin(doc.Origin{Class: doc.OriginCommand})
+	if err := tx.Apply(doc.Remove{IDs: []doc.ID{table.ID()}}); err != nil {
+		t.Fatal(err)
+	}
+	steps := doc.Steps(tx.Steps())
+	mapped := doc.MapSelection(steps, CellSelection(cr), func(c doc.Caret, b doc.Bias) (doc.Caret, bool) {
+		p, ok := steps.Map(c.Pos, b)
+		return doc.CaretAt(p), ok
+	})
+	if mapped.Kind != doc.SelectText || !mapped.IsCollapsed() {
+		t.Fatalf("mapped region after table removal = %+v, want collapsed text", mapped)
 	}
 }
 
@@ -119,9 +135,9 @@ func TestCellsAreLocatedAndCleared(t *testing.T) {
 func TestARowShortOfItsColumnsIsRefused(t *testing.T) {
 	t.Parallel()
 	s := page(t, grid([]string{"a", "b"}, []string{"c", "d"}))
-	g, _ := vocab.GridOf(s, s.Root().Slot(0).Child(0).ID())
+	g, _ := GridOf(s, s.Root().Slot(0).Child(0).ID())
 	tx := s.Begin(doc.Origin{Class: doc.OriginCommand})
-	if err := tx.Apply(doc.Remove{IDs: []doc.ID{g.Cell(doc.CellCoord{Row: 1, Column: 1}).ID()}}); err != nil {
+	if err := tx.Apply(doc.Remove{IDs: []doc.ID{g.Cell(CellCoord{Row: 1, Column: 1}).ID()}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := tx.Commit(); !errors.Is(err, doc.ErrInvalid) {

@@ -54,7 +54,7 @@ func (product) Style(r doc.Reader, n *doc.Node, ctx vocab.Container) vocab.Style
 	case Cell:
 		s.Group, s.Role = GroupCell, "cell"
 		// A header row's cells head their columns.
-		if g, at, ok := vocab.Locate(r, n.ID()); ok && at.Row == 0 && TableShapeOf(g.Table).Header {
+		if g, at, ok := Locate(r, n.ID()); ok && at.Row == 0 && TableShapeOf(g.Table).Header {
 			s.Group, s.Role = GroupCellHeader, "columnheader"
 		}
 	}

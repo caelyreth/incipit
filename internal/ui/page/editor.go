@@ -512,7 +512,7 @@ func (ed *Editor) writeClipboard() bool {
 	if slice.Empty() && text == "" {
 		return false
 	}
-	if !slice.Empty() && ed.Selection().Kind != doc.SelectCells {
+	if !slice.Empty() && ed.Selection().Kind != doc.SelectRegion {
 		if md := markdown.Slice(slice); md != "" {
 			text = md
 		}

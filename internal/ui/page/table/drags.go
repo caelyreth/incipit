@@ -188,14 +188,14 @@ func (d *lineDrag) Finish(canceled bool, at time.Time) {
 		if !d.rows {
 			axis = profile.Columns
 		}
-		cr := doc.CellRange{Table: d.table, WholeRows: axis == profile.Rows, WholeColumns: axis == profile.Columns}
-		line := doc.CellCoord{Row: d.tablePress.at, Column: d.tablePress.at}
+		cr := profile.CellRange{Table: d.table, WholeRows: axis == profile.Rows, WholeColumns: axis == profile.Columns}
+		line := profile.CellCoord{Row: d.tablePress.at, Column: d.tablePress.at}
 		cr.Anchor, cr.Head = line, line
-		if sel := d.h.Selection(); d.extend && sel.Kind == doc.SelectCells && sel.Cells.Table == d.table &&
-			sel.Cells.WholeRows == cr.WholeRows && sel.Cells.WholeColumns == cr.WholeColumns {
-			cr.Anchor = sel.Cells.Anchor
+		if prev, ok := profile.CellRangeOf(d.h.Selection()); d.extend && ok && prev.Table == d.table &&
+			prev.WholeRows == cr.WholeRows && prev.WholeColumns == cr.WholeColumns {
+			cr.Anchor = prev.Anchor
 		}
-		d.h.Do(vocab.Place{Cells: &cr}, at)
+		d.h.Do(vocab.Place{Region: cr}, at)
 	}
 }
 

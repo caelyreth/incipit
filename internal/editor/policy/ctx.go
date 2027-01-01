@@ -92,15 +92,16 @@ func (c *Ctx) Selection() doc.Selection { return c.view.Selection }
 func (c *Ctx) Head() doc.Caret { return headOf(c.r, c.view.Selection) }
 
 // Anchor is the caret at the selection's anchor, as Head is at its head:
-// a cell range's is its anchor cell's text start.
+// a region's is its anchor caret.
 func (c *Ctx) Anchor() doc.Caret {
 	s := c.view.Selection
 	switch s.Kind {
 	case doc.SelectNode:
 		return headOf(c.r, s)
-	case doc.SelectCells:
-		s.Cells.Head = s.Cells.Anchor
-		return headOf(c.r, s)
+	case doc.SelectRegion:
+		if s.Region != nil {
+			return s.Region.AnchorCaret(c.r)
+		}
 	}
 	return s.Anchor
 }
@@ -111,16 +112,10 @@ func headOf(r doc.Reader, s doc.Selection) doc.Caret {
 		if parent, slot, index, ok := vocab.Index(r, s.Node); ok {
 			return doc.CaretAt(doc.Pos{Node: parent, Slot: slot, Offset: index})
 		}
-	case doc.SelectCells:
-		// The head of a cell range is its head cell's text start.
-		head := s.Cells
-		head.Anchor, head.WholeRows, head.WholeColumns = head.Head, false, false
-		if cells := vocab.Cells(r, head); len(cells) > 0 {
-			if ref, ok := vocab.FirstTextSlot(cells[0]); ok {
-				return doc.CaretAt(doc.At(ref, 0))
-			}
+	case doc.SelectRegion:
+		if s.Region != nil {
+			return s.Region.HeadCaret(r)
 		}
-		return doc.CaretAt(doc.Pos{Node: s.Cells.Table})
 	}
 	return s.Head
 }
@@ -133,6 +128,9 @@ func (c *Ctx) Intent() vocab.Intent { return c.input.Intent }
 
 // Now is the intent's time; the engine never reads a clock.
 func (c *Ctx) Now() time.Time { return c.input.At }
+
+// Profile is the program's document profile.
+func (c *Ctx) Profile() vocab.Profile { return c.prog.profile }
 
 // Pending is the pending marks at the head, or nil.
 func (c *Ctx) Pending() *Pending {
@@ -358,7 +356,7 @@ func (c *Ctx) Clearing() (vocab.Edit, doc.Pos, bool) {
 			at = to
 		}
 		return vocab.DeleteRange(from, to), at, true
-	case doc.SelectCells:
+	case doc.SelectRegion:
 		pieces := c.Pieces()
 		if len(pieces) == 0 {
 			break

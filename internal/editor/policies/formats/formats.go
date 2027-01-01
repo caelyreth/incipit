@@ -17,10 +17,10 @@ const ID = "formats"
 var Policy = policy.Define(ID, func(p *policy.P) {
 	format := policy.Intent[profile.Format]()
 	policy.On(p, "at-caret", format, policy.Slot.Own(), formatAtCaret).When(policy.Rich)
-	policy.On(p, "range", format, policy.Slot.Inside(), formatRange).Range().Cells()
+	policy.On(p, "range", format, policy.Slot.Inside(), formatRange).Range().Region()
 
-	// Marks are offered wherever text is written or cells are selected.
-	where := policy.Spans(policy.SpanWriting | policy.SpanCells)
+	// Marks are offered wherever text is written or a region is selected.
+	where := policy.Spans(policy.SpanWriting | policy.SpanRegion)
 	p.Command("formats.strong", "commands.strong", profile.Format{Mark: profile.Strong}, policy.Key("primary+b"),
 		policy.Offer(profile.MarkOffers, 0, "b", where))
 	p.Command("formats.emphasis", "commands.emphasis", profile.Format{Mark: profile.Emphasis}, policy.Key("primary+i"),

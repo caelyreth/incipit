@@ -291,9 +291,8 @@ func TextEdge(n *doc.Node) (Edge, bool) {
 
 // SelectionExtent is what a selection spans, as pieces in reading order,
 // as a whole's Structure extent is: a range between its ends, a selected
-// node's place, or the text of each cell of a cell range, so what is
-// shown selected is what an edit of it takes, and a cell emptied stays.
-// A caret spans nothing.
+// node's place, or the text of each node in a region, so what is shown
+// selected is what an edit of it takes. A caret spans nothing.
 func SelectionExtent(r doc.Reader, sel doc.Selection) []Edge {
 	switch sel.Kind {
 	case doc.SelectText:
@@ -305,10 +304,13 @@ func SelectionExtent(r doc.Reader, sel doc.Selection) []Edge {
 		if e, ok := NodeEdge(r, sel.Node); ok {
 			return []Edge{e}
 		}
-	case doc.SelectCells:
+	case doc.SelectRegion:
+		if sel.Region == nil {
+			return nil
+		}
 		var out []Edge
-		for _, c := range Cells(r, sel.Cells) {
-			if e, ok := TextEdge(c); ok {
+		for _, n := range sel.Region.Extent(r) {
+			if e, ok := TextEdge(n); ok {
 				out = append(out, e)
 			}
 		}

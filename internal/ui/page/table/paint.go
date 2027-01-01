@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/caelyreth/incipit/internal/editor/doc"
+	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/ui/components"
 	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/caelyreth/incipit/locales"
@@ -260,7 +260,7 @@ func paintBorder(h Host, p components.VectorPainter, u *Unit, ox, oy float32) {
 	b := tableBox(u)
 	b.X += ox
 	b.Y += oy
-	c := t.CellRect(doc.CellCoord{Column: ts.borderAt})
+	c := t.CellRect(profile.CellCoord{Column: ts.borderAt})
 	x := ox + u.X + c.X + c.W
 	clipRect(p, b, u.Frame, func() {
 		fillRect(p, text.Rect{X: x - borderRing/2, Y: b.Y, W: borderRing, H: b.H}, h.Theme().Accent.Foreground.WithAlpha(0.85*lit), 0)

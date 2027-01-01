@@ -97,8 +97,8 @@ func TestCopyEmitsMarkdownWholeTableAndTSVCellRange(t *testing.T) {
 	cell11 := tblNode.Slot(0).Child(1).Slot(0).Child(1).ID()
 	el.Editor.Do(vocab.Place{Stop: doc.CaretAt(doc.At(doc.SlotRef{Node: cell00}, 0))}, time.Unix(612, 0))
 	el.Editor.Do(vocab.Place{Stop: doc.CaretAt(doc.At(doc.SlotRef{Node: cell11}, 1)), Extend: true}, time.Unix(613, 0))
-	if sel := el.Editor.Selection(); sel.Kind != doc.SelectCells {
-		t.Fatalf("selection = %+v, want SelectCells", sel)
+	if sel := el.Editor.Selection(); sel.Kind != doc.SelectRegion {
+		t.Fatalf("selection = %+v, want SelectRegion", sel)
 	}
 	if !el.command("copy", time.Unix(614, 0)) {
 		t.Fatal("cell-range copy was refused")

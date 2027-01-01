@@ -1,14 +1,97 @@
-package vocab
+package profile
 
-import "github.com/caelyreth/incipit/internal/editor/doc"
+import (
+	"github.com/caelyreth/incipit/internal/editor/doc"
+	"github.com/caelyreth/incipit/internal/editor/vocab"
+)
 
-// A grid is an object whose first slot holds rows, each row's first slot
-// its cells, every row as long as the others. The vocabulary reads and
-// edits a grid by that shape alone: new rows and cells take the kinds and
-// attributes of those beside them, so it never names a kind, and what a
-// profile keeps about its columns it keeps in step itself.
+// CellCoord is a cell by row and column.
+type CellCoord struct{ Row, Column int }
 
-// Grid is a grid object read at one version.
+// CellRange is a rectangle of a table's cells between an anchor and a head,
+// or whole rows or columns of it. It implements doc.Region and vocab.RegionCopier.
+type CellRange struct {
+	Table        doc.ID
+	Anchor, Head CellCoord
+	WholeRows    bool
+	WholeColumns bool
+}
+
+var (
+	_ doc.Region         = CellRange{}
+	_ vocab.RegionCopier = CellRange{}
+)
+
+// Owner is the table node owning this cell range.
+func (cr CellRange) Owner() doc.ID { return cr.Table }
+
+// AnchorCaret is the anchor cell's text start.
+func (cr CellRange) AnchorCaret(r doc.Reader) doc.Caret { return cr.cellCaret(r, cr.Anchor) }
+
+// HeadCaret is the head cell's text start.
+func (cr CellRange) HeadCaret(r doc.Reader) doc.Caret { return cr.cellCaret(r, cr.Head) }
+
+func (cr CellRange) cellCaret(r doc.Reader, at CellCoord) doc.Caret {
+	if g, ok := GridOf(r, cr.Table); ok {
+		rows, cols := g.Size()
+		if at.Row >= 0 && at.Row < rows && at.Column >= 0 && at.Column < cols {
+			if ref, ok := vocab.FirstTextSlot(g.Cell(at)); ok {
+				return doc.CaretAt(doc.At(ref, 0))
+			}
+		}
+	}
+	return doc.CaretAt(doc.Pos{Node: cr.Table})
+}
+
+// Extent returns the cells covered by cr in reading order, clamped to its grid.
+func (cr CellRange) Extent(r doc.Reader) []*doc.Node { return Cells(r, cr) }
+
+// Map keeps cr when its table survives m, or drops it when the table is gone.
+func (cr CellRange) Map(m doc.Mapper) (doc.Region, bool) {
+	if _, ok := m.Map(doc.Pos{Node: cr.Table}, doc.BiasAfter); !ok {
+		return nil, false
+	}
+	return cr, true
+}
+
+// Copy is a cell range's cells as a table of their own: the rows and columns
+// it covers, their columns' shape, and the header when it holds the first row.
+func (cr CellRange) Copy(r doc.Reader) (vocab.Slice, bool) {
+	cells := Cells(r, cr)
+	t, ok := r.Node(cr.Table)
+	if len(cells) == 0 || !ok {
+		return vocab.Slice{}, false
+	}
+	_, first, _ := Locate(r, cells[0].ID())
+	_, last, _ := Locate(r, cells[len(cells)-1].ID())
+	shape := TableShapeOf(t)
+	shape.Columns = shape.Columns[first.Column : last.Column+1]
+	shape.Header = shape.Header && first.Row == 0
+	width := last.Column - first.Column + 1
+	var rows []*doc.Node
+	for i := 0; i < len(cells); i += width {
+		row := make([]*doc.Node, width)
+		for j := range row {
+			row[j] = vocab.Fresh(cells[i+j])
+		}
+		rows = append(rows, doc.NewNode(Row, doc.Attrs{}, doc.BlockSlot(row...)))
+	}
+	return vocab.Slice{Nodes: []*doc.Node{doc.NewNode(Table, shape.Attrs(), doc.BlockSlot(rows...))}}, true
+}
+
+// CellSelection selects a table's cell range as a doc.Region selection.
+func CellSelection(cr CellRange) doc.Selection { return doc.RegionSelection(cr) }
+
+// CellRangeOf extracts a CellRange from sel when sel is a CellRange region.
+func CellRangeOf(sel doc.Selection) (CellRange, bool) {
+	if sel.Kind != doc.SelectRegion {
+		return CellRange{}, false
+	}
+	cr, ok := sel.Region.(CellRange)
+	return cr, ok
+}
+
+// Grid is a table grid read at one version.
 type Grid struct {
 	Table *doc.Node
 	Rows  []*doc.Node
@@ -23,8 +106,7 @@ func GridOf(r doc.Reader, id doc.ID) (Grid, bool) {
 	return GridNode(r.Schema(), t)
 }
 
-// GridNode reads n as a grid, attached to a page or not, as a slice holds
-// it.
+// GridNode reads n as a grid, attached to a page or not, as a slice holds it.
 func GridNode(s *doc.Schema, n *doc.Node) (Grid, bool) {
 	if !s.IsObject(n.Kind()) || n.NumSlots() == 0 || n.Slot(0).IsInline() || n.Slot(0).Len() == 0 {
 		return Grid{}, false
@@ -42,35 +124,35 @@ func GridNode(s *doc.Schema, n *doc.Node) (Grid, bool) {
 func (g Grid) Size() (rows, columns int) { return len(g.Rows), g.Rows[0].Slot(0).Len() }
 
 // Cell is the cell at c.
-func (g Grid) Cell(c doc.CellCoord) *doc.Node { return g.Rows[c.Row].Slot(0).Child(c.Column) }
+func (g Grid) Cell(c CellCoord) *doc.Node { return g.Rows[c.Row].Slot(0).Child(c.Column) }
 
 // Locate is the grid a cell stands in and where in it.
-func Locate(r doc.Reader, cell doc.ID) (Grid, doc.CellCoord, bool) {
+func Locate(r doc.Reader, cell doc.ID) (Grid, CellCoord, bool) {
 	row, _, ok := r.Parent(cell)
 	if !ok {
-		return Grid{}, doc.CellCoord{}, false
+		return Grid{}, CellCoord{}, false
 	}
 	table, _, ok := r.Parent(row)
 	if !ok {
-		return Grid{}, doc.CellCoord{}, false
+		return Grid{}, CellCoord{}, false
 	}
 	g, ok := GridOf(r, table)
 	if !ok {
-		return Grid{}, doc.CellCoord{}, false
+		return Grid{}, CellCoord{}, false
 	}
 	for i, rn := range g.Rows {
 		if rn.ID() == row {
 			n, _ := r.Node(cell)
 			j, _ := rn.Slot(0).IndexOf(n)
-			return g, doc.CellCoord{Row: i, Column: j}, true
+			return g, CellCoord{Row: i, Column: j}, true
 		}
 	}
-	return Grid{}, doc.CellCoord{}, false
+	return Grid{}, CellCoord{}, false
 }
 
 // Cells are the cells a cell range covers, in reading order, clamped to
 // its grid.
-func Cells(r doc.Reader, cr doc.CellRange) []*doc.Node {
+func Cells(r doc.Reader, cr CellRange) []*doc.Node {
 	g, ok := GridOf(r, cr.Table)
 	if !ok {
 		return nil
@@ -87,7 +169,7 @@ func Cells(r doc.Reader, cr doc.CellRange) []*doc.Node {
 	var out []*doc.Node
 	for i := max(r0, 0); i <= min(r1, rows-1); i++ {
 		for j := max(c0, 0); j <= min(c1, columns-1); j++ {
-			out = append(out, g.Cell(doc.CellCoord{Row: i, Column: j}))
+			out = append(out, g.Cell(CellCoord{Row: i, Column: j}))
 		}
 	}
 	return out
@@ -110,8 +192,7 @@ func blank(n *doc.Node) *doc.Node {
 	return doc.NewNode(n.Kind(), n.Attrs(), slots...)
 }
 
-// gridEdit reads the grid table at the edit's version.
-func gridEdit(table doc.ID, edit func(tx *doc.Tx, g Grid) error) Edit {
+func gridEdit(table doc.ID, edit func(tx *doc.Tx, g Grid) error) vocab.Edit {
 	return func(tx *doc.Tx) error {
 		g, ok := GridOf(tx, table)
 		if !ok {
@@ -123,7 +204,7 @@ func gridEdit(table doc.ID, edit func(tx *doc.Tx, g Grid) error) Edit {
 
 // InsertRows puts count empty rows before row at, at the row count after
 // the last; each is a blank of the row it stands by.
-func InsertRows(table doc.ID, at, count int) Edit {
+func InsertRows(table doc.ID, at, count int) vocab.Edit {
 	return gridEdit(table, func(tx *doc.Tx, g Grid) error {
 		if at < 0 || at > len(g.Rows) || count < 1 {
 			return doc.ErrRange
@@ -137,9 +218,7 @@ func InsertRows(table doc.ID, at, count int) Edit {
 	})
 }
 
-// InsertColumns puts count empty cells before column at in every row, at
-// the column count after the last.
-func InsertColumns(table doc.ID, at, count int) Edit {
+func insertGridColumns(table doc.ID, at, count int) vocab.Edit {
 	return gridEdit(table, func(tx *doc.Tx, g Grid) error {
 		_, columns := g.Size()
 		if at < 0 || at > columns || count < 1 {
@@ -161,7 +240,7 @@ func InsertColumns(table doc.ID, at, count int) Edit {
 
 // RemoveRows takes rows from up to to away. A grid keeps a row: taking
 // them all is the table's going, which is its owner's.
-func RemoveRows(table doc.ID, from, to int) Edit {
+func RemoveRows(table doc.ID, from, to int) vocab.Edit {
 	return gridEdit(table, func(tx *doc.Tx, g Grid) error {
 		if from < 0 || to > len(g.Rows) || from >= to || to-from == len(g.Rows) {
 			return doc.ErrRange
@@ -174,9 +253,7 @@ func RemoveRows(table doc.ID, from, to int) Edit {
 	})
 }
 
-// RemoveColumns takes columns from up to to away from every row. A grid
-// keeps a column.
-func RemoveColumns(table doc.ID, from, to int) Edit {
+func removeGridColumns(table doc.ID, from, to int) vocab.Edit {
 	return gridEdit(table, func(tx *doc.Tx, g Grid) error {
 		_, columns := g.Size()
 		if from < 0 || to > columns || from >= to || to-from == columns {
@@ -193,7 +270,7 @@ func RemoveColumns(table doc.ID, from, to int) Edit {
 }
 
 // MoveRow moves row from to stand at to, the rows between making room.
-func MoveRow(table doc.ID, from, to int) Edit {
+func MoveRow(table doc.ID, from, to int) vocab.Edit {
 	return gridEdit(table, func(tx *doc.Tx, g Grid) error {
 		if from < 0 || from >= len(g.Rows) || to < 0 || to >= len(g.Rows) {
 			return doc.ErrRange
@@ -205,8 +282,7 @@ func MoveRow(table doc.ID, from, to int) Edit {
 	})
 }
 
-// MoveColumn moves column from to stand at to in every row.
-func MoveColumn(table doc.ID, from, to int) Edit {
+func moveGridColumn(table doc.ID, from, to int) vocab.Edit {
 	return gridEdit(table, func(tx *doc.Tx, g Grid) error {
 		_, columns := g.Size()
 		if from < 0 || from >= columns || to < 0 || to >= columns {
@@ -224,8 +300,6 @@ func MoveColumn(table doc.ID, from, to int) Edit {
 	})
 }
 
-// gapFor is the gap a node at from goes to so that it stands at to: a
-// move's gap is counted before the node leaves.
 func gapFor(from, to int) int {
 	if to > from {
 		return to + 1
@@ -233,30 +307,10 @@ func gapFor(from, to int) int {
 	return to
 }
 
-// ClearCells empties each cell's text; the cells stay.
-func ClearCells(cells []doc.ID) Edit {
-	return func(tx *doc.Tx) error {
-		for _, id := range cells {
-			n, ok := tx.Node(id)
-			if !ok {
-				return doc.ErrNoNode
-			}
-			ref, ok := FirstTextSlot(n)
-			if !ok || n.Slot(ref.Slot).Len() == 0 {
-				continue
-			}
-			if err := tx.Apply(doc.EditText{At: ref, From: 0, To: n.Slot(ref.Slot).Len()}); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-}
-
 // FillCells writes the text of src's cells into table's cells from at on,
 // row by row, each cell's text replacing what the cell held. The table
 // must already reach as far as src does.
-func FillCells(table doc.ID, at doc.CellCoord, src Grid) Edit {
+func FillCells(table doc.ID, at CellCoord, src Grid) vocab.Edit {
 	return gridEdit(table, func(tx *doc.Tx, g Grid) error {
 		rows, cols := g.Size()
 		srows, scols := src.Size()
@@ -265,15 +319,15 @@ func FillCells(table doc.ID, at doc.CellCoord, src Grid) Edit {
 		}
 		for i := range srows {
 			for j := range scols {
-				from := src.Cell(doc.CellCoord{Row: i, Column: j})
-				to := g.Cell(doc.CellCoord{Row: at.Row + i, Column: at.Column + j})
-				fref, ok1 := FirstTextSlot(from)
-				tref, ok2 := FirstTextSlot(to)
+				from := src.Cell(CellCoord{Row: i, Column: j})
+				to := g.Cell(CellCoord{Row: at.Row + i, Column: at.Column + j})
+				fref, ok1 := vocab.FirstTextSlot(from)
+				tref, ok2 := vocab.FirstTextSlot(to)
 				if !ok1 || !ok2 {
 					continue
 				}
 				in := from.Slot(fref.Slot)
-				items := freshItems(in.Content().Slice(0, in.Len()))
+				items := vocab.FreshItems(in.Content().Slice(0, in.Len()))
 				if err := tx.Apply(doc.EditText{At: tref, From: 0, To: to.Slot(tref.Slot).Len(), Items: items}); err != nil {
 					return err
 				}

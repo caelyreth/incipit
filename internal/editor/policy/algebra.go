@@ -482,7 +482,7 @@ func Lands(s subject) Cond {
 	}
 	return Cond{test: func(c *Ctx) bool {
 		in, ok := c.input.Intent.(vocab.Place)
-		if !ok || in.Node != 0 || in.Cells != nil {
+		if !ok || in.Node != 0 || in.Region != nil {
 			return false
 		}
 		for _, f := range c.Facts(in.Stop.Pos.Ref(), FactID(sc.ID)) {

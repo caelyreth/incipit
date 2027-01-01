@@ -303,7 +303,7 @@ func selectWord(c *policy.Ctx, in vocab.Place, nearby bool) policy.Result {
 func selectSentence(c *policy.Ctx, in vocab.Place, _ policy.At[doc.SlotRef]) policy.Result {
 	stop := in.Stop
 	content, ok := c.Inline(stop.Pos.Ref())
-	if in.Node != 0 || in.Cells != nil || !ok {
+	if in.Node != 0 || in.Region != nil || !ok {
 		return policy.Pass
 	}
 	s, ok := vocab.SentenceAround(content, stop.Pos.Offset, stop.Pos.Offset)

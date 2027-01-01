@@ -28,8 +28,8 @@ const (
 	SpanBlocks
 	// SpanNode is a node selected whole.
 	SpanNode
-	// SpanCells is a range of a table's cells.
-	SpanCells
+	// SpanRegion is an object-owned structured region selection.
+	SpanRegion
 
 	// SpanInline is a part of one slot's text.
 	SpanInline = SpanWord | SpanSentence | SpanText
@@ -37,7 +37,7 @@ const (
 	// slot's text, or blocks.
 	SpanWriting = SpanCaret | SpanInline | SpanBlocks
 	// SpanAny is every shape.
-	SpanAny = SpanWriting | SpanNode | SpanCells
+	SpanAny = SpanWriting | SpanNode | SpanRegion
 )
 
 // SelectionSpan is what a selection spans.
@@ -46,12 +46,9 @@ type SelectionSpan struct {
 	// From and To bound it, as Range does.
 	From, To doc.Pos
 	// Blocks are the text blocks it touches, in reading order: a caret's
-	// one, a range's every one, the text blocks of the cells of a cell
-	// range; a node selected, where it is one.
+	// one, a range's every one, the text blocks of a region's extent; a
+	// node selected, where it is one.
 	Blocks []*doc.Node
-	// Rows and Columns are set on a cell range of whole rows or whole
-	// columns.
-	Rows, Columns bool
 }
 
 // SpanOf is what sel spans over a stop model.
@@ -65,9 +62,8 @@ func SpanOf(r doc.Reader, stops Stops, sel doc.Selection) SelectionSpan {
 			e.Blocks = []*doc.Node{n}
 		}
 		return e
-	case sel.Kind == doc.SelectCells:
-		e.Shape = SpanCells
-		e.Rows, e.Columns = sel.Cells.WholeRows, sel.Cells.WholeColumns
+	case sel.Kind == doc.SelectRegion:
+		e.Shape = SpanRegion
 		for _, p := range SelectionPieces(r, stops, sel) {
 			e.Blocks = appendBlocks(e.Blocks, vocab.SelectedBlocks(r, p.From, p.To))
 		}
@@ -133,12 +129,17 @@ func Spans(shapes SpanShape) Cond {
 	return Cond{test: func(c *Ctx) bool { return c.Span().Shape&shapes != 0 }}
 }
 
-// WholeRows holds where whole rows of a table are selected, WholeColumns
-// whole columns.
-var (
-	WholeRows    = Cond{test: func(c *Ctx) bool { return c.Span().Rows }}
-	WholeColumns = Cond{test: func(c *Ctx) bool { return c.Span().Columns }}
-)
+// RegionWhere holds when the selection is a doc.Region of type R satisfying pred.
+func RegionWhere[R doc.Region](pred func(R) bool) Cond {
+	return Cond{test: func(c *Ctx) bool {
+		sel := c.Selection()
+		if sel.Kind != doc.SelectRegion {
+			return false
+		}
+		r, ok := sel.Region.(R)
+		return ok && pred(r)
+	}}
+}
 
 // EveryBlockIn holds where the span touches text blocks, each of them
 // of kind k or inside a node of kind k: every one of the items selected,

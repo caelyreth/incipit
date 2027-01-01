@@ -21,7 +21,7 @@ var Policy = policy.Define(policy.CoreID, func(p *policy.P) {
 	// slot.
 	in := policy.Slot.Inside()
 	policy.On(p, "type", policy.Intent[vocab.Type](), in, typeText).Any()
-	policy.On(p, "delete-selection", policy.Intent[vocab.Delete](), in, deleteSelection).Range().Node().Cells()
+	policy.On(p, "delete-selection", policy.Intent[vocab.Delete](), in, deleteSelection).Range().Node().Region()
 	policy.On(p, "delete", policy.Intent[vocab.Delete](), in, deleteText).Any()
 	// What a delete crosses toward the next stop, a nearer crossing first:
 	// a block's level, the boundary before it, a container it leaves.
@@ -635,7 +635,7 @@ func paste(c *policy.Ctx, in vocab.Paste, _ policy.At[doc.SlotRef]) policy.Resul
 			// takes.
 			raw := in.Text
 			if raw == "" {
-				raw = vocab.PlainText(tx.Schema(), in.Slice)
+				raw = vocab.PlainText(c.Profile(), in.Slice)
 			}
 			slice = TextSlice(tx.Schema(), raw, marks)
 			text = true

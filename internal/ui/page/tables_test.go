@@ -47,9 +47,9 @@ func tablePage(t *testing.T, rows, columns int, cells ...string) (*Element, func
 }
 
 // cellOf is the cell a caret stands in, as a coordinate.
-func cellOf(t *testing.T, el *Element, c doc.Caret) doc.CellCoord {
+func cellOf(t *testing.T, el *Element, c doc.Caret) profile.CellCoord {
 	t.Helper()
-	_, at, ok := vocab.Locate(el.Editor.Engine.Snapshot(), c.Pos.Node)
+	_, at, ok := profile.Locate(el.Editor.Engine.Snapshot(), c.Pos.Node)
 	if !ok {
 		t.Fatalf("%v is in no cell", c)
 	}
@@ -57,7 +57,7 @@ func cellOf(t *testing.T, el *Element, c doc.Caret) doc.CellCoord {
 }
 
 // moveTo moves the caret to a cell's start, as a click there would.
-func moveTo(t *testing.T, el *Element, u *unitLayout, cc doc.CellCoord) {
+func moveTo(t *testing.T, el *Element, u *unitLayout, cc profile.CellCoord) {
 	t.Helper()
 	for i, s := range u.surfaces {
 		if u.table.Cell(i) == cc {
@@ -90,16 +90,16 @@ func TestVerticalMotionWalksTheGridsRows(t *testing.T) {
 	long := strings.Repeat("wrapping words ", 30)
 	el, table := tablePage(t, 3, 2, "a", "b", "c", long, "e", "f")
 	u := table()
-	moveTo(t, el, u, doc.CellCoord{Row: 1, Column: 0})
-	if at := cellOf(t, el, vertically(t, el, false)); at != (doc.CellCoord{Row: 2, Column: 0}) {
+	moveTo(t, el, u, profile.CellCoord{Row: 1, Column: 0})
+	if at := cellOf(t, el, vertically(t, el, false)); at != (profile.CellCoord{Row: 2, Column: 0}) {
 		t.Fatalf("down from a short cell beside a tall one went to %v", at)
 	}
-	if at := cellOf(t, el, vertically(t, el, true)); at != (doc.CellCoord{Row: 0, Column: 0}) {
+	if at := cellOf(t, el, vertically(t, el, true)); at != (profile.CellCoord{Row: 0, Column: 0}) {
 		t.Fatalf("up went to %v", at)
 	}
-	moveTo(t, el, u, doc.CellCoord{Row: 1, Column: 1})
+	moveTo(t, el, u, profile.CellCoord{Row: 1, Column: 1})
 	c := vertically(t, el, false)
-	if at := cellOf(t, el, c); at != (doc.CellCoord{Row: 1, Column: 1}) {
+	if at := cellOf(t, el, c); at != (profile.CellCoord{Row: 1, Column: 1}) {
 		t.Fatalf("down in a wrapped cell left it for %v", at)
 	}
 }
@@ -112,17 +112,17 @@ func TestClicksInACellsRoomLandInIt(t *testing.T) {
 	el, table := tablePage(t, 2, 2, "a", "b", "c", "d")
 	u := table()
 	t1 := u.table
-	cell := t1.CellRect(doc.CellCoord{Row: 1, Column: 1})
+	cell := t1.CellRect(profile.CellCoord{Row: 1, Column: 1})
 	// The cell's corner, in its padding.
 	h, ok := el.Editor.layout.hit(u.x+cell.X+2, u.y+cell.Y+2)
 	c := h.Stop
-	if !ok || cellOf(t, el, c) != (doc.CellCoord{Row: 1, Column: 1}) {
+	if !ok || cellOf(t, el, c) != (profile.CellCoord{Row: 1, Column: 1}) {
 		t.Fatalf("a click in a cell's padding hit %v", c)
 	}
 	// Past the table's end, level with its last row.
 	h, ok = el.Editor.layout.hit(u.x+u.box.X+u.box.W+200, u.y+cell.Y+cell.H/2)
 	c = h.Stop
-	if !ok || cellOf(t, el, c) != (doc.CellCoord{Row: 1, Column: 1}) {
+	if !ok || cellOf(t, el, c) != (profile.CellCoord{Row: 1, Column: 1}) {
 		t.Fatalf("a click past the table hit %v", c)
 	}
 }
@@ -179,7 +179,7 @@ func TestAWideTableScrollsAcross(t *testing.T) {
 	if s := table().table.Scroll(); s <= 0 {
 		t.Fatalf("the last cell is not revealed: scroll %v", s)
 	}
-	moveTo(t, el, u, doc.CellCoord{Column: 0})
+	moveTo(t, el, u, profile.CellCoord{Column: 0})
 	el.Editor.reveal = true
 	el.follow(el.relayout(), time.Unix(8000, 0))
 	el.paintNow, el.animate = time.Unix(9000, 0), false
@@ -209,8 +209,8 @@ func TestACellRangeFillsItsCells(t *testing.T) {
 	u := table()
 	el.Editor.Do(vocab.Move{Unit: vocab.ByGrapheme, Dir: vocab.Backward, Extend: true}, time.Unix(6000, 0))
 	pl := el.relayout()
-	if s := el.Editor.Selection(); s.Kind != doc.SelectCells {
-		t.Fatalf("selection %+v, want a cell range", s)
+	if s := el.Editor.Selection(); s.Kind != doc.SelectRegion {
+		t.Fatalf("selection %+v, want a region selection", s)
 	}
 	u = table()
 	var boxes []text.Rect
@@ -229,7 +229,7 @@ func TestACellRangeFillsItsCells(t *testing.T) {
 	if len(boxes) != 2 {
 		t.Fatalf("a range over two cells paints %v", boxes)
 	}
-	for i, cc := range []doc.CellCoord{{Row: 1, Column: 0}, {Row: 1, Column: 1}} {
+	for i, cc := range []profile.CellCoord{{Row: 1, Column: 0}, {Row: 1, Column: 1}} {
 		want := outset(u.table.CellRect(cc), -decoPad, -decoPad/2)
 		want.X += u.x
 		want.Y += u.y
@@ -264,14 +264,15 @@ func TestWideTableKeyboardCellSelectionRevealsHeadColumn(t *testing.T) {
 	tt.Advance(time.Second)
 	tt.Frame()
 	sel := el.Editor.Selection()
-	if sel.Kind != doc.SelectCells || sel.Cells.Head.Column >= 8 {
+	cr, ok := profile.CellRangeOf(sel)
+	if !ok || cr.Head.Column >= 8 {
 		t.Fatalf("after Shift+Left across cells, sel = %+v", sel)
 	}
 	u := tbl()
 	if after := u.table.Scroll(); after >= initial {
 		t.Fatalf("table scroll did not reveal leftward head cell: before=%v after=%v", initial, after)
 	}
-	headRect := u.table.CellRect(sel.Cells.Head)
+	headRect := u.table.CellRect(cr.Head)
 	if headRect.X < u.box.X || headRect.X+headRect.W > u.box.X+u.box.W {
 		t.Fatalf("head column rect %v outside table view %v", headRect, u.box)
 	}
@@ -314,8 +315,8 @@ func TestWideTableDragSelectionPastEdgeScrollsAcross(t *testing.T) {
 	if after := u.table.Scroll(); after >= initial {
 		t.Fatalf("table scroll after dragging past left edge = %v, want < %v", after, initial)
 	}
-	if sel := el.Editor.Selection(); sel.Kind != doc.SelectCells || sel.Cells.Head.Column >= sel.Cells.Anchor.Column {
-		t.Fatalf("table cell selection did not extend leftward: %+v", sel)
+	if cr, ok := profile.CellRangeOf(el.Editor.Selection()); !ok || cr.Head.Column >= cr.Anchor.Column {
+		t.Fatalf("table cell selection did not extend leftward: %+v", el.Editor.Selection())
 	}
 }
 
@@ -332,7 +333,7 @@ func TestInlineFormulaInTableCellOpensCardAndReopensOnClick(t *testing.T) {
 	for i, s := range u.surfaces {
 		if s.card {
 			card = s
-		} else if u.table.Cell(i) == (doc.CellCoord{Row: 1, Column: 1}) {
+		} else if u.table.Cell(i) == (profile.CellCoord{Row: 1, Column: 1}) {
 			owner = s
 		}
 	}
@@ -360,7 +361,7 @@ func TestInlineFormulaInTableCellOpensCardAndReopensOnClick(t *testing.T) {
 	for i, s := range u.surfaces {
 		if s.card {
 			card = s
-		} else if u.table.Cell(i) == (doc.CellCoord{Row: 1, Column: 1}) {
+		} else if u.table.Cell(i) == (profile.CellCoord{Row: 1, Column: 1}) {
 			owner = s
 		}
 	}
@@ -415,10 +416,10 @@ func TestVerticalMotionSkipsClosedFormulaCardInTable(t *testing.T) {
 	t.Parallel()
 	el, tbl := tablePage(t, 2, 2, "", "b", "c", "d")
 	u := tbl()
-	moveTo(t, el, u, doc.CellCoord{Row: 0, Column: 0})
+	moveTo(t, el, u, profile.CellCoord{Row: 0, Column: 0})
 	typeText(el, "$x\t\t")
-	moveTo(t, el, tbl(), doc.CellCoord{Row: 0, Column: 0})
-	if at := cellOf(t, el, vertically(t, el, false)); at != (doc.CellCoord{Row: 1, Column: 0}) {
+	moveTo(t, el, tbl(), profile.CellCoord{Row: 0, Column: 0})
+	if at := cellOf(t, el, vertically(t, el, false)); at != (profile.CellCoord{Row: 1, Column: 0}) {
 		t.Fatalf("down from cell (0,0) with confirmed formula went to %v, want (1,0)", at)
 	}
 }

@@ -93,7 +93,7 @@ func TestTableOffersFollowTheLinesSelected(t *testing.T) {
 			t.Fatalf("A cell is not offered %s.", id)
 		}
 	}
-	p.do(vocab.Place{Cells: &doc.CellRange{Table: table.ID(), WholeRows: true}})
+	p.do(vocab.Place{Region: profile.CellRange{Table: table.ID(), WholeRows: true}})
 	offers, _ = p.offered(vocab.SurfaceMenu)
 	if _, ok := offers["table.column-left"]; ok || !offers["table.delete-row"].Available {
 		t.Fatalf("Whole rows are offered %v.", offers)

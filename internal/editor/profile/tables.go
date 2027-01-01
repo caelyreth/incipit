@@ -7,7 +7,7 @@ import (
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 )
 
-// A table is a grid (vocab.Grid) that keeps its columns' shape and its
+// A table is a Grid that keeps its columns' shape and its
 // header on itself. Its grid edits that change the columns change that
 // shape in the same edit, so the two never disagree at any step.
 
@@ -127,7 +127,7 @@ func reshape(table doc.ID, grid vocab.Edit, columns func([]Column) []Column) voc
 // InsertColumns puts count empty columns before column at, at the column
 // count after the last, each shaped as the column it stands by.
 func InsertColumns(table doc.ID, at, count int) vocab.Edit {
-	return reshape(table, vocab.InsertColumns(table, at, count), func(cs []Column) []Column {
+	return reshape(table, insertGridColumns(table, at, count), func(cs []Column) []Column {
 		like := cs[min(at, len(cs)-1)]
 		like.Width = 0
 		return slices.Insert(cs, at, slices.Repeat([]Column{like}, count)...)
@@ -136,14 +136,14 @@ func InsertColumns(table doc.ID, at, count int) vocab.Edit {
 
 // RemoveColumns takes columns from up to to away.
 func RemoveColumns(table doc.ID, from, to int) vocab.Edit {
-	return reshape(table, vocab.RemoveColumns(table, from, to), func(cs []Column) []Column {
+	return reshape(table, removeGridColumns(table, from, to), func(cs []Column) []Column {
 		return slices.Delete(cs, from, to)
 	})
 }
 
 // MoveColumn moves column from to stand at to, its shape with it.
 func MoveColumn(table doc.ID, from, to int) vocab.Edit {
-	return reshape(table, vocab.MoveColumn(table, from, to), func(cs []Column) []Column {
+	return reshape(table, moveGridColumn(table, from, to), func(cs []Column) []Column {
 		c := cs[from]
 		return slices.Insert(slices.Delete(cs, from, from+1), to, c)
 	})

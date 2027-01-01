@@ -114,12 +114,16 @@ type Structure interface {
 	Remove() Edit
 }
 
-// Spanned is an object whose text is laid out in a shape of its own, such
-// as a table's grid: a range between two of its text slots selects in that
-// shape, as a cell range does, and what such a selection copies keeps it.
+// Spanned is an object whose text is laid out in a shape of its own: a
+// range between two of its text slots selects as a doc.Region of that shape.
 type Spanned interface {
 	Span(anchor, head doc.Caret) (doc.Selection, bool)
-	Copy(sel doc.Selection) (Slice, bool)
+}
+
+// RegionCopier is optionally implemented by a doc.Region to copy its
+// structured sub-selection as a Slice (for example, copying a table slice).
+type RegionCopier interface {
+	Copy(r doc.Reader) (Slice, bool)
 }
 
 // RoleID identifies a role, as declarations list it.
@@ -178,6 +182,9 @@ type Profile interface {
 	// such as the number an item's position gives it, or nil. Analyzers
 	// read it, so it keys their caches.
 	Context(r doc.Reader, ref doc.SlotRef) any
+	// PlainText formats a custom object node as plain text when copying,
+	// returning false to fall back to walking its slots.
+	PlainText(n *doc.Node) (string, bool)
 }
 
 // SelectedWhole reports a node a selection may hold whole, as a node: an

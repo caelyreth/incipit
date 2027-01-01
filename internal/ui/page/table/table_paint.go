@@ -3,7 +3,7 @@ package table
 import (
 	"time"
 
-	"github.com/caelyreth/incipit/internal/editor/doc"
+	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/ui/components"
 	"github.com/caelyreth/incipit/internal/ui/motion"
 	"ekesti.dev/etch/gfx/geom"
@@ -230,7 +230,7 @@ func (Kind) Reveal(h Host, u *Unit, s Surface, caretX float32, now time.Time) {
 }
 
 // RevealCell glides a wide table across so cell cc's column stands in view.
-func (Kind) RevealCell(h Host, u *Unit, cc doc.CellCoord, now time.Time) {
+func (Kind) RevealCell(h Host, u *Unit, cc profile.CellCoord, now time.Time) {
 	t := u.Table
 	if t == nil || t.overflow <= 0 || cc.Column < 0 || cc.Column >= len(t.columns) {
 		return

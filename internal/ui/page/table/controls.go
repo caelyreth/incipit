@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/caelyreth/incipit/internal/editor/doc"
+	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 	"github.com/caelyreth/incipit/internal/ui/components"
 	"github.com/caelyreth/incipit/internal/ui/theme"
@@ -121,7 +122,7 @@ func gripRects(h Host, u *Unit, row, column int) (text.Rect, text.Rect, text.Rec
 		rr = text.Rect{X: b.X - off - short, Y: u.Y + t.rows[row] + (t.heights[row]-long)/2, W: short, H: long}
 	}
 	if column >= 0 && column < len(t.columns) {
-		c := t.CellRect(doc.CellCoord{Column: column})
+		c := t.CellRect(profile.CellCoord{Column: column})
 		// A column scrolled partly out of the table keeps its grip in it.
 		x := max(b.X, min(u.X+c.X+(c.W-long)/2, b.X+b.W-long))
 		cr = text.Rect{X: x, Y: b.Y - off - short, W: long, H: short}
@@ -201,7 +202,7 @@ func (Kind) Controls(h Host, u *Unit) []Control {
 	b := tableBox(u)
 	out := []Control{{Key: key(partCells, 0), Rect: b, Menu: h.PlaceForMenu}}
 	for c := range t.columns {
-		cell := t.CellRect(doc.CellCoord{Column: c})
+		cell := t.CellRect(profile.CellCoord{Column: c})
 		edge := u.X + cell.X + cell.W
 		if edge < b.X || edge > b.X+b.W+1 {
 			continue
@@ -359,7 +360,7 @@ func (Kind) Follow(h Host, c components.Clock, u *Unit) {
 			}
 		}
 		for col := 1; col < len(t.columns); col++ {
-			at := u.X + t.CellRect(doc.CellCoord{Column: col}).X
+			at := u.X + t.CellRect(profile.CellCoord{Column: col}).X
 			if inColumns && abs32(x-at) <= border || contains(columnGap, x, y) && t.columnGap.X < t.columns[col] {
 				columnAt, columnNear = col, abs32(x-at)
 				break
@@ -405,16 +406,16 @@ func (Kind) Follow(h Host, c components.Clock, u *Unit) {
 // pickForMenu picks a line whole for its grip's menu, unless a pick of
 // lines holds it already: the rules offer what acts on whole lines.
 func pickForMenu(h Host, table doc.ID, rows bool, line int, at time.Time) {
-	if sel := h.Selection(); sel.Kind == doc.SelectCells && sel.Cells.Table == table && sel.Cells.WholeRows == rows &&
-		sel.Cells.WholeColumns == !rows && between(line, sel.Cells.Anchor, sel.Cells.Head, rows) {
+	if cr, ok := profile.CellRangeOf(h.Selection()); ok && cr.Table == table && cr.WholeRows == rows &&
+		cr.WholeColumns == !rows && between(line, cr.Anchor, cr.Head, rows) {
 		return
 	}
-	cc := doc.CellCoord{Row: line, Column: line}
-	h.Do(vocab.Place{Cells: &doc.CellRange{Table: table, WholeRows: rows, WholeColumns: !rows, Anchor: cc, Head: cc}}, at)
+	cc := profile.CellCoord{Row: line, Column: line}
+	h.Do(vocab.Place{Region: profile.CellRange{Table: table, WholeRows: rows, WholeColumns: !rows, Anchor: cc, Head: cc}}, at)
 }
 
 // between reports whether line at lies between two cells' lines.
-func between(at int, a, b doc.CellCoord, rows bool) bool {
+func between(at int, a, b profile.CellCoord, rows bool) bool {
 	from, to := a.Column, b.Column
 	if rows {
 		from, to = a.Row, b.Row

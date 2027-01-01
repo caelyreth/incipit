@@ -1,11 +1,11 @@
 package table
 
 import (
-	"github.com/caelyreth/incipit/internal/editor/doc"
+	"github.com/caelyreth/incipit/internal/editor/profile"
 	"ekesti.dev/etch/gfx/text"
 )
 
-// A table is its cells set out in a grid (vocab.Grid): each cell one of
+// A table is its cells set out in a grid (profile.Grid): each cell one of
 // its surfaces, laid at its column's width in a little room of its own,
 // each row as tall as its tallest cell. Its columns take the text's width
 // when their text fits on a line, the room to spare shared evenly; a table
@@ -32,7 +32,7 @@ type Layout struct {
 	// widths; rows are each row's top in the unit and heights theirs.
 	columns, widths, rows, heights []float32
 	// cells are each surface's cell, a row of -1 for one outside the grid.
-	cells []doc.CellCoord
+	cells []profile.CellCoord
 	// base and baseY are each surface's place with the grid unscrolled.
 	base, baseY []float32
 	header      bool
@@ -166,7 +166,7 @@ func (in In) share(c int) float32 {
 }
 
 // CellRect returns a cell's box in its unit, as the grid is scrolled.
-func (t *Layout) CellRect(cc doc.CellCoord) text.Rect {
+func (t *Layout) CellRect(cc profile.CellCoord) text.Rect {
 	return text.Rect{X: t.left - t.scroll + t.columns[cc.Column], Y: t.rows[cc.Row], W: t.widths[cc.Column], H: t.heights[cc.Row]}
 }
 
@@ -205,9 +205,9 @@ func (t *Layout) HoldsCell(i int) bool {
 }
 
 // Cell returns the cell coordinate for surface index i.
-func (t *Layout) Cell(i int) doc.CellCoord {
+func (t *Layout) Cell(i int) profile.CellCoord {
 	if t == nil || i < 0 || i >= len(t.cells) {
-		return doc.CellCoord{Row: -1}
+		return profile.CellCoord{Row: -1}
 	}
 	return t.cells[i]
 }

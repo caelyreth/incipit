@@ -24,7 +24,9 @@ const ID = "tables"
 var Policy = policy.Define(ID, func(p *policy.P) {
 	// Whole rows selected are offered what acts on rows, whole columns
 	// what acts on columns; anything else in a table, both.
-	rows, columns := policy.Not(policy.WholeColumns), policy.Not(policy.WholeRows)
+	wholeRows := policy.RegionWhere(func(cr profile.CellRange) bool { return cr.WholeRows })
+	wholeColumns := policy.RegionWhere(func(cr profile.CellRange) bool { return cr.WholeColumns })
+	rows, columns := policy.Not(wholeColumns), policy.Not(wholeRows)
 	lineOffers, formatOffers, removeOffers := profile.TableLineOffers, profile.TableFormatOffers, profile.TableRemoveOffers
 	p.Command("table.insert", "commands.insertTable", profile.InsertTable{Rows: 2, Columns: 3}, policy.Offer(profile.InsertOffers, 1, ""))
 	p.Command("table.row-above", "commands.tableRowAbove", profile.EditGrid{Op: profile.GridInsert, Axis: profile.Rows, Before: true},
@@ -63,8 +65,8 @@ var Policy = policy.Define(ID, func(p *policy.P) {
 
 	// A cell range moves by cells: extended, its head goes a cell or a
 	// line of cells; not, it collapses into its head cell.
-	policy.On(p, "move-cells", policy.Intent[vocab.Move](), in, moveCells).Cells()
-	policy.On(p, "visual-cells", policy.Intent[vocab.VisualMove](), in, visualCells).Cells()
+	policy.On(p, "move-cells", policy.Intent[vocab.Move](), in, moveCells).Region()
+	policy.On(p, "visual-cells", policy.Intent[vocab.VisualMove](), in, visualCells).Region()
 
 	// The keys that walk the grid, in a cell's own text: an inner scope,
 	// a formula's source or a pair, is left first by Tab/Shift+Tab, while
@@ -89,7 +91,7 @@ var Policy = policy.Define(ID, func(p *policy.P) {
 
 // span is the lines of a table a selection stands in, both ends included.
 type span struct {
-	grid       vocab.Grid
+	grid       profile.Grid
 	rows, cols [2]int
 }
 
@@ -99,17 +101,21 @@ func spanAt(c *policy.Ctx) (span, bool) {
 	r := c.Doc()
 	sel := c.Selection()
 	switch sel.Kind {
-	case doc.SelectCells:
-		cells := vocab.Cells(r, sel.Cells)
-		g, ok := vocab.GridOf(r, sel.Cells.Table)
+	case doc.SelectRegion:
+		cr, ok := profile.CellRangeOf(sel)
+		if !ok {
+			return span{}, false
+		}
+		cells := profile.Cells(r, cr)
+		g, ok := profile.GridOf(r, cr.Table)
 		if !ok || len(cells) == 0 {
 			return span{}, false
 		}
-		_, first, _ := vocab.Locate(r, cells[0].ID())
-		_, last, _ := vocab.Locate(r, cells[len(cells)-1].ID())
+		_, first, _ := profile.Locate(r, cells[0].ID())
+		_, last, _ := profile.Locate(r, cells[len(cells)-1].ID())
 		return span{g, [2]int{first.Row, last.Row}, [2]int{first.Column, last.Column}}, true
 	case doc.SelectNode:
-		g, ok := vocab.GridOf(r, sel.Node)
+		g, ok := profile.GridOf(r, sel.Node)
 		if !ok {
 			return span{}, false
 		}
@@ -117,7 +123,7 @@ func spanAt(c *policy.Ctx) (span, bool) {
 		return span{g, [2]int{0, rows - 1}, [2]int{0, cols - 1}}, true
 	}
 	for id := c.Head().Pos.Node; ; {
-		if g, at, ok := vocab.Locate(r, id); ok {
+		if g, at, ok := profile.Locate(r, id); ok {
 			return span{g, [2]int{at.Row, at.Row}, [2]int{at.Column, at.Column}}, true
 		}
 		parent, _, ok := r.Parent(id)
@@ -129,9 +135,9 @@ func spanAt(c *policy.Ctx) (span, bool) {
 }
 
 // tableOf is the table an intent names, or the selection's.
-func tableOf(c *policy.Ctx, id doc.ID) (vocab.Grid, bool) {
+func tableOf(c *policy.Ctx, id doc.ID) (profile.Grid, bool) {
 	if id != 0 {
-		return vocab.GridOf(c.Doc(), id)
+		return profile.GridOf(c.Doc(), id)
 	}
 	s, ok := spanAt(c)
 	return s.grid, ok
@@ -139,9 +145,9 @@ func tableOf(c *policy.Ctx, id doc.ID) (vocab.Grid, bool) {
 
 // landIn puts the caret at the end of the text of table's cell at, once
 // the edits are made.
-func landIn(table doc.ID, at doc.CellCoord) func(doc.Reader) doc.Selection {
+func landIn(table doc.ID, at profile.CellCoord) func(doc.Reader) doc.Selection {
 	return func(r doc.Reader) doc.Selection {
-		g, ok := vocab.GridOf(r, table)
+		g, ok := profile.GridOf(r, table)
 		if !ok {
 			return doc.Selection{}
 		}
@@ -153,7 +159,7 @@ func landIn(table doc.ID, at doc.CellCoord) func(doc.Reader) doc.Selection {
 }
 
 // land is a result that edits and then puts the caret in a cell.
-func land(table doc.ID, at doc.CellCoord, edits ...vocab.Edit) policy.Result {
+func land(table doc.ID, at profile.CellCoord, edits ...vocab.Edit) policy.Result {
 	res := policy.Do(edits...)
 	res.Then = landIn(table, at)
 	res.Effects = []policy.Effect{{Kind: policy.EffectReveal}}
@@ -183,7 +189,7 @@ func insert(c *policy.Ctx, in profile.InsertTable, _ policy.At[doc.SlotRef]) pol
 		table = pn.Slot(gap.Slot).Child(gap.Offset).ID()
 		return nil
 	})
-	res.Then = func(r doc.Reader) doc.Selection { return landIn(table, doc.CellCoord{})(r) }
+	res.Then = func(r doc.Reader) doc.Selection { return landIn(table, profile.CellCoord{})(r) }
 	res.Effects = []policy.Effect{{Kind: policy.EffectReveal}}
 	return res
 }
@@ -193,7 +199,7 @@ func insert(c *policy.Ctx, in profile.InsertTable, _ policy.At[doc.SlotRef]) pol
 func grid(c *policy.Ctx, in profile.EditGrid, _ policy.At[doc.SlotRef]) policy.Result {
 	var s span
 	if in.Table != 0 {
-		g, ok := vocab.GridOf(c.Doc(), in.Table)
+		g, ok := profile.GridOf(c.Doc(), in.Table)
 		if !ok {
 			return policy.Swallow
 		}
@@ -221,11 +227,11 @@ func grid(c *policy.Ctx, in profile.EditGrid, _ policy.At[doc.SlotRef]) policy.R
 		return policy.Swallow
 	}
 	// here is the caret's cell on the other axis, k along this one.
-	here := func(k int) doc.CellCoord {
+	here := func(k int) profile.CellCoord {
 		if in.Axis == profile.Rows {
-			return doc.CellCoord{Row: k, Column: s.cols[0]}
+			return profile.CellCoord{Row: k, Column: s.cols[0]}
 		}
-		return doc.CellCoord{Row: s.rows[0], Column: k}
+		return profile.CellCoord{Row: s.rows[0], Column: k}
 	}
 	switch in.Op {
 	case profile.GridInsert:
@@ -233,7 +239,7 @@ func grid(c *policy.Ctx, in profile.EditGrid, _ policy.At[doc.SlotRef]) policy.R
 			at += count
 		}
 		if in.Axis == profile.Rows {
-			return land(id, here(at), vocab.InsertRows(id, at, count))
+			return land(id, here(at), profile.InsertRows(id, at, count))
 		}
 		return land(id, here(at), profile.InsertColumns(id, at, count))
 	case profile.GridRemove:
@@ -241,7 +247,7 @@ func grid(c *policy.Ctx, in profile.EditGrid, _ policy.At[doc.SlotRef]) policy.R
 			return removeTable(c, s.grid.Table)
 		}
 		if in.Axis == profile.Rows {
-			return land(id, here(at), vocab.RemoveRows(id, at, at+count))
+			return land(id, here(at), profile.RemoveRows(id, at, at+count))
 		}
 		return land(id, here(at), profile.RemoveColumns(id, at, at+count))
 	case profile.GridMove:
@@ -249,7 +255,7 @@ func grid(c *policy.Ctx, in profile.EditGrid, _ policy.At[doc.SlotRef]) policy.R
 		if to < 0 || to+count > total || to == at {
 			return policy.Swallow
 		}
-		move := vocab.MoveRow
+		move := profile.MoveRow
 		if in.Axis == profile.Columns {
 			move = profile.MoveColumn
 		}
@@ -276,32 +282,35 @@ func fill(c *policy.Ctx, in vocab.Paste, _ policy.At[doc.SlotRef]) policy.Result
 	if !ok || len(in.Slice.Nodes) != 1 {
 		return policy.Pass
 	}
-	src, ok := vocab.GridNode(c.Doc().Schema(), in.Slice.Nodes[0])
+	src, ok := profile.GridNode(c.Doc().Schema(), in.Slice.Nodes[0])
 	if !ok || src.Table.Kind() != profile.Table {
 		return policy.Pass
 	}
 	id := s.grid.Table.ID()
 	rows, cols := s.grid.Size()
 	srows, scols := src.Size()
-	at := doc.CellCoord{Row: s.rows[0], Column: s.cols[0]}
+	at := profile.CellCoord{Row: s.rows[0], Column: s.cols[0]}
 	var edits []vocab.Edit
 	if more := at.Row + srows - rows; more > 0 {
-		edits = append(edits, vocab.InsertRows(id, rows, more))
+		edits = append(edits, profile.InsertRows(id, rows, more))
 	}
 	if more := at.Column + scols - cols; more > 0 {
 		edits = append(edits, profile.InsertColumns(id, cols, more))
 	}
-	edits = append(edits, vocab.FillCells(id, at, src))
-	return land(id, doc.CellCoord{Row: at.Row + srows - 1, Column: at.Column + scols - 1}, edits...)
+	edits = append(edits, profile.FillCells(id, at, src))
+	return land(id, profile.CellCoord{Row: at.Row + srows - 1, Column: at.Column + scols - 1}, edits...)
 }
 
 // moveCells moves a cell range's head a cell across, a row for a
 // paragraph, or to its row's end for a slot's edge; not extending, the
 // range collapses to its head cell's start or end.
 func moveCells(c *policy.Ctx, in vocab.Move, _ policy.At[doc.SlotRef]) policy.Result {
-	cr := c.Selection().Cells
+	cr, ok := profile.CellRangeOf(c.Selection())
+	if !ok {
+		return policy.Pass
+	}
 	if !in.Extend {
-		cells := vocab.Cells(c.Doc(), doc.CellRange{Table: cr.Table, Anchor: cr.Head, Head: cr.Head})
+		cells := profile.Cells(c.Doc(), profile.CellRange{Table: cr.Table, Anchor: cr.Head, Head: cr.Head})
 		if len(cells) == 0 {
 			return policy.Swallow
 		}
@@ -325,6 +334,9 @@ func moveCells(c *policy.Ctx, in vocab.Move, _ policy.At[doc.SlotRef]) policy.Re
 // visualCells moves an extended cell range's head a row up or down, or
 // to its row's start or end.
 func visualCells(c *policy.Ctx, in vocab.VisualMove, _ policy.At[doc.SlotRef]) policy.Result {
+	if _, ok := profile.CellRangeOf(c.Selection()); !ok {
+		return policy.Pass
+	}
 	if !in.Extend {
 		return policy.Pass
 	}
@@ -344,8 +356,11 @@ func visualCells(c *policy.Ctx, in vocab.VisualMove, _ policy.At[doc.SlotRef]) p
 // stretch moves a cell range's head by rows and columns, or to the edge
 // of its line that way, kept in the table.
 func stretch(c *policy.Ctx, rows, cols int, edge bool) policy.Result {
-	cr := c.Selection().Cells
-	g, ok := vocab.GridOf(c.Doc(), cr.Table)
+	cr, ok := profile.CellRangeOf(c.Selection())
+	if !ok {
+		return policy.Pass
+	}
+	g, ok := profile.GridOf(c.Doc(), cr.Table)
 	if !ok {
 		return policy.Swallow
 	}
@@ -353,18 +368,18 @@ func stretch(c *policy.Ctx, rows, cols int, edge bool) policy.Result {
 	if edge {
 		rows, cols = rows*n, cols*m
 	}
-	head := doc.CellCoord{Row: min(max(cr.Head.Row+rows, 0), n-1), Column: min(max(cr.Head.Column+cols, 0), m-1)}
+	head := profile.CellCoord{Row: min(max(cr.Head.Row+rows, 0), n-1), Column: min(max(cr.Head.Column+cols, 0), m-1)}
 	if head == cr.Head {
 		return policy.Swallow
 	}
 	cr.Head = head
-	return policy.Select(doc.CellSelection(cr))
+	return policy.Select(profile.CellSelection(cr))
 }
 
 // resize makes a table Rows by Columns: empty lines go at its end to grow
 // it, and only empty ones at its end go to shrink it, so no text goes.
 func resize(c *policy.Ctx, in profile.ResizeTable, _ policy.At[doc.SlotRef]) policy.Result {
-	g, ok := vocab.GridOf(c.Doc(), in.Table)
+	g, ok := profile.GridOf(c.Doc(), in.Table)
 	if !ok {
 		return policy.Swallow
 	}
@@ -373,14 +388,14 @@ func resize(c *policy.Ctx, in profile.ResizeTable, _ policy.At[doc.SlotRef]) pol
 	var edits []vocab.Edit
 	switch want := max(in.Rows, 1); {
 	case want > rows:
-		edits = append(edits, vocab.InsertRows(id, rows, want-rows))
+		edits = append(edits, profile.InsertRows(id, rows, want-rows))
 	case want < rows:
 		keep := rows
 		for keep > want && empty(g, profile.Rows, keep-1) {
 			keep--
 		}
 		if keep < rows {
-			edits = append(edits, vocab.RemoveRows(id, keep, rows))
+			edits = append(edits, profile.RemoveRows(id, keep, rows))
 		}
 	}
 	switch want := max(in.Columns, 1); {
@@ -402,16 +417,16 @@ func resize(c *policy.Ctx, in profile.ResizeTable, _ policy.At[doc.SlotRef]) pol
 }
 
 // empty reports whether a table's line k holds no text.
-func empty(g vocab.Grid, axis profile.Axis, k int) bool {
+func empty(g profile.Grid, axis profile.Axis, k int) bool {
 	rows, cols := g.Size()
 	n := cols
 	if axis == profile.Columns {
 		n = rows
 	}
 	for i := range n {
-		at := doc.CellCoord{Row: k, Column: i}
+		at := profile.CellCoord{Row: k, Column: i}
 		if axis == profile.Columns {
-			at = doc.CellCoord{Row: i, Column: k}
+			at = profile.CellCoord{Row: i, Column: k}
 		}
 		if e, ok := vocab.TextEdge(g.Cell(at)); ok && e.To.Offset > 0 {
 			return false
@@ -422,7 +437,7 @@ func empty(g vocab.Grid, axis profile.Axis, k int) bool {
 
 // shapeColumn gives a column its shape.
 func shapeColumn(c *policy.Ctx, in profile.ShapeColumn, _ policy.At[doc.SlotRef]) policy.Result {
-	g, ok := vocab.GridOf(c.Doc(), in.Table)
+	g, ok := profile.GridOf(c.Doc(), in.Table)
 	if !ok {
 		return policy.Swallow
 	}
@@ -500,33 +515,33 @@ func removeTable(c *policy.Ctx, table *doc.Node) policy.Result {
 // nextCell is Tab in a cell: the next cell in reading order; from the
 // last, a row made for it below.
 func nextCell(c *policy.Ctx, _ vocab.Leave, at policy.At[*doc.Node]) policy.Result {
-	g, here, ok := vocab.Locate(c.Doc(), at.Data.ID())
+	g, here, ok := profile.Locate(c.Doc(), at.Data.ID())
 	if !ok {
 		return policy.Swallow
 	}
 	rows, cols := g.Size()
 	id := g.Table.ID()
 	if here.Column+1 < cols {
-		return land(id, doc.CellCoord{Row: here.Row, Column: here.Column + 1})
+		return land(id, profile.CellCoord{Row: here.Row, Column: here.Column + 1})
 	}
 	if here.Row+1 < rows {
-		return land(id, doc.CellCoord{Row: here.Row + 1})
+		return land(id, profile.CellCoord{Row: here.Row + 1})
 	}
-	return land(id, doc.CellCoord{Row: rows}, vocab.InsertRows(id, rows, 1))
+	return land(id, profile.CellCoord{Row: rows}, profile.InsertRows(id, rows, 1))
 }
 
 // previousCell is Shift+Tab in a cell: the cell before in reading order.
 func previousCell(c *policy.Ctx, _ vocab.Return, at policy.At[*doc.Node]) policy.Result {
-	g, here, ok := vocab.Locate(c.Doc(), at.Data.ID())
+	g, here, ok := profile.Locate(c.Doc(), at.Data.ID())
 	if !ok {
 		return policy.Swallow
 	}
 	_, cols := g.Size()
 	switch {
 	case here.Column > 0:
-		return land(g.Table.ID(), doc.CellCoord{Row: here.Row, Column: here.Column - 1})
+		return land(g.Table.ID(), profile.CellCoord{Row: here.Row, Column: here.Column - 1})
 	case here.Row > 0:
-		return land(g.Table.ID(), doc.CellCoord{Row: here.Row - 1, Column: cols - 1})
+		return land(g.Table.ID(), profile.CellCoord{Row: here.Row - 1, Column: cols - 1})
 	}
 	return policy.Swallow
 }
@@ -535,17 +550,17 @@ func previousCell(c *policy.Ctx, _ vocab.Return, at policy.At[*doc.Node]) policy
 // made for it. On an empty last row Return leaves the table: the row
 // goes, and writing goes on in a paragraph after the table.
 func cellBelow(c *policy.Ctx, _ vocab.Break, at policy.At[*doc.Node]) policy.Result {
-	g, here, ok := vocab.Locate(c.Doc(), at.Data.ID())
+	g, here, ok := profile.Locate(c.Doc(), at.Data.ID())
 	if !ok {
 		return policy.Swallow
 	}
 	rows, _ := g.Size()
 	id := g.Table.ID()
 	if here.Row+1 < rows {
-		return land(id, doc.CellCoord{Row: here.Row + 1, Column: here.Column})
+		return land(id, profile.CellCoord{Row: here.Row + 1, Column: here.Column})
 	}
 	if !empty(g, profile.Rows, here.Row) {
-		return land(id, doc.CellCoord{Row: rows, Column: here.Column}, vocab.InsertRows(id, rows, 1))
+		return land(id, profile.CellCoord{Row: rows, Column: here.Column}, profile.InsertRows(id, rows, 1))
 	}
 	after, ok := vocab.Beside(c.Doc(), id, vocab.Forward)
 	if !ok {
@@ -556,7 +571,7 @@ func cellBelow(c *policy.Ctx, _ vocab.Break, at policy.At[*doc.Node]) policy.Res
 	edits := []vocab.Edit{vocab.Ops(doc.Insert{Parent: after.Node, Slot: after.Slot, Index: after.Offset, Nodes: []*doc.Node{para}})}
 	gap := after
 	if rows > 1 {
-		edits = append(edits, vocab.RemoveRows(id, here.Row, here.Row+1))
+		edits = append(edits, profile.RemoveRows(id, here.Row, here.Row+1))
 	} else {
 		// A table of one empty row goes, the paragraph in its place.
 		edits = append(edits, vocab.Ops(doc.Remove{IDs: []doc.ID{id}}))

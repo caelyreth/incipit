@@ -68,8 +68,8 @@ type objectKind interface {
 	pan(el *Element, u *unitLayout, dx float32) bool
 	// reveal brings the caret, at pc in it, into view within it.
 	reveal(el *Element, pc place, now time.Time)
-	// revealCells brings a cell selection's head into view within u.
-	revealCells(el *Element, u *unitLayout, cells doc.CellRange, now time.Time)
+	// revealRegion brings a region selection's head into view within u.
+	revealRegion(el *Element, u *unitLayout, region doc.Region, now time.Time)
 	// anchor is how far the place it holds under the pointer moved from
 	// was, drawn at wasY, to u, as the page is laid out again: the page
 	// scrolls by it, so the place stays put.
@@ -105,7 +105,7 @@ func (baseKind) wheel(*Element, *unitLayout, float32, float32, ui.InputEvent, fl
 func (baseKind) canPan(*Element, *unitLayout, float32) bool                  { return false }
 func (baseKind) pan(*Element, *unitLayout, float32) bool                     { return false }
 func (baseKind) reveal(*Element, place, time.Time)                           {}
-func (baseKind) revealCells(*Element, *unitLayout, doc.CellRange, time.Time) {}
+func (baseKind) revealRegion(*Element, *unitLayout, doc.Region, time.Time) {}
 func (baseKind) anchor(*Element, *unitLayout, float32, *unitLayout) (float32, bool) {
 	return 0, false
 }

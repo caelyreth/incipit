@@ -52,14 +52,14 @@ type Piece struct{ From, To doc.Pos }
 
 // Pieces are what the selection covers, in reading order: its extent
 // (vocab.SelectionExtent) bound to positions, one piece for a range or a
-// selected node, one per cell for a cell range. Every edit of the
+// selected node, one per covered node for a region. Every edit of the
 // selection reads them, so what is shown selected is what is edited.
 func (c *Ctx) Pieces() []Piece { return SelectionPieces(c.r, c.Stops(), c.Selection()) }
 
 // SelectionPieces are a selection's pieces over a stop model, as Pieces
 // reads them.
 func SelectionPieces(r doc.Reader, stops Stops, sel doc.Selection) []Piece {
-	if sel.Kind != doc.SelectCells {
+	if sel.Kind != doc.SelectRegion {
 		if sel.Kind == doc.SelectText && sel.IsCollapsed() {
 			return nil
 		}
@@ -88,7 +88,7 @@ func SelectionRange(r doc.Reader, stops Stops, sel doc.Selection) (from, to doc.
 			return doc.Pos{Node: parent, Slot: slot, Offset: index}, doc.Pos{Node: parent, Slot: slot, Offset: index + 1}
 		}
 	}
-	if sel.Kind == doc.SelectCells {
+	if sel.Kind == doc.SelectRegion {
 		if pieces := SelectionPieces(r, stops, sel); len(pieces) > 0 {
 			return pieces[0].From, pieces[len(pieces)-1].To
 		}

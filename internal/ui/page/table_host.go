@@ -120,11 +120,12 @@ func (tableKind) reveal(el *Element, pc place, now time.Time) {
 	table.Kind{}.Reveal(el.tableHost(), el.tableUnit(pc.unit), surfaceTableView(el, pc.surface), caretX, now)
 }
 
-func (tableKind) revealCells(el *Element, u *unitLayout, cells doc.CellRange, now time.Time) {
-	if cells.WholeRows {
+func (tableKind) revealRegion(el *Element, u *unitLayout, region doc.Region, now time.Time) {
+	cr, ok := region.(profile.CellRange)
+	if !ok || cr.WholeRows {
 		return
 	}
-	table.Kind{}.RevealCell(el.tableHost(), el.tableUnit(u), cells.Head, now)
+	table.Kind{}.RevealCell(el.tableHost(), el.tableUnit(u), cr.Head, now)
 }
 
 func (tableKind) controls(el *Element, u *unitLayout) []control {
@@ -279,7 +280,7 @@ func (el *Element) placeForMenu(x, y float32, at time.Time) {
 	}
 	c := h.Stop
 	r := el.Editor.Engine.Snapshot()
-	if _, _, ok := vocab.Locate(r, c.Pos.Node); !ok {
+	if _, _, ok := profile.Locate(r, c.Pos.Node); !ok {
 		return
 	}
 	sel := el.Editor.Selection()

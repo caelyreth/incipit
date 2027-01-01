@@ -1,6 +1,8 @@
 package profile
 
 import (
+	"strings"
+
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 )
@@ -14,6 +16,26 @@ func (product) Schema() *doc.Schema             { return Schema() }
 func (product) Roles(k doc.Kind) []vocab.RoleID { return NodeRoles(k) }
 func (product) Role(r doc.Reader, n *doc.Node, role vocab.RoleID) (any, bool) {
 	return NodeRole(r, n, role)
+}
+
+func (product) PlainText(n *doc.Node) (string, bool) {
+	g, ok := GridNode(Schema(), n)
+	if !ok {
+		return "", false
+	}
+	var b strings.Builder
+	for i, row := range g.Rows {
+		if i > 0 {
+			b.WriteByte('\n')
+		}
+		for j, cell := range row.Slot(0).Children() {
+			if j > 0 {
+				b.WriteByte('\t')
+			}
+			b.WriteString(strings.Join(strings.Fields(vocab.PlainText(Profile, vocab.Slice{Nodes: []*doc.Node{cell}})), " "))
+		}
+	}
+	return b.String(), true
 }
 
 // Context is a block's marker, for its first slot: what its structure
@@ -186,43 +208,17 @@ func (g tableGrid) Span(anchor, head doc.Caret) (doc.Selection, bool) {
 	if !ok1 || !ok2 {
 		return doc.Selection{}, false
 	}
-	return doc.CellSelection(doc.CellRange{Table: g.table, Anchor: a, Head: h}), true
-}
-
-// Copy is a cell range's cells as a table of their own: the rows and
-// columns it covers, their columns' shape, and the header when it holds
-// the first row.
-func (g tableGrid) Copy(sel doc.Selection) (vocab.Slice, bool) {
-	cells := vocab.Cells(g.r, sel.Cells)
-	t, ok := g.r.Node(g.table)
-	if sel.Kind != doc.SelectCells || len(cells) == 0 || !ok {
-		return vocab.Slice{}, false
-	}
-	_, first, _ := vocab.Locate(g.r, cells[0].ID())
-	_, last, _ := vocab.Locate(g.r, cells[len(cells)-1].ID())
-	shape := TableShapeOf(t)
-	shape.Columns = shape.Columns[first.Column : last.Column+1]
-	shape.Header = shape.Header && first.Row == 0
-	width := last.Column - first.Column + 1
-	var rows []*doc.Node
-	for i := 0; i < len(cells); i += width {
-		row := make([]*doc.Node, width)
-		for j := range row {
-			row[j] = vocab.Fresh(cells[i+j])
-		}
-		rows = append(rows, doc.NewNode(Row, doc.Attrs{}, doc.BlockSlot(row...)))
-	}
-	return vocab.Slice{Nodes: []*doc.Node{doc.NewNode(Table, shape.Attrs(), doc.BlockSlot(rows...))}}, true
+	return CellSelection(CellRange{Table: g.table, Anchor: a, Head: h}), true
 }
 
 // cellOf is where in the table the cell holding p stands.
-func (g tableGrid) cellOf(p doc.Pos) (doc.CellCoord, bool) {
+func (g tableGrid) cellOf(p doc.Pos) (CellCoord, bool) {
 	for _, id := range append([]doc.ID{p.Node}, doc.Ancestors(g.r, p.Node)...) {
-		if t, at, ok := vocab.Locate(g.r, id); ok && t.Table.ID() == g.table {
+		if t, at, ok := Locate(g.r, id); ok && t.Table.ID() == g.table {
 			return at, true
 		}
 	}
-	return doc.CellCoord{}, false
+	return CellCoord{}, false
 }
 
 type leavable struct{ exit, entry doc.Caret }

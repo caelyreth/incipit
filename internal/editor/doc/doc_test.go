@@ -831,3 +831,108 @@ func TestAPageOfManyParagraphsIsChunked(t *testing.T) {
 		t.Fatalf("typing into one paragraph copied %d chunks", copied)
 	}
 }
+
+// testRegion is a non-table Region proving doc.SelectRegion is generic.
+type testRegion struct {
+	owner  ID
+	anchor ID
+	head   ID
+}
+
+func (tr testRegion) Owner() ID { return tr.owner }
+func (tr testRegion) AnchorCaret(r Reader) Caret {
+	return CaretAt(Pos{Node: tr.anchor})
+}
+func (tr testRegion) HeadCaret(r Reader) Caret {
+	return CaretAt(Pos{Node: tr.head})
+}
+func (tr testRegion) Extent(r Reader) []*Node {
+	var out []*Node
+	for _, id := range []ID{tr.anchor, tr.head} {
+		if n, ok := r.Node(id); ok {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+func (tr testRegion) Map(m Mapper) (Region, bool) {
+	if _, ok := m.Map(Pos{Node: tr.owner}, BiasAfter); !ok {
+		return nil, false
+	}
+	if _, ok := m.Map(Pos{Node: tr.head}, BiasAfter); !ok {
+		tr.head = tr.anchor
+	}
+	return tr, true
+}
+
+func TestRegionSelectionMappingAndHistory(t *testing.T) {
+	t.Parallel()
+	s := newPage(t, "one", "two")
+	root := s.Root().ID()
+	n0, n1 := child(s, 0).ID(), child(s, 1).ID()
+	r1 := testRegion{owner: root, anchor: n0, head: n1}
+	sel1 := RegionSelection(r1)
+	sel2 := RegionSelection(testRegion{owner: root, anchor: n0, head: n1})
+	if sel1 != sel2 {
+		t.Fatalf("comparable Region selections should be equal")
+	}
+
+	// Removing head remaps the region via Region.Map without collapsing it.
+	s1, steps1 := commit(t, s, Remove{IDs: []ID{n1}})
+	m1 := Steps(steps1)
+	mapped := MapSelection(m1, sel1, func(c Caret, b Bias) (Caret, bool) {
+		p, ok := m1.Map(c.Pos, b)
+		return CaretAt(p), ok
+	})
+	if mapped.Kind != SelectRegion || mapped.Region != (testRegion{owner: root, anchor: n0, head: n0}) {
+		t.Fatalf("mapped region = %+v, want head remapped to anchor", mapped)
+	}
+
+	// Removing the owner collapses the region selection to a caret.
+	rOwn := testRegion{owner: n0, anchor: n0, head: n0}
+	_, steps2 := commit(t, s1, Remove{IDs: []ID{n0}})
+	m2 := Steps(steps2)
+	collapsed := MapSelection(m2, RegionSelection(rOwn), func(c Caret, b Bias) (Caret, bool) {
+		p, ok := m2.Map(c.Pos, b)
+		return CaretAt(p), ok
+	})
+	if collapsed.Kind != SelectText || !collapsed.IsCollapsed() {
+		t.Fatalf("collapsed region after owner removal = %+v, want collapsed caret", collapsed)
+	}
+
+	// History preserves RegionSelection across Undo/Redo.
+	h := NewHistory(0)
+	now := time.Unix(0, 0)
+	tx := s.Begin(Origin{Class: OriginCommand})
+	if err := tx.Apply(EditText{At: SlotRef{Node: n0}, From: 0, To: 0, Items: []Item{TextItem("!", nil)}}); err != nil {
+		t.Fatal(err)
+	}
+	sEdit, err := tx.Commit()
+	if err != nil {
+		t.Fatal(err)
+	}
+	afterEditSel := Collapsed(CaretAt(Pos{Node: n0}))
+	h = h.Push(NewEntry(tx.Steps(), OriginCommand, 0, sel1, afterEditSel, now), false)
+	plan, err := h.Undo(OriginCommand, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Selection != sel1 {
+		t.Fatalf("Undo selection = %+v, want %+v", plan.Selection, sel1)
+	}
+	utx := sEdit.Begin(Origin{Class: OriginHistory})
+	if err := plan.Apply(utx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := utx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	h = h.Applied(plan, utx.Steps(), now.Add(time.Second), afterEditSel)
+	rplan, err := h.Redo(OriginCommand)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rplan.Selection != afterEditSel {
+		t.Fatalf("Redo selection = %+v, want %+v", rplan.Selection, afterEditSel)
+	}
+}

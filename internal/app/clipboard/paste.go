@@ -37,14 +37,14 @@ type Clip struct {
 func Read(read func(format string) []byte, accept func(path string) bool) Clip {
 	if raw := read(Format); len(raw) > 0 {
 		if slice, err := Decode(raw); err == nil {
-			return Clip{Paste: vocab.Paste{Slice: slice, Text: vocab.PlainText(profile.Schema(), slice)}}
+			return Clip{Paste: vocab.Paste{Slice: slice, Text: vocab.PlainText(profile.Profile, slice)}}
 		}
 	}
 	text := string(read(FormatText))
 	if raw := read(FormatHTML); len(raw) > 0 {
 		if slice, rich := html.Parse(raw); rich && !slice.Empty() {
 			if text == "" {
-				text = vocab.PlainText(profile.Schema(), slice)
+				text = vocab.PlainText(profile.Profile, slice)
 			}
 			return Clip{Paste: vocab.Paste{Slice: slice, Text: text}}
 		}

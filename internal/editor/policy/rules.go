@@ -297,16 +297,16 @@ const (
 	shapeCaret shape = 1 << iota
 	shapeRange
 	shapeNode
-	shapeCells
-	shapeAny = shapeCaret | shapeRange | shapeNode | shapeCells
+	shapeRegion
+	shapeAny = shapeCaret | shapeRange | shapeNode | shapeRegion
 )
 
 func shapeOf(s doc.Selection) shape {
 	switch {
 	case s.Kind == doc.SelectNode:
 		return shapeNode
-	case s.Kind == doc.SelectCells:
-		return shapeCells
+	case s.Kind == doc.SelectRegion:
+		return shapeRegion
 	case s.IsCollapsed():
 		return shapeCaret
 	}
@@ -363,12 +363,12 @@ func (b *Rule) shape(s shape) *Rule {
 }
 
 // Caret answers a collapsed caret, Range a text range, Node a node
-// selection, Cells a cell range; Any answers every selection.
-func (b *Rule) Caret() *Rule { return b.shape(shapeCaret) }
-func (b *Rule) Range() *Rule { return b.shape(shapeRange) }
-func (b *Rule) Node() *Rule  { return b.shape(shapeNode) }
-func (b *Rule) Cells() *Rule { return b.shape(shapeCells) }
-func (b *Rule) Any() *Rule   { return b.shape(shapeAny) }
+// selection, Region a region selection; Any answers every selection.
+func (b *Rule) Caret() *Rule  { return b.shape(shapeCaret) }
+func (b *Rule) Range() *Rule  { return b.shape(shapeRange) }
+func (b *Rule) Node() *Rule   { return b.shape(shapeNode) }
+func (b *Rule) Region() *Rule { return b.shape(shapeRegion) }
+func (b *Rule) Any() *Rule    { return b.shape(shapeAny) }
 
 // --- rewrites and observers ----------------------------------------------
 
