@@ -116,6 +116,20 @@ func (v *Saver) Page(key PageKey, summary Summary) {
 	v.mu.Unlock()
 }
 
+// CancelContent drops any queued-but-unwritten content or summary write for
+// key. Used when an external disk conflict pauses autosave so a previously
+// debounced local edit cannot overwrite the external file on disk.
+func (v *Saver) CancelContent(key PageKey) {
+	if v == nil {
+		return
+	}
+	v.mu.Lock()
+	delete(v.content, key)
+	delete(v.pending, key)
+	delete(v.formats, key)
+	v.mu.Unlock()
+}
+
 // Content asks for a page's content to be saved with its summary. The
 // snapshot is immutable; encoding it runs on the saver's goroutine.
 func (v *Saver) Content(key PageKey, summary Summary, snap *doc.Snapshot) {

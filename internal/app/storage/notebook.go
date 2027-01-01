@@ -461,6 +461,189 @@ func (s *Store) syncIndex(ctx context.Context) (syncResult, error) {
 	return syncResult{scan: scan, meta: meta, pages: pages, byRel: resultByRel}, nil
 }
 
+// ExternalChange describes one plain-text file added or modified outside this
+// process.
+type ExternalChange struct {
+	Key      PageKey
+	RelPath  string
+	FullPath string
+	Format   syntax.FormatID
+	Summary  Summary
+	Created  time.Time
+	Updated  time.Time
+	Hash     [32]byte
+}
+
+// ExternalSync reports genuinely external plain-file additions, modifications,
+// and deletions discovered by rescanning disk against .nosync/cache.sqlite
+// while suppressing self-writes recorded in EchoTable.
+type ExternalSync struct {
+	Added    []ExternalChange
+	Modified []ExternalChange
+	Deleted  []PageKey
+	NextKey  PageKey
+}
+
+// Empty reports whether no external plain-file changes were observed.
+func (e *ExternalSync) Empty() bool {
+	return e == nil || (len(e.Added) == 0 && len(e.Modified) == 0 && len(e.Deleted) == 0)
+}
+
+// SyncExternal rescans plain files on disk against .nosync/cache.sqlite,
+// ignoring files whose current SHA-256 matches EchoTable.IsSelfWrite, updates
+// the local cache for external changes, and returns the diff. minNextKey
+// (when > 0) sets a floor on newly allocated PageKeys so externally discovered
+// files never collide with unsaved in-memory pages.
+func (s *Store) SyncExternal(minNextKey PageKey) (*ExternalSync, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	s.mu.Lock()
+	closed := s.closed
+	s.mu.Unlock()
+	if closed {
+		return nil, ErrClosed
+	}
+
+	ctx := context.Background()
+	meta, err := LoadWorkspaceMeta(s.root)
+	if err != nil {
+		return nil, err
+	}
+	scan, err := scanNotebookDisk(s.root)
+	if err != nil {
+		return nil, err
+	}
+	cached, err := s.loadCachedFiles(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	metaKeyByRel := map[string]PageKey{}
+	usedKeys := map[PageKey]bool{}
+	var maxKey PageKey
+	if minNextKey > 1 {
+		maxKey = minNextKey - 1
+	}
+	for _, r := range cached {
+		usedKeys[r.key] = true
+		maxKey = max(maxKey, r.key)
+	}
+	for _, sm := range meta.Sheets {
+		if sm.ID > 0 {
+			metaKeyByRel[filepath.ToSlash(sm.Path)] = PageKey(sm.ID)
+			maxKey = max(maxKey, PageKey(sm.ID))
+		}
+	}
+	for _, tr := range meta.Trash {
+		if !tr.IsFolder && tr.ID > 0 {
+			metaKeyByRel[filepath.ToSlash(tr.TrashPath)] = PageKey(tr.ID)
+			maxKey = max(maxKey, PageKey(tr.ID))
+		}
+	}
+	allocKey := func(rel string) PageKey {
+		if k, ok := metaKeyByRel[rel]; ok && k > 0 && !usedKeys[k] {
+			usedKeys[k] = true
+			maxKey = max(maxKey, k)
+			return k
+		}
+		maxKey++
+		for usedKeys[maxKey] {
+			maxKey++
+		}
+		usedKeys[maxKey] = true
+		return maxKey
+	}
+
+	diskSet := make(map[string]bool, len(scan.files))
+	type indexedUpdate struct {
+		row   cachedFileRow
+		tasks []CachedTask
+	}
+	var updates []indexedUpdate
+	out := &ExternalSync{}
+
+	for _, df := range scan.files {
+		diskSet[df.relPath] = true
+		prev, hadPrev := cached[df.relPath]
+		if hadPrev && prev.mtimeNS == df.mtimeNS && prev.size == df.size && !prev.metaOnly {
+			continue
+		}
+		fullPath := filepath.Join(s.root, filepath.FromSlash(df.relPath))
+		raw, err := os.ReadFile(fullPath)
+		if err != nil {
+			continue
+		}
+		sum := sha256.Sum256(raw)
+		if s.echo != nil && s.echo.IsSelfWrite(fullPath, sum) {
+			continue
+		}
+		if hadPrev && bytes.Equal(prev.hash, sum[:]) && !prev.metaOnly {
+			// Metadata-only touch (identical content): refresh stat in cache only.
+			prev.mtimeNS = df.mtimeNS
+			prev.size = df.size
+			updates = append(updates, indexedUpdate{row: prev})
+			continue
+		}
+		key := prev.key
+		if !hadPrev {
+			key = allocKey(df.relPath)
+		}
+		row, tasks, err := indexDiskFile(fullPath, df, key, prev, hadPrev)
+		if err != nil {
+			continue
+		}
+		updates = append(updates, indexedUpdate{row: row, tasks: tasks})
+		change := ExternalChange{
+			Key:      row.key,
+			RelPath:  row.relPath,
+			FullPath: fullPath,
+			Format:   row.format,
+			Summary:  row.summary,
+			Created:  time.UnixMilli(row.createdMS),
+			Updated:  time.UnixMilli(row.updatedMS),
+			Hash:     sum,
+		}
+		if hadPrev {
+			out.Modified = append(out.Modified, change)
+		} else {
+			out.Added = append(out.Added, change)
+		}
+	}
+
+	var staleKeys []PageKey
+	for rel, prev := range cached {
+		if !diskSet[rel] {
+			staleKeys = append(staleKeys, prev.key)
+		}
+	}
+
+	if len(updates) > 0 || len(staleKeys) > 0 {
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = tx.Rollback() }()
+		for _, key := range staleKeys {
+			if err := deleteCachePageTx(ctx, tx, key); err != nil {
+				return nil, err
+			}
+		}
+		for _, u := range updates {
+			if err := upsertCachePageTx(ctx, tx, u.row, u.tasks); err != nil {
+				return nil, err
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			return nil, err
+		}
+	}
+
+	slices.Sort(staleKeys)
+	out.Deleted = staleKeys
+	out.NextKey = maxKey + 1
+	return out, nil
+}
+
 func indexDiskFile(fullPath string, df diskFile, key PageKey, prev cachedFileRow, hadPrev bool) (cachedFileRow, []CachedTask, error) {
 	mtimeMS := time.Unix(0, df.mtimeNS).UnixMilli()
 	createdMS := mtimeMS
@@ -670,14 +853,6 @@ func (s *Store) LoadPage(key PageKey, schema *doc.Schema, _ *doc.Interner) (*doc
 	err := s.db.QueryRowContext(ctx,
 		`SELECT rel_path, format, is_stub FROM files WHERE page_key = ?`, key,
 	).Scan(&relPath, &fmtID, &isStub)
-	if errors.Is(err, sql.ErrNoRows) {
-		if _, serr := s.syncIndex(ctx); serr != nil {
-			return nil, serr
-		}
-		err = s.db.QueryRowContext(ctx,
-			`SELECT rel_path, format, is_stub FROM files WHERE page_key = ?`, key,
-		).Scan(&relPath, &fmtID, &isStub)
-	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

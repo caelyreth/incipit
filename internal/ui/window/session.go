@@ -1,6 +1,7 @@
 package window
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/caelyreth/incipit/internal/app/storage"
@@ -37,6 +38,11 @@ type sheetSession struct {
 	columns map[workspace.ColumnID]*page.Element
 	handed  *doc.Snapshot
 	initial *doc.Snapshot
+	// conflicted pauses automatic disk overwrites while an external edit
+	// overlaps unsaved local edits; conflictSnap holds the external disk
+	// version offered by the Reload action.
+	conflicted   bool
+	conflictSnap *doc.Snapshot
 	// summarized is the snapshot the summary was last read from, and
 	// summarizer what it keeps of the page's reading between snapshots.
 	summarized *doc.Snapshot
@@ -87,4 +93,8 @@ func (s *sheetSession) effectiveFormat() syntax.FormatID {
 		return syntax.FormatIn
 	}
 	return s.format
+}
+
+func (s *sheetSession) conflictNoticeID() string {
+	return fmt.Sprintf("watch.conflict.%d", s.key)
 }

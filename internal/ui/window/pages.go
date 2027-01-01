@@ -123,6 +123,7 @@ func (a *AppState) openEngine(session *sheetSession) (*engine.Engine, error) {
 			snap = loaded
 			a.notebook.saver.Loaded(session.key, loaded)
 			session.handed = loaded
+			a.setDiskBase(session.key, loaded)
 		}
 	}
 	if snap == nil {

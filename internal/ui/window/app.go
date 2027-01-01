@@ -232,6 +232,9 @@ func (a *AppState) start() error {
 	if a.updater != nil {
 		a.updater.Start()
 	}
+	if err := a.StartWatcher(); err != nil {
+		log.Printf("starting notebook watcher: %v", err)
+	}
 	sysshell.OnSecondInstance(func([]string, string) {
 		if !a.closing.Load() {
 			if err := a.showMain(); err != nil {

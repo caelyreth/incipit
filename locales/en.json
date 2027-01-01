@@ -3843,5 +3843,9 @@
   "couldntUpgradeSheet": "Couldn’t upgrade sheet",
   "exportLossyBadge": "Lossy",
   "exportLossyHint": "{count, plural, one {# Incipit-only feature will be simplified or omitted in Markdown.} other {# Incipit-only features will be simplified or omitted in Markdown.}}",
-  "exportLossySummary": "{count, plural, one {# Incipit-only feature simplified in Markdown ({kinds}).} other {# Incipit-only features simplified in Markdown ({kinds}).}}"
+  "exportLossySummary": "{count, plural, one {# Incipit-only feature simplified in Markdown ({kinds}).} other {# Incipit-only features simplified in Markdown ({kinds}).}}",
+  "externalConflictTitle": "File changed on disk",
+  "externalConflictDescription": "“{title}” was modified outside Incipit while you had unsaved changes.",
+  "externalConflictReload": "Reload",
+  "externalConflictKeepMine": "Keep Mine"
 }

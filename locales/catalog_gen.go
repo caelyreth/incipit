@@ -12,7 +12,7 @@ import (
 var catalogLanguages = []string{"en", "ja", "zh-Hans", "zh-Hant"}
 
 func init() {
-	i18n.RegisterCatalog("locales", "en", catalogLanguages, 1036)
+	i18n.RegisterCatalog("locales", "en", catalogLanguages, 1040)
 }
 
 // Languages returns the catalog's supported languages in priority order.
@@ -897,6 +897,9 @@ var msgTblCommandUpgradeToIn = [4]string{"Upgrade to Incipit (.in)", "Incipit形
 var msgTblUpgradedToIncipit = [4]string{"Upgraded to Incipit (.in)", "Incipit形式 (.in) にアップグレードしました", "已升级为 Incipit (.in)", "已升級為 Incipit (.in)"}
 var msgTblCouldntUpgradeSheet = [4]string{"Couldn’t upgrade sheet", "シートをアップグレードできませんでした", "无法升级文稿", "無法升級文稿"}
 var msgTblExportLossyBadge = [4]string{"Lossy", "変換あり", "有降级", "有降級"}
+var msgTblExternalConflictTitle = [4]string{"File changed on disk", "ディスク上のファイルが変更されました", "磁盘上的文件已更改", "磁碟上的檔案已變更"}
+var msgTblExternalConflictReload = [4]string{"Reload", "再読み込み", "重新加载", "重新載入"}
+var msgTblExternalConflictKeepMine = [4]string{"Keep Mine", "自分の変更を維持", "保留我的更改", "保留我的變更"}
 
 // Untitled returns "Untitled".
 // A sheet's title while it has no heading.
@@ -15132,6 +15135,68 @@ func (msgs Messages) ExportLossySummary(count int, kinds string) string {
 	return _b.String()
 }
 
+// ExternalConflictTitle returns "File changed on disk".
+func ExternalConflictTitle() string { return In(i18n.Locale()).ExternalConflictTitle() }
+func (msgs Messages) ExternalConflictTitle() string {
+	return catalogStatic(msgs.locale, &msgTblExternalConflictTitle)
+}
+func ExternalConflictTitleText() i18n.Text {
+	return i18n.Dynamic(func(_loc string) string { return In(_loc).ExternalConflictTitle() })
+}
+
+// ExternalConflictDescription returns "“{title}” was modified outside Incipit while you had unsaved changes.".
+func ExternalConflictDescription(title string) string {
+	return In(i18n.Locale()).ExternalConflictDescription(title)
+}
+func ExternalConflictDescriptionText(title string) i18n.Text {
+	return i18n.Dynamic(func(_loc string) string { return In(_loc).ExternalConflictDescription(title) })
+}
+func (msgs Messages) ExternalConflictDescription(title string) string {
+	_pseudo := i18n.IsPseudo(msgs.locale)
+	_idx := i18n.ResolveIndex(msgs.locale, catalogLanguages)
+	var _b strings.Builder
+	switch _idx {
+	default:
+		_b.WriteString("“")
+		_b.WriteString(title)
+		_b.WriteString("” was modified outside Incipit while you had unsaved changes.")
+	case 1:
+		_b.WriteString("未保存の変更がある状態で「")
+		_b.WriteString(title)
+		_b.WriteString("」が外部から更新されました。")
+	case 2:
+		_b.WriteString("你有未保存的更改时，“")
+		_b.WriteString(title)
+		_b.WriteString("”已被外部程序修改。")
+	case 3:
+		_b.WriteString("你有未儲存的變更時，「")
+		_b.WriteString(title)
+		_b.WriteString("」已被外部程式修改。")
+	}
+	if _pseudo {
+		return i18n.Pseudo(msgs.locale, _b.String())
+	}
+	return _b.String()
+}
+
+// ExternalConflictReload returns "Reload".
+func ExternalConflictReload() string { return In(i18n.Locale()).ExternalConflictReload() }
+func (msgs Messages) ExternalConflictReload() string {
+	return catalogStatic(msgs.locale, &msgTblExternalConflictReload)
+}
+func ExternalConflictReloadText() i18n.Text {
+	return i18n.Dynamic(func(_loc string) string { return In(_loc).ExternalConflictReload() })
+}
+
+// ExternalConflictKeepMine returns "Keep Mine".
+func ExternalConflictKeepMine() string { return In(i18n.Locale()).ExternalConflictKeepMine() }
+func (msgs Messages) ExternalConflictKeepMine() string {
+	return catalogStatic(msgs.locale, &msgTblExternalConflictKeepMine)
+}
+func ExternalConflictKeepMineText() i18n.Text {
+	return i18n.Dynamic(func(_loc string) string { return In(_loc).ExternalConflictKeepMine() })
+}
+
 var staticKeyTables = map[string]*[4]string{
 	"untitled":                               &msgTblUntitled,
 	"notebook":                               &msgTblNotebook,
@@ -15999,6 +16064,9 @@ var staticKeyTables = map[string]*[4]string{
 	"upgradedToIncipit":                          &msgTblUpgradedToIncipit,
 	"couldntUpgradeSheet":                        &msgTblCouldntUpgradeSheet,
 	"exportLossyBadge":                           &msgTblExportLossyBadge,
+	"externalConflictTitle":                      &msgTblExternalConflictTitle,
+	"externalConflictReload":                     &msgTblExternalConflictReload,
+	"externalConflictKeepMine":                   &msgTblExternalConflictKeepMine,
 }
 
 var messageArgsTable = map[string][]string{
@@ -16172,6 +16240,7 @@ var messageArgsTable = map[string][]string{
 	"unsavedOnQuitMessage":          {"reason"},
 	"exportLossyHint":               {"count"},
 	"exportLossySummary":            {"count", "kinds"},
+	"externalConflictDescription":   {"title"},
 }
 
 // Has reports whether key exists in the compiled catalog.
@@ -19264,6 +19333,25 @@ func FormatWith(locale, key string, resolve func(arg string) string) (string, bo
 			_b.WriteString(" 項 Incipit 專屬特性（")
 			_b.WriteString(resolve("kinds"))
 			_b.WriteString("）。")
+		}
+	case "externalConflictDescription":
+		switch _idx {
+		default:
+			_b.WriteString("“")
+			_b.WriteString(resolve("title"))
+			_b.WriteString("” was modified outside Incipit while you had unsaved changes.")
+		case 1:
+			_b.WriteString("未保存の変更がある状態で「")
+			_b.WriteString(resolve("title"))
+			_b.WriteString("」が外部から更新されました。")
+		case 2:
+			_b.WriteString("你有未保存的更改时，“")
+			_b.WriteString(resolve("title"))
+			_b.WriteString("”已被外部程序修改。")
+		case 3:
+			_b.WriteString("你有未儲存的變更時，「")
+			_b.WriteString(resolve("title"))
+			_b.WriteString("」已被外部程式修改。")
 		}
 	default:
 		return "", false

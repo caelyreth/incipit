@@ -107,11 +107,15 @@ type AppState struct {
 	// saves.
 	sessions map[workspace.PageID]*sheetSession
 	// openEngines indexes live engines by PageKey under enginesMu so background
-	// Saver.OnCompacted callbacks swap provenance safely with zero data races.
+	// Saver.OnCompacted callbacks swap provenance and update diskBase safely
+	// with zero data races.
 	enginesMu   sync.Mutex
 	openEngines map[storage.PageKey]*engine.Engine
+	diskBase    map[storage.PageKey]*doc.Snapshot
 	// notebook keeps the pages on disk; nil holds them in memory alone.
 	notebook *notebook
+	// watcher observes external plain-file edits in the notebook directory.
+	watcher *notebookWatcher
 	// opening marks an editor opened since the last frame drawn whole
 	// (markOpening).
 	opening bool
@@ -788,7 +792,34 @@ func (a *AppState) unregisterEngine(key storage.PageKey) {
 	}
 	a.enginesMu.Lock()
 	delete(a.openEngines, key)
+	delete(a.diskBase, key)
 	a.enginesMu.Unlock()
+}
+
+func (a *AppState) setDiskBase(key storage.PageKey, snap *doc.Snapshot) {
+	if a == nil {
+		return
+	}
+	a.enginesMu.Lock()
+	if snap == nil {
+		delete(a.diskBase, key)
+	} else {
+		if a.diskBase == nil {
+			a.diskBase = map[storage.PageKey]*doc.Snapshot{}
+		}
+		a.diskBase[key] = snap
+	}
+	a.enginesMu.Unlock()
+}
+
+func (a *AppState) diskBaseFor(key storage.PageKey) *doc.Snapshot {
+	if a == nil {
+		return nil
+	}
+	a.enginesMu.Lock()
+	snap := a.diskBase[key]
+	a.enginesMu.Unlock()
+	return snap
 }
 
 func (a *AppState) engineForKey(key storage.PageKey) *engine.Engine {

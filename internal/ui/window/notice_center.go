@@ -60,6 +60,9 @@ type Notice struct {
 	// Action labels a button that runs OnAction and closes the notice.
 	Action   string
 	OnAction func()
+	// SecondaryAction labels an optional second button beside Action.
+	SecondaryAction   string
+	OnSecondaryAction func()
 }
 
 // id is the notice's ID, its Title when it has none.

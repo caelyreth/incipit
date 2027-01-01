@@ -186,24 +186,42 @@ func noticeToastCard(
 			if shown.Description != "" {
 				components.Label(c, shown.Description, theme.RowNote, semantic.Text.Muted)
 			}
-			if shown.Action == "" {
+			if shown.Action == "" && shown.SecondaryAction == "" {
 				return
 			}
-			ui.Row(c).Pad(ui.EdgeTRBL(theme.Space06.DIPs(scale), 0, 0, 0)).Body(func() {
-				components.Button{
-					Key:     "action",
-					Label:   shown.Action,
-					Style:   components.FilledButton,
-					Size:    components.CompactButton,
-					Animate: animate,
-					Action: func() {
-						if shown.OnAction != nil {
-							shown.OnAction()
-						}
-						n.closeNow(entry.id, animate, time.Unix(0, 0).Add(c.Now()))
-						n.bump()
-					},
-				}.View(c, semantic)
+			ui.Row(c).Gap(theme.Space08.DIPs(scale)).Pad(ui.EdgeTRBL(theme.Space06.DIPs(scale), 0, 0, 0)).Body(func() {
+				if shown.Action != "" {
+					components.Button{
+						Key:     "action",
+						Label:   shown.Action,
+						Style:   components.FilledButton,
+						Size:    components.CompactButton,
+						Animate: animate,
+						Action: func() {
+							if shown.OnAction != nil {
+								shown.OnAction()
+							}
+							n.closeNow(entry.id, animate, time.Unix(0, 0).Add(c.Now()))
+							n.bump()
+						},
+					}.View(c, semantic)
+				}
+				if shown.SecondaryAction != "" {
+					components.Button{
+						Key:     "secondary-action",
+						Label:   shown.SecondaryAction,
+						Style:   components.SubtleButton,
+						Size:    components.CompactButton,
+						Animate: animate,
+						Action: func() {
+							if shown.OnSecondaryAction != nil {
+								shown.OnSecondaryAction()
+							}
+							n.closeNow(entry.id, animate, time.Unix(0, 0).Add(c.Now()))
+							n.bump()
+						},
+					}.View(c, semantic)
+				}
 			})
 		})
 		components.IconButton{

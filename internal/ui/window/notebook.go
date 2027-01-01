@@ -55,6 +55,7 @@ func (a *AppState) openNotebook(store *storage.Store) ([]workspace.Session, work
 		if compacted == nil {
 			return
 		}
+		a.setDiskBase(key, compacted)
 		if eng := a.engineForKey(key); eng != nil {
 			eng.SwapProvenance(compacted)
 		}
@@ -119,6 +120,9 @@ func (a *AppState) save() {
 }
 
 func (a *AppState) savePage(session *sheetSession) {
+	if session.conflicted {
+		return
+	}
 	// A page whose editor holds a snapshot not yet handed over saves its
 	// content with its record.
 	if session.engine != nil {
@@ -337,6 +341,7 @@ func (a *AppState) Close() error {
 	if a == nil {
 		return nil
 	}
+	a.stopWatcher()
 	// The index reads from the store: it stops first, and catches up on
 	// what it missed at the next launch.
 	a.closeFinder()

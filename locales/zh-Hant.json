@@ -1035,5 +1035,9 @@
   "couldntUpgradeSheet": "無法升級文稿",
   "exportLossyBadge": "有降級",
   "exportLossyHint": "{count, plural, other {# 項 Incipit 專屬特性將在匯出為 Markdown 時簡化或省略。}}",
-  "exportLossySummary": "{count, plural, other {匯出為 Markdown 時將簡化 # 項 Incipit 專屬特性（{kinds}）。}}"
+  "exportLossySummary": "{count, plural, other {匯出為 Markdown 時將簡化 # 項 Incipit 專屬特性（{kinds}）。}}",
+  "externalConflictTitle": "磁碟上的檔案已變更",
+  "externalConflictDescription": "你有未儲存的變更時，「{title}」已被外部程式修改。",
+  "externalConflictReload": "重新載入",
+  "externalConflictKeepMine": "保留我的變更"
 }

@@ -1035,5 +1035,9 @@
   "couldntUpgradeSheet": "シートをアップグレードできませんでした",
   "exportLossyBadge": "変換あり",
   "exportLossyHint": "{count, plural, other {Incipit独自の機能#件がMarkdown書き出し時に簡略化または省略されます。}}",
-  "exportLossySummary": "{count, plural, other {Markdown書き出しでIncipit独自機能#件が簡略化されます（{kinds}）。}}"
+  "exportLossySummary": "{count, plural, other {Markdown書き出しでIncipit独自機能#件が簡略化されます（{kinds}）。}}",
+  "externalConflictTitle": "ディスク上のファイルが変更されました",
+  "externalConflictDescription": "未保存の変更がある状態で「{title}」が外部から更新されました。",
+  "externalConflictReload": "再読み込み",
+  "externalConflictKeepMine": "自分の変更を維持"
 }
