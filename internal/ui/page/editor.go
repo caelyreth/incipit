@@ -388,10 +388,6 @@ func (ed *Editor) resolve(in vocab.VisualMove, viewport float32) (vocab.VisualMo
 			in.Target = h.Stop
 		}
 	}
-	if from, ok := pl.lookup(head); ok {
-		to, ok := pl.lookup(in.Target)
-		in.AtSurfaceEdge = !ok || to.surface != from.surface
-	}
 	return in, true
 }
 

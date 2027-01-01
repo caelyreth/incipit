@@ -1,4 +1,6 @@
-package vocab
+// Package rewritelib provides minimal line-diff and styled-rune rewrite
+// helpers shared by character/script rewrite policies (typography, cjk).
+package rewritelib
 
 import (
 	"fmt"
@@ -7,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/caelyreth/incipit/internal/editor/doc"
+	"github.com/caelyreth/incipit/internal/editor/vocab"
 )
 
 // TextChange replaces [From, To) with Items, in the byte positions of the
@@ -43,9 +46,6 @@ func itemsLen(items []doc.Item) int {
 	return n
 }
 
-// commonItemEnds is how many bytes before and after share at their start
-// and, past that, at their end, cell by cell: a rune with its marks, or an
-// inline node.
 func commonItemEnds(before, after []doc.Item, aLen, bLen int) (aPre, bPre, aSuf, bSuf int) {
 	ai, ao, bi, bo := 0, 0, 0, 0
 	for {
@@ -72,7 +72,6 @@ func commonItemEnds(before, after []doc.Item, aLen, bLen int) (aPre, bPre, aSuf,
 	return aPre, bPre, aSuf, bSuf
 }
 
-// nextCell is the cell at byte off of item i, and where the next starts.
 func nextCell(items []doc.Item, i, off int) (diffCell, int, int, bool) {
 	for i < len(items) {
 		it := items[i]
@@ -88,8 +87,6 @@ func nextCell(items []doc.Item, i, off int) (diffCell, int, int, bool) {
 	return diffCell{}, i, off, false
 }
 
-// lastCell is the cell ending at byte end of item i, -1 for the item's
-// end, and where the one before it ends.
 func lastCell(items []doc.Item, i, end int) (diffCell, int, int, bool) {
 	for i >= 0 {
 		it := items[i]
@@ -108,8 +105,6 @@ func lastCell(items []doc.Item, i, end int) (diffCell, int, int, bool) {
 	return diffCell{}, i, end, false
 }
 
-// diffCellsIn are the cells of items' bytes [from, to), at their offsets
-// in items, and to.
 func diffCellsIn(items []doc.Item, from, to int) ([]diffCell, int) {
 	var out []diffCell
 	at := 0
@@ -136,8 +131,6 @@ func diffCellsIn(items []doc.Item, from, to int) ([]diffCell, int) {
 	return out, to
 }
 
-// diffCell is one comparable position: a rune with its marks, or an
-// inline node.
 type diffCell struct {
 	r     rune
 	node  *doc.Node
@@ -153,9 +146,6 @@ func sameCell(a, b diffCell) bool {
 	return a.r == b.r && a.marks == b.marks
 }
 
-// myersMatches finds a shortest edit script's equal pairs. It gives up on
-// a very large middle, for which one localized replacement is both cheaper
-// and visually sufficient.
 func myersMatches(a, b []diffCell) [][2]int {
 	n, m := len(a), len(b)
 	if n == 0 && m == 0 {
@@ -319,39 +309,17 @@ func (rs Runes) Items() []doc.Item {
 	return out
 }
 
-// LineAround is the line of text holding [from, to): from the line break
-// before from to the one at or after to.
-func LineAround(text string, from, to int) (int, int) {
-	from, to = max(0, min(from, len(text))), max(0, min(max(from, to), len(text)))
-	for from > 0 && text[from-1] != '\n' {
-		from--
-	}
-	for to < len(text) && text[to] != '\n' {
-		to++
-	}
-	return from, to
-}
-
 // RefineLines rewrites the text of in's lines holding [from, to), the
-// text an edit wrote, through fn, one stretch at a time: a stretch is text
-// between line breaks, inline nodes and text s keeps as typed under a
-// literal mark (inline code), at slot offset at; text under a literal
-// mark, or in a spared span (another policy's syntax), is not rewritten.
-// It returns the
-// minimal edits of slot that turn each stretch into fn's result, but only
-// those the written text caused: a change fn would have made of the
-// stretch without it, as of a "---" standing on the line already, was
-// there before the edit and stays as it stands. The edits run last first,
-// so each applies to offsets the ones before it left alone.
-func RefineLines(s *doc.Schema, slot doc.SlotRef, in *doc.Inline, from, to int, spared []Span, fn func(stretch Runes, at int) (Runes, bool)) []Edit {
+// text an edit wrote, through fn, one stretch at a time.
+func RefineLines(s *doc.Schema, slot doc.SlotRef, in *doc.Inline, from, to int, spared []vocab.Span, fn func(stretch Runes, at int) (Runes, bool)) []vocab.Edit {
 	return EditsOfChanges(slot, RefineChanges(s, slot, in, from, to, spared, fn))
 }
 
 // RefineChanges computes the forward-order minimal TextChanges that RefineLines
 // applies to slot.
-func RefineChanges(s *doc.Schema, slot doc.SlotRef, in *doc.Inline, from, to int, spared []Span, fn func(stretch Runes, at int) (Runes, bool)) []TextChange {
+func RefineChanges(s *doc.Schema, slot doc.SlotRef, in *doc.Inline, from, to int, spared []vocab.Span, fn func(stretch Runes, at int) (Runes, bool)) []TextChange {
 	written, writtenTo := from, to
-	from, to = LineAround(in.Flat(), from, to)
+	from, to = vocab.LineAround(in.Flat(), from, to)
 	var changes []TextChange
 	var stretch Runes
 	var offsets []int
@@ -365,8 +333,6 @@ func RefineChanges(s *doc.Schema, slot doc.SlotRef, in *doc.Inline, from, to int
 		if !changed {
 			return
 		}
-		// The stretch as it stood before the text was written, and what fn
-		// made of it, in the stretch's offsets now.
 		var before Runes
 		for i, r := range stretch {
 			if offsets[i] < written || offsets[i] >= writtenTo {
@@ -406,7 +372,7 @@ func RefineChanges(s *doc.Schema, slot doc.SlotRef, in *doc.Inline, from, to int
 			if abs < from || abs >= to {
 				continue
 			}
-			if slices.ContainsFunc(spared, func(sp Span) bool { return sp.From <= abs && abs < sp.To }) {
+			if slices.ContainsFunc(spared, func(sp vocab.Span) bool { return sp.From <= abs && abs < sp.To }) {
 				flush()
 				continue
 			}
@@ -430,19 +396,16 @@ func RefineChanges(s *doc.Schema, slot doc.SlotRef, in *doc.Inline, from, to int
 }
 
 // EditsOfChanges turns forward-order TextChanges into reverse-order Edits for slot.
-func EditsOfChanges(slot doc.SlotRef, changes []TextChange) []Edit {
-	edits := make([]Edit, 0, len(changes))
+func EditsOfChanges(slot doc.SlotRef, changes []TextChange) []vocab.Edit {
+	edits := make([]vocab.Edit, 0, len(changes))
 	for i := len(changes) - 1; i >= 0; i-- {
 		c := changes[i]
-		edits = append(edits, Ops(doc.EditText{At: slot, From: c.From, To: c.To, Items: c.Items}))
+		edits = append(edits, vocab.Ops(doc.EditText{At: slot, From: c.From, To: c.To, Items: c.Items}))
 	}
 	return edits
 }
 
 // MapOffsetThroughChanges maps a slot byte offset across forward-order changes.
-// When keepBeforeAt is true, an insertion or replacement starting right at offset
-// stays ahead of the mapped offset so an active typing caret is not pulled past
-// auto-inserted spacing or delimiters.
 func MapOffsetThroughChanges(offset int, changes []TextChange, keepBeforeAt bool) int {
 	delta := 0
 	for _, c := range changes {
@@ -466,8 +429,6 @@ func MapOffsetThroughChanges(offset int, changes []TextChange, keepBeforeAt bool
 	return offset + delta
 }
 
-// changeKey tells one change from another: where it stands and what it
-// writes.
 func changeKey(c TextChange) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%d:%d:", c.From, c.To)

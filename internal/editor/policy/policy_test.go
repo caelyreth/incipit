@@ -23,10 +23,9 @@ var testCore = Define(CoreID, func(p *P) {
 
 type paren struct{ open, close vocab.Span }
 
-func (p paren) Sides() (vocab.Edge, vocab.Edge)                { return edge(p.open), edge(p.close) }
-func (p paren) EditSide(vocab.Side, vocab.Spelling) vocab.Edit { return nil }
-func (p paren) Exit() doc.Caret                                { return doc.CaretAt(doc.At(p.close.Slot, p.close.To)) }
-func (p paren) Entry() doc.Caret                               { return doc.CaretAt(doc.At(p.close.Slot, p.close.From)) }
+func (p paren) Sides() (vocab.Edge, vocab.Edge) { return edge(p.open), edge(p.close) }
+func (p paren) Exit() doc.Caret                 { return doc.CaretAt(doc.At(p.close.Slot, p.close.To)) }
+func (p paren) Entry() doc.Caret                { return doc.CaretAt(doc.At(p.close.Slot, p.close.From)) }
 
 func edge(s vocab.Span) vocab.Edge {
 	return vocab.Edge{From: doc.CaretAt(doc.At(s.Slot, s.From)), To: doc.CaretAt(doc.At(s.Slot, s.To))}
@@ -70,7 +69,7 @@ func (s parenScanner) Step(st string, t Token, emit func(Fact)) string {
 var parenSteps int
 
 var testPairs = Define("pairs", func(p *P) {
-	kind := Facts[paren](p, "paren", Provides(func(at At[paren]) paren { return at.Data }, vocab.RolePair, vocab.RoleLeavable))
+	kind := Facts[paren](p, "paren", Provides(func(at At[paren]) paren { return at.Data }, vocab.RoleLeavable))
 	Scan[string](p, parenScanner{kind: kind}, []FactID{kind.Kind()})
 	On(p, "leave", Intent[vocab.Leave](), Role[vocab.Leavable](vocab.RoleLeavable).Inside(), func(_ *Ctx, _ vocab.Leave, at At[vocab.Leavable]) Result {
 		return Select(doc.Collapsed(at.Data.Exit()))
@@ -83,7 +82,7 @@ var testPairs = Define("pairs", func(p *P) {
 
 // testParen declares the paren fact kind in a policy of its own.
 func testParen(p *P) *FactKind[paren] {
-	kind := Facts[paren](p, "paren", Provides(func(at At[paren]) paren { return at.Data }, vocab.RolePair))
+	kind := Facts[paren](p, "paren", Provides(func(at At[paren]) paren { return at.Data }, vocab.RoleLeavable))
 	Scan[string](p, parenScanner{kind: kind}, []FactID{kind.Kind()})
 	return kind
 }
@@ -179,7 +178,7 @@ func TestCompileChecks(t *testing.T) {
 		On(p, "x", Typed(")"), testParen(p).AtStart(), swallowAll)
 	})
 	ends := Define("ends", func(p *P) {
-		On(p, "y", Typed(")"), Role[vocab.Pair](vocab.RolePair).AtEnd(), swallowAll)
+		On(p, "y", Typed(")"), Role[vocab.Leavable](vocab.RoleLeavable).AtEnd(), swallowAll)
 	})
 	if _, err := Compile(Manifest{Enabled: []*Policy{testCore, starts, ends}}, nil); err != nil {
 		t.Fatalf("disjoint places reported: %v", err)

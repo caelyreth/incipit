@@ -17,15 +17,17 @@ const module = "github.com/caelyreth/incipit/"
 // framework and the engine read kinds through vocab.Profile. The renderer
 // and the app are outside and use the engine API.
 var allowed = map[string][]string{
-	"internal/editor/doc":     {},
-	"internal/editor/vocab":   {"internal/editor/doc", "internal/text/wordseg"},
-	"internal/editor/profile": {"internal/editor/doc", "internal/editor/vocab"},
-	"internal/editor/policy":  {"internal/editor/doc", "internal/editor/vocab"},
-	"internal/editor/present": {"internal/editor/doc", "internal/editor/vocab", "internal/editor/policy"},
-	"internal/editor/store":   {"internal/editor/doc", "internal/editor/vocab"},
-	"internal/editor/engine":  {"internal/editor/doc", "internal/editor/vocab", "internal/editor/policy", "internal/editor/present"},
-	"policies":                {"internal/editor/doc", "internal/editor/vocab", "internal/editor/policy", "internal/text/query"},
-	"profiled":                {"internal/editor/doc", "internal/editor/vocab", "internal/editor/policy", "internal/editor/profile", "internal/text/query"},
+	"internal/editor/doc":        {},
+	"internal/editor/vocab":      {"internal/editor/doc", "internal/text/wordseg"},
+	"internal/editor/rewritelib": {"internal/editor/doc", "internal/editor/vocab"},
+	"internal/editor/offers":     {"internal/editor/vocab"},
+	"internal/editor/profile":    {"internal/editor/doc", "internal/editor/vocab", "internal/editor/offers"},
+	"internal/editor/policy":     {"internal/editor/doc", "internal/editor/vocab"},
+	"internal/editor/present":    {"internal/editor/doc", "internal/editor/vocab", "internal/editor/policy"},
+	"internal/editor/store":      {"internal/editor/doc", "internal/editor/vocab"},
+	"internal/editor/engine":     {"internal/editor/doc", "internal/editor/vocab", "internal/editor/policy", "internal/editor/present"},
+	"policies":                   {"internal/editor/doc", "internal/editor/vocab", "internal/editor/policy", "internal/editor/rewritelib", "internal/editor/offers", "internal/text/query"},
+	"profiled":                   {"internal/editor/doc", "internal/editor/vocab", "internal/editor/policy", "internal/editor/profile", "internal/editor/offers", "internal/text/query"},
 }
 
 // profiled are the policies whose behaviour is about the profile's kinds.

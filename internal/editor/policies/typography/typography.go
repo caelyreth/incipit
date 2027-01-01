@@ -13,6 +13,7 @@ import (
 
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/policy"
+	"github.com/caelyreth/incipit/internal/editor/rewritelib"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 )
 
@@ -77,12 +78,12 @@ func rewrite(c *policy.Ctx, site policy.Site, opts options) policy.Result {
 	if from, to := vocab.LineAround(flat, site.From, site.To); from >= to {
 		return policy.Swallow
 	}
-	return policy.Do(vocab.RefineLines(c.Doc().Schema(), site.Slot, in, site.From, site.To, site.Spared, func(stretch vocab.Runes, at int) (vocab.Runes, bool) {
+	return policy.Do(rewritelib.RefineLines(c.Doc().Schema(), site.Slot, in, site.From, site.To, site.Spared, func(stretch rewritelib.Runes, at int) (rewritelib.Runes, bool) {
 		return rewriteCells(stretch, opts)
 	})...)
 }
 
-func rewriteCells(cells vocab.Runes, opts options) (vocab.Runes, bool) {
+func rewriteCells(cells rewritelib.Runes, opts options) (rewritelib.Runes, bool) {
 	cells = slices.Clone(cells)
 	before := cells.Text()
 	if opts.symbols {
@@ -101,8 +102,8 @@ func rewriteCells(cells vocab.Runes, opts options) (vocab.Runes, bool) {
 // symbols replaces each three periods with an ellipsis and two hyphens
 // with an em dash. The trailing "—-" rule makes a third hyphen typed
 // after the rewrite's second land at the same em dash.
-func symbols(cells vocab.Runes) vocab.Runes {
-	out := make(vocab.Runes, 0, len(cells))
+func symbols(cells rewritelib.Runes) rewritelib.Runes {
+	out := make(rewritelib.Runes, 0, len(cells))
 	for i := 0; i < len(cells); {
 		n, replacement := 0, rune(0)
 		switch {
@@ -120,14 +121,14 @@ func symbols(cells vocab.Runes) vocab.Runes {
 			i++
 			continue
 		}
-		out = append(out, vocab.StyledRune{R: replacement, Marks: cells[i].Marks})
+		out = append(out, rewritelib.StyledRune{R: replacement, Marks: cells[i].Marks})
 		i += n
 	}
 	return out
 }
 
 // apostrophes curls a straight apostrophe between letters or digits.
-func apostrophes(cells vocab.Runes) {
+func apostrophes(cells rewritelib.Runes) {
 	for i, cell := range cells {
 		if cell.R != '\'' || i == 0 || i+1 >= len(cells) {
 			continue
@@ -140,7 +141,7 @@ func apostrophes(cells vocab.Runes) {
 
 // punctuationInsideQuotes moves a terminal period or comma typed right
 // after a closing quote to before it.
-func punctuationInsideQuotes(cells vocab.Runes) {
+func punctuationInsideQuotes(cells rewritelib.Runes) {
 	for i := 0; i+1 < len(cells); i++ {
 		if cells[i].R != '"' && cells[i].R != '”' {
 			continue
@@ -166,8 +167,8 @@ func isOpener(r rune) bool {
 // spacePunctuation supplies one space after a comma, semicolon or colon when a
 // Latin letter follows immediately. Explicit spaces before punctuation, decimals,
 // times, CJK punctuation boundaries, and URL syntax are left intact.
-func spacePunctuation(cells vocab.Runes) vocab.Runes {
-	out := make(vocab.Runes, 0, len(cells)+4)
+func spacePunctuation(cells rewritelib.Runes) rewritelib.Runes {
+	out := make(rewritelib.Runes, 0, len(cells)+4)
 	for i, cell := range cells {
 		out = append(out, cell)
 		if cell.R != ',' && cell.R != ';' && cell.R != ':' {
@@ -180,7 +181,7 @@ func spacePunctuation(cells vocab.Runes) vocab.Runes {
 			continue
 		}
 		if isLatinLetter(cells[i+1].R) {
-			out = append(out, vocab.StyledRune{R: ' ', Marks: vocab.CommonMarks(cell.Marks, cells[i+1].Marks)})
+			out = append(out, rewritelib.StyledRune{R: ' ', Marks: vocab.CommonMarks(cell.Marks, cells[i+1].Marks)})
 		}
 	}
 	return out

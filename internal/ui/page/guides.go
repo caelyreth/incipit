@@ -8,6 +8,7 @@ import (
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/policy"
 	"github.com/caelyreth/incipit/internal/editor/present"
+	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 	"github.com/caelyreth/incipit/internal/ui/components"
 	"github.com/caelyreth/incipit/internal/ui/theme"
@@ -108,7 +109,7 @@ func (el *Element) stepGuides(pl *pageLayout, show bool) {
 				var r text.Rect
 				r, _, _, ok = el.guideSpot(pl, g.At)
 				if ok {
-					cur := pc.unit.pres.Context.Indent
+					cur := profile.ContainerOf(pc.unit.pres.Context).Indent
 					next := max(cur+g.Shift, 0)
 					dx := listIndent(next, el.Editor.metrics) - listIndent(cur, el.Editor.metrics)
 					to = text.Rect{X: pc.unit.x + min(dx, 0), Y: r.Y, W: r.W, H: r.H}

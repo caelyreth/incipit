@@ -17,12 +17,8 @@ import (
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 )
 
-// Context is a unit's container context, as the profile tells it.
+// Context is a unit's opaque comparable container context, as the profile tells it.
 type Context = vocab.Container
-
-// Marker is a list item's marker, as the profile spells it (§10), and the
-// item.
-type Marker = vocab.ItemMarker
 
 // ItemKind is a flow item's kind.
 type ItemKind uint8
@@ -193,7 +189,7 @@ type UnitRef struct {
 
 type unitKey struct {
 	node    *doc.Node
-	context contextKey
+	context Context
 	gap     doc.Pos
 	gapped  bool
 	gaps    [2]bool
@@ -205,21 +201,6 @@ type unitKey struct {
 	held bool
 	// facts is what the facts of the unit's text depend on besides it.
 	facts string
-}
-
-// contextKey is a container context as a key: its marker by value.
-type contextKey struct {
-	quotes, depth, indent int
-	marked                bool
-	marker                vocab.ItemMarker
-}
-
-func contextKeyOf(c Context) contextKey {
-	k := contextKey{quotes: c.Quotes, depth: c.Depth, indent: c.Indent}
-	if c.Marker != nil {
-		k.marked, k.marker = true, *c.Marker
-	}
-	return k
 }
 
 // Presenter memoises presentations. It is per view.
@@ -345,7 +326,7 @@ func (pr *Presenter) unitsOf(r doc.Reader) *unitList {
 			}
 		}
 	}
-	walk(r.Root(), Context{})
+	walk(r.Root(), nil)
 	index := make(map[doc.ID]int, len(out))
 	for i, u := range out {
 		index[u.ID] = i
@@ -499,7 +480,7 @@ func samePos(a, b *doc.Pos) bool { return a == b || a != nil && b != nil && *a =
 
 // keyOf is a unit's key apart from the view's selection.
 func (pr *Presenter) keyOf(prog *policy.Program, u UnitRef, n *doc.Node) unitKey {
-	key := unitKey{node: n, context: contextKeyOf(u.Context), program: prog.Version()}
+	key := unitKey{node: n, context: u.Context, program: prog.Version()}
 	if u.Gap != nil {
 		key.gap, key.gapped, key.gaps = *u.Gap, true, u.Gaps
 	}
@@ -540,9 +521,6 @@ func (pr *Presenter) present(prog *policy.Program, store *policy.Store, r doc.Re
 	pr.mu.Unlock()
 	return p
 }
-
-// Marker is the unit's marker, or nil.
-func (u UnitRef) Marker() *Marker { return u.Context.Marker }
 
 // within: id is n or a descendant in n's own slots (for an object unit such
 // as a table, any descendant inside it; otherwise only inline nodes in n's

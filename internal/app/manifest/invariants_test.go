@@ -12,6 +12,7 @@ import (
 
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/engine"
+	"github.com/caelyreth/incipit/internal/editor/offers"
 	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/editor/store"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
@@ -180,7 +181,7 @@ func runTrace(t *testing.T, seed uint64, length int) {
 }
 
 // allSurfaces is every surface offers are drawn on.
-const allSurfaces = vocab.SurfaceTools | vocab.SurfaceDock | vocab.SurfaceMenu | vocab.SurfaceMenuBar
+const allSurfaces = offers.SurfaceTools | offers.SurfaceDock | offers.SurfaceMenu | offers.SurfaceMenuBar
 
 // runTraceFrom runs length intents drawn by draw on start, checking the
 // invariants after each: no rule breaks (engine.ErrFault), in what is done

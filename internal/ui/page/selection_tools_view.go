@@ -3,7 +3,7 @@ package page
 import (
 	"time"
 
-	"github.com/caelyreth/incipit/internal/editor/vocab"
+	"github.com/caelyreth/incipit/internal/editor/offers"
 	"github.com/caelyreth/incipit/internal/ui/components"
 	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/caelyreth/incipit/locales"
@@ -55,7 +55,7 @@ func (el *Element) selectionToolsView(c *ui.Ctx, pl *pageLayout, focused bool) {
 	}
 	cache := ui.Use[toolsViewCache](c)
 	if ok {
-		cache.r, cache.groups, cache.valid = r, el.Tools(vocab.SurfaceTools), true
+		cache.r, cache.groups, cache.valid = r, el.Tools(offers.SurfaceTools), true
 	}
 	if !cache.valid {
 		return

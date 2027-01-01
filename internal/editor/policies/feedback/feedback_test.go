@@ -131,7 +131,7 @@ func TestHistoryPulsesPlayBothWays(t *testing.T) {
 	}
 	var painted vocab.Direction
 	for _, h := range p.e.Decorations(1).Paints {
-		if h.Group == vocab.GroupPulse {
+		if h.Group == feedback.GroupPulse {
 			painted = h.Direction
 		}
 	}

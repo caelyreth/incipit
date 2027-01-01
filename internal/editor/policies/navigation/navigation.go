@@ -18,6 +18,14 @@ import (
 // ID is the policy's id.
 const ID = "navigation"
 
+var intentMatch = vocab.NewIntentKind("MatchPair")
+
+// MatchPair goes to the other inner end of the innermost pair or mark
+// around the caret.
+type MatchPair struct{}
+
+func (MatchPair) Kind() vocab.IntentKind { return intentMatch }
+
 // Policy is the navigation policy.
 var Policy = policy.Define(ID, func(p *policy.P) {
 	// Leave exits the innermost scope; Return enters the nearest one a
@@ -27,8 +35,8 @@ var Policy = policy.Define(ID, func(p *policy.P) {
 	policy.On(p, "return", policy.Intent[vocab.Return](), scopes.Behind(), enter).Any()
 	closers := policy.Role(vocab.RoleCloser)
 	policy.On(p, "close", policy.Intent[vocab.Type](), policy.Or(closers.AtEnd(), closers.Empty()), close)
-	policy.On(p, "match-pair", policy.Intent[vocab.MatchPair](), policy.Slot.Inside(), matchPair).Any()
-	p.Command("navigation.matchPair", "commands.matchPair", vocab.MatchPair{}, policy.Key("shift+primary+\\"))
+	policy.On(p, "match-pair", policy.Intent[MatchPair](), policy.Slot.Inside(), matchPair).Any()
+	p.Command("navigation.matchPair", "commands.matchPair", MatchPair{}, policy.Key("shift+primary+\\"))
 
 	// The card's demonstration, played by the engine itself.
 	p.Showcase(2600*time.Millisecond,
@@ -56,7 +64,7 @@ func close(c *policy.Ctx, in vocab.Type, at policy.At[vocab.Closer]) policy.Resu
 // matchPair goes to the other inner end of the innermost pair or mark
 // the caret stands in, any a typed character closes: to its start from
 // its end, and to its end from anywhere else in it.
-func matchPair(c *policy.Ctx, _ vocab.MatchPair, _ policy.At[doc.SlotRef]) policy.Result {
+func matchPair(c *policy.Ctx, _ MatchPair, _ policy.At[doc.SlotRef]) policy.Result {
 	head := c.Head()
 	levels := c.Stack().Levels
 	for i := len(levels) - 1; i >= 0; i-- {

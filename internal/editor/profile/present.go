@@ -5,28 +5,57 @@ import (
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 )
 
+// Container is a flat, comparable value describing a unit's enclosing
+// product containers (quotes, lists, item marker, indentation).
+type Container struct {
+	Quotes    int
+	Depth     int
+	Indent    int
+	HasMarker bool
+	Marker    ItemMarker
+}
+
+// IndentLevel reports the container's body indentation in levels.
+func (c Container) IndentLevel() int { return c.Indent }
+
+// ItemMarker is a list item's marker: the item id and its comparable Marker.
+type ItemMarker struct {
+	Item doc.ID
+	Data Marker
+}
+
+// ContainerOf extracts the profile's Container from an opaque vocab.Container.
+func ContainerOf(c vocab.Container) Container {
+	v, _ := c.(Container)
+	return v
+}
+
 // Contain: quotes and lists open their slots to the units inside; an item
 // is a unit carrying its marker and opens its body.
 func (product) Contain(r doc.Reader, n *doc.Node, outer vocab.Container) vocab.Contained {
+	out := ContainerOf(outer)
 	switch n.Kind() {
 	case Quote:
-		inner := outer
+		inner := out
 		inner.Quotes++
-		inner.Marker = nil
+		inner.HasMarker = false
+		inner.Marker = ItemMarker{}
 		return vocab.Contained{Open: true, Inner: inner}
 	case List:
-		inner := outer
+		inner := out
 		inner.Depth++
 		inner.Indent++
-		inner.Marker = nil
+		inner.HasMarker = false
+		inner.Marker = ItemMarker{}
 		return vocab.Contained{Open: true, Inner: inner}
 	case Item:
-		own := outer
+		own := out
 		mk, _ := MarkerOf(r, n)
-		own.Marker = &vocab.ItemMarker{Item: n.ID(), Data: mk}
-		return vocab.Contained{Unit: true, Own: own, Open: true, Inner: outer}
+		own.HasMarker = true
+		own.Marker = ItemMarker{Item: n.ID(), Data: mk}
+		return vocab.Contained{Unit: true, Own: own, Open: true, Inner: out}
 	}
-	return vocab.Contained{Unit: true, Own: outer}
+	return vocab.Contained{Unit: true, Own: out}
 }
 
 // Style is a kind's group and accessible role; text in a quote reads as
@@ -58,7 +87,7 @@ func (product) Style(r doc.Reader, n *doc.Node, ctx vocab.Container) vocab.Style
 			s.Group, s.Role = GroupCellHeader, "columnheader"
 		}
 	}
-	if ctx.Quotes > 0 && s.Group == vocab.GroupText {
+	if ContainerOf(ctx).Quotes > 0 && s.Group == vocab.GroupText {
 		s.Group = GroupQuote
 	}
 	return s

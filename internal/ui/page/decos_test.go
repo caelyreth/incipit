@@ -5,6 +5,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/caelyreth/incipit/internal/editor/policies/feedback"
+	"github.com/caelyreth/incipit/internal/editor/policies/pairs"
+	"github.com/caelyreth/incipit/internal/editor/policies/scopes"
 	"github.com/caelyreth/incipit/internal/editor/present"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 	"github.com/caelyreth/incipit/internal/ui/theme"
@@ -68,15 +71,15 @@ func TestFeedbackPulseEnvelope(t *testing.T) {
 func TestFeedbackPulseHasAVisibleStyle(t *testing.T) {
 	t.Parallel()
 	styles := Theme(theme.DefaultSettings().Semantic())
-	pulse := styles.Resolve([]vocab.Group{vocab.GroupPulse})
+	pulse := styles.Resolve([]vocab.Group{feedback.GroupPulse})
 	if pulse.Set&present.SetBackground == 0 || pulse.Set&present.SetLine == 0 || pulse.Background == 0 {
 		t.Fatalf("pulse style = %+v", pulse)
 	}
-	match := styles.Resolve([]vocab.Group{vocab.GroupPairMatch})
+	match := styles.Resolve([]vocab.Group{pairs.GroupPairMatch})
 	if match.Set&present.SetBackground == 0 || match.Background == 0 {
 		t.Fatalf("pair match style = %+v", match)
 	}
-	scope := styles.Resolve([]vocab.Group{vocab.GroupScope})
+	scope := styles.Resolve([]vocab.Group{scopes.GroupScope})
 	if scope.Set&present.SetLine == 0 || scope.Line != present.LineUnder {
 		t.Fatalf("scope style = %+v", scope)
 	}

@@ -10,11 +10,6 @@ import (
 
 // --- blocks -----------------------------------------------------------
 
-// SetKind gives a node another kind, with attrs.
-func SetKind(id doc.ID, kind doc.Kind, attrs doc.Attrs) Edit {
-	return Ops(doc.SetNode{ID: id, Kind: kind, Attrs: attrs})
-}
-
 // SetAttrs changes a node's attributes, keeping its kind.
 func SetAttrs(id doc.ID, attrs doc.Attrs) Edit {
 	return func(tx *doc.Tx) error {
@@ -248,34 +243,6 @@ func bodySlot(s *doc.Schema, kind doc.Kind) int {
 		}
 	}
 	return 0
-}
-
-// Unwrap moves a container's children out in its place and removes it.
-func Unwrap(id doc.ID) Edit {
-	return func(tx *doc.Tx) error {
-		n, ok := tx.Node(id)
-		if !ok {
-			return doc.ErrNoNode
-		}
-		parent, slot, index, ok := Index(tx, id)
-		if !ok {
-			return doc.ErrNoNode
-		}
-		var moving []doc.ID
-		for _, s := range n.Slots() {
-			if !s.IsInline() {
-				for _, c := range s.Children() {
-					moving = append(moving, c.ID())
-				}
-			}
-		}
-		for i, c := range moving {
-			if err := tx.Apply(doc.Move{ID: c, Parent: parent, Slot: slot, Index: index + i}); err != nil {
-				return err
-			}
-		}
-		return tx.Apply(doc.Remove{IDs: []doc.ID{id}})
-	}
 }
 
 // Lift moves a node out of its container, to just after it. A container

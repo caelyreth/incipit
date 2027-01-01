@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/caelyreth/incipit/internal/editor/doc"
+	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/ui/components"
 	"github.com/caelyreth/incipit/internal/ui/motion"
 	"github.com/caelyreth/incipit/internal/ui/theme"
@@ -107,8 +108,9 @@ func (el *Element) paintAt(p components.VectorPainter, r text.Rect, focused bool
 			el.paintQuotes(p, u, ox, uy)
 		}
 		// Quote bars, one per quote level.
-		for q := 0; q < u.pres.Context.Quotes && el.print == nil; q++ {
-			bx := ox + listIndent(u.pres.Context.Indent, m) + float32(q)*m.Indent + m.Indent*0.3
+		ctx := profile.ContainerOf(u.pres.Context)
+		for q := 0; q < ctx.Quotes && el.print == nil; q++ {
+			bx := ox + listIndent(ctx.Indent, m) + float32(q)*m.Indent + m.Indent*0.3
 			fillRect(p, text.Rect{X: bx, Y: uy - m.Gap/2, W: 2, H: u.h + m.Gap}, t.Prose.Subtle, 1)
 		}
 		// A text unit's panel shows whole; an object's as strongly as it

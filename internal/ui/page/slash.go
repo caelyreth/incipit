@@ -11,6 +11,7 @@ import (
 	"ekesti.dev/etch/sys/input"
 	"ekesti.dev/etch/ui"
 	"github.com/caelyreth/incipit/internal/editor/doc"
+	"github.com/caelyreth/incipit/internal/editor/offers"
 	"github.com/caelyreth/incipit/internal/editor/policies/slash"
 	"github.com/caelyreth/incipit/internal/editor/policy"
 	"github.com/caelyreth/incipit/internal/editor/profile"
@@ -259,7 +260,7 @@ func (el *Element) syncSlashWith(typed bool) {
 		sp.close()
 		return
 	}
-	rows := slashRows(el.Tools(vocab.SurfaceDock), here.query)
+	rows := slashRows(el.Tools(offers.SurfaceDock), here.query)
 	if len(rows) == 0 {
 		sp.close()
 		return

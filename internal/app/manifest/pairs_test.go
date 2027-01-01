@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"github.com/caelyreth/incipit/internal/editor/doc"
+	"github.com/caelyreth/incipit/internal/editor/policies/deletion"
+	"github.com/caelyreth/incipit/internal/editor/policies/pairs"
 	"github.com/caelyreth/incipit/internal/editor/policy"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 )
@@ -37,25 +39,25 @@ func TestPairsAndMarksPaintWhileTheCaretIsInside(t *testing.T) {
 	t.Parallel()
 	p := open(t)
 	p.typeText("a (b")
-	if p.painted(vocab.GroupPairMatch) != 1 {
-		t.Fatalf("pair highlights = %d", p.painted(vocab.GroupPairMatch))
+	if p.painted(pairs.GroupPairMatch) != 1 {
+		t.Fatalf("pair highlights = %d", p.painted(pairs.GroupPairMatch))
 	}
 	p.do(vocab.Leave{})
-	if p.painted(vocab.GroupPairMatch) != 0 {
-		t.Fatalf("a pair outside the caret is painted %d times", p.painted(vocab.GroupPairMatch))
+	if p.painted(pairs.GroupPairMatch) != 0 {
+		t.Fatalf("a pair outside the caret is painted %d times", p.painted(pairs.GroupPairMatch))
 	}
 
 	p = open(t)
 	p.typeText("a *b")
-	if p.painted(vocab.GroupPairMatch) != 1 {
-		t.Fatalf("mark highlights = %d", p.painted(vocab.GroupPairMatch))
+	if p.painted(pairs.GroupPairMatch) != 1 {
+		t.Fatalf("mark highlights = %d", p.painted(pairs.GroupPairMatch))
 	}
 }
 
 func (p *page) armed() int {
 	n := 0
 	for _, h := range p.e.Decorations(1).Paints {
-		if h.Group == vocab.GroupArmed {
+		if h.Group == deletion.GroupArmed {
 			n++
 		}
 	}

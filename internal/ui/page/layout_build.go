@@ -209,7 +209,7 @@ type gapKey struct {
 // gapBetween is gapBetween as the cache resolved it last for the same
 // looks, at the theme sketches were placed at.
 func (lc *layoutCache) gapBetween(above, p *present.Presentation, th present.Theme) float32 {
-	k := gapKey{above.Group, p.Group, p.Context.Marker != nil}
+	k := gapKey{above.Group, p.Group, profile.ContainerOf(p.Context).HasMarker}
 	if g, ok := lc.gapOf[k]; ok {
 		return g
 	}
@@ -312,7 +312,7 @@ func gapBetween(above, p *present.Presentation, th present.Theme) float32 {
 	before := float32(1)
 	if st := th.Resolve([]vocab.Group{p.Group}); st.Set&present.SetSpace != 0 {
 		before = st.Space
-	} else if p.Context.Marker != nil {
+	} else if profile.ContainerOf(p.Context).HasMarker {
 		before = 0.35
 	}
 	if st := th.Resolve([]vocab.Group{above.Group}); st.Set&present.SetAfter != 0 {
@@ -347,7 +347,8 @@ func listIndent(levels int, m Metrics) float32 {
 // indentOf is how far a unit in c stands in from the column: its lists'
 // indentation and a step for each quote.
 func indentOf(c present.Context, m Metrics) float32 {
-	return listIndent(c.Indent, m) + float32(c.Quotes)*m.Indent
+	ctx := profile.ContainerOf(c)
+	return listIndent(ctx.Indent, m) + float32(ctx.Quotes)*m.Indent
 }
 
 // layUnit shapes a unit's surfaces, an object's as in asks.

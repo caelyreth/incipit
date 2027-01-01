@@ -6,6 +6,7 @@ import (
 
 	"github.com/caelyreth/incipit/internal/app/keymap"
 	"github.com/caelyreth/incipit/internal/editor/doc"
+	"github.com/caelyreth/incipit/internal/editor/offers"
 	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 	"github.com/caelyreth/incipit/internal/ui/components"
@@ -280,7 +281,7 @@ func (el *Element) selects(c doc.Caret) bool {
 }
 
 // menuGroups are what the page's menu offers: the commands the rules
-// offer for it (vocab.SurfaceMenu) where the selection now stands, each
+// offer for it (offers.SurfaceMenu) where the selection now stands, each
 // group apart, each command where it can run; a secondary click having
 // readied it (readyMenu), and none where it was on neither a control nor
 // text.
@@ -290,7 +291,7 @@ func (el *Element) menuGroups() [][]vocab.CommandID {
 	}
 	ed := el.Editor
 	var out [][]vocab.CommandID
-	for _, g := range ed.Engine.Offers(ed.View, vocab.SurfaceMenu) {
+	for _, g := range ed.Engine.Offers(ed.View, offers.SurfaceMenu) {
 		var items []vocab.CommandID
 		for _, o := range g.Offers {
 			if o.Available {

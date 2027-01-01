@@ -13,6 +13,9 @@ import (
 // ID is the policy's id.
 const ID = "deletion"
 
+// GroupArmed is the highlight group for a structure armed for the next delete.
+var GroupArmed = vocab.NewGroup("armed", 0)
+
 // held is what the next delete takes: the first and last pieces of the
 // whole's extent, which tell one whole from another.
 type held struct{ first, last vocab.Edge }
@@ -22,7 +25,7 @@ func heldOf(extent []vocab.Edge) held { return held{extent[0], extent[len(extent
 // Policy is the deletion policy.
 var Policy = policy.Define(ID, func(p *policy.P) {
 	p.Annotation(policy.Armed, nil)
-	p.Decorate(policy.Armed, vocab.GroupArmed)
+	p.Decorate(policy.Armed, GroupArmed)
 	wholes := policy.Role(vocab.RoleStructure)
 	// A whole's inner edges are left, never deleted across, when it is a
 	// scope one leaves: deleting out of it is deleting toward it.

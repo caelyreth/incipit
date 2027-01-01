@@ -15,12 +15,14 @@ var (
 	GroupStrong   = vocab.NewGroup("mark.strong", 0)
 	GroupCodeMark = vocab.NewGroup("mark.code", 0)
 	GroupStrike   = vocab.NewGroup("mark.strike", 0)
+	// GroupGhost is notation shown around marked text or at a block's start.
+	GroupGhost = vocab.NewGroup("notation.ghost", 0)
 	// GroupTag is a tag written in text.
 	GroupTag           = vocab.NewGroup("tag", 0)
 	GroupCode          = vocab.NewGroup("code", vocab.GroupText)
 	GroupFormulaSource = vocab.NewGroup("formula.source", GroupCode)
 	GroupQuote         = vocab.NewGroup("quote", vocab.GroupText)
-	GroupListMarker    = vocab.NewGroup("list.marker", vocab.GroupGhost)
+	GroupListMarker    = vocab.NewGroup("list.marker", GroupGhost)
 	GroupCaption       = vocab.NewGroup("caption", vocab.GroupText)
 	GroupTable         = vocab.NewGroup("table", vocab.GroupText)
 	GroupCell          = vocab.NewGroup("cell", vocab.GroupText)
@@ -48,7 +50,7 @@ var (
 	GroupCodeError       = vocab.NewGroup("code.error", 0)
 	// GroupCodeHint is an inferred language shown beside an unlabeled code
 	// block's opening fence.
-	GroupCodeHint = vocab.NewGroup("code.hint", vocab.GroupGhost)
+	GroupCodeHint = vocab.NewGroup("code.hint", GroupGhost)
 )
 
 // MarkGroup is the group of a mark kind.

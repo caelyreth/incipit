@@ -256,13 +256,13 @@ func (pr *printing) figure(shape profile.Shape, width float32, m Metrics, captio
 // steps in by, on its first line: a bullet, by its depth; its number; or a
 // task's box.
 func (el *Element) paintMarker(p components.VectorPainter, u *unitLayout, ux, uy float32) {
-	mark := u.pres.Context.Marker
-	if mark == nil || len(u.surfaces) == 0 {
+	ctx := profile.ContainerOf(u.pres.Context)
+	if !ctx.HasMarker || len(u.surfaces) == 0 {
 		return
 	}
-	marker, ok := mark.Data.(profile.Marker)
+	marker := ctx.Marker.Data
 	lines := u.surfaces[0].layout.Lines()
-	if !ok || len(lines) == 0 {
+	if len(lines) == 0 {
 		return
 	}
 	m := el.Editor.metrics
@@ -277,7 +277,7 @@ func (el *Element) paintMarker(p components.VectorPainter, u *unitLayout, ux, uy
 	switch {
 	case marker.Style == profile.Ordered:
 		label = strings.TrimSpace(string(marker.Spelling()))
-	case u.pres.Context.Depth%2 == 0:
+	case ctx.Depth%2 == 0:
 		label = "–"
 	}
 	sp := span(label, present.Style{Size: 1, Weight: 400}, m)
@@ -350,16 +350,16 @@ func flowOf(pl *pageLayout) pdf.Flow {
 // for lists: their first items stand off what is above as a paragraph does,
 // and a list off another of a different kind.
 func (pr *printing) gap(above, p *present.Presentation, gap float32) float32 {
-	if p.Context.Marker == nil {
+	pCtx := profile.ContainerOf(p.Context)
+	if !pCtx.HasMarker {
 		return gap
 	}
-	was := above.Context.Marker
-	if above.Context.Depth == 0 {
+	aboveCtx := profile.ContainerOf(above.Context)
+	if aboveCtx.Depth == 0 {
 		return max(gap, 0.8)
 	}
-	if was != nil && above.Context.Depth == p.Context.Depth {
-		a, _ := was.Data.(profile.Marker)
-		b, _ := p.Context.Marker.Data.(profile.Marker)
+	if aboveCtx.HasMarker && aboveCtx.Depth == pCtx.Depth {
+		a, b := aboveCtx.Marker.Data, pCtx.Marker.Data
 		if a.Style != b.Style || (a.Task == profile.NoTask) != (b.Task == profile.NoTask) {
 			return max(gap, 0.8)
 		}
@@ -406,7 +406,7 @@ func (el *Element) paintQuotes(p components.VectorPainter, u *unitLayout, ox, uy
 
 // blank reports a text unit with nothing in it to print.
 func blank(u *unitLayout) bool {
-	return u.kind == nil && u.pres.Context.Marker == nil && u.pres.Kind != profile.Code &&
+	return u.kind == nil && !profile.ContainerOf(u.pres.Context).HasMarker && u.pres.Kind != profile.Code &&
 		strings.TrimSpace(u.pres.Node.Text()) == ""
 }
 
@@ -415,7 +415,8 @@ func breakBetween(above, u *unitLayout) float32 {
 	if above.pres.Role == "heading" {
 		return pdf.Keep
 	}
-	if u.pres.Context.Marker != nil && u.pres.Context.Depth > 0 && above.pres.Context.Depth > 0 {
+	uCtx := profile.ContainerOf(u.pres.Context)
+	if uCtx.HasMarker && uCtx.Depth > 0 && profile.ContainerOf(above.pres.Context).Depth > 0 {
 		return breakItem
 	}
 	if txt := strings.TrimSpace(above.pres.Node.Text()); above.kind == nil && u.pres.Role != "heading" &&

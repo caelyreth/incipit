@@ -251,15 +251,9 @@ func analyzeRuns(cfg inlineConfig, k *runKinds) func(u *policy.Unit, e *policy.E
 // divider of three or more.
 type rule struct{}
 
-// bindSyntax is a fact's text, as Syntax: a rule's line, or a block's
+// bindSyntax tags a fact's text as Syntax: a rule's line, or a block's
 // marker before the space that makes it structure.
-func bindSyntax[T any](at policy.At[T]) vocab.Syntax {
-	return syntax{vocab.Span{Slot: at.Slot, From: at.Fact.Outer.From.At, To: at.Fact.Outer.To.At}}
-}
-
-type syntax struct{ span vocab.Span }
-
-func (s syntax) Syntax() vocab.Span { return s.span }
+func bindSyntax[T any](policy.At[T]) vocab.Syntax { return struct{}{} }
 
 // blockConfig is which block prefixes the analyzer recognises.
 type blockConfig struct {

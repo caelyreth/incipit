@@ -18,24 +18,9 @@ type Presentation interface {
 	MarkGroup(k doc.MarkKind) Group
 }
 
-// Container is a unit's container context: what the blocks around it add.
-type Container struct {
-	// Quotes is how many quotes enclose the unit.
-	Quotes int
-	// Depth is the list nesting depth; zero outside lists.
-	Depth int
-	// Marker is set on a unit that carries a list item's marker.
-	Marker *ItemMarker
-	// Indent is the unit's body indentation, in levels.
-	Indent int
-}
-
-// ItemMarker is a list item's marker: the item, and the marker as the
-// profile spells it, a comparable value.
-type ItemMarker struct {
-	Item doc.ID
-	Data any
-}
+// Container is an opaque comparable container context supplied by a profile
+// (or nil when no profile attaches one).
+type Container any
 
 // Contained is what a block is in the unit walk.
 type Contained struct {

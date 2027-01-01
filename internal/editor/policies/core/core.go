@@ -54,8 +54,6 @@ var Policy = policy.Define(policy.CoreID, func(p *policy.P) {
 	policy.On(p, "select-scope", policy.Intent[vocab.SelectScope](), in, selectAll).Any()
 	policy.On(p, "dismiss", policy.Intent[vocab.Dismiss](), in, dismiss).Any()
 
-	policy.On(p, "move-node", policy.Intent[vocab.MoveNode](), in, moveNode).Any()
-
 	// Timers end annotation lifetimes in the engine; nothing else to do.
 	policy.On(p, "timer", policy.Intent[vocab.Timer](), in, swallow).Any()
 	// The history policy answers undo and redo; without it they do nothing.
@@ -699,8 +697,4 @@ func dismiss(c *policy.Ctx, _ vocab.Dismiss, _ policy.At[doc.SlotRef]) policy.Re
 		res.Selection = &s
 	}
 	return res
-}
-
-func moveNode(c *policy.Ctx, in vocab.MoveNode, _ policy.At[doc.SlotRef]) policy.Result {
-	return policy.Do(vocab.MoveTo(in.ID, in.Target))
 }

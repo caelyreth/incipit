@@ -6,6 +6,7 @@ import (
 	"github.com/caelyreth/incipit/internal/app/keymap"
 	"github.com/caelyreth/incipit/internal/app/phrases"
 	"github.com/caelyreth/incipit/internal/editor/doc"
+	"github.com/caelyreth/incipit/internal/editor/offers"
 	"github.com/caelyreth/incipit/internal/editor/policy"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 	"github.com/caelyreth/incipit/internal/ui/components"
@@ -19,8 +20,8 @@ import (
 // offer for the selection (policy.Offer, Engine.Offers), drawn by one tool
 // bar (components.ToolBar) in two surfaces: the bar over a text selection
 // come to rest, or over the caret where Show Formatting calls it up
-// (vocab.SurfaceTools), and the writing dock under the page
-// (vocab.SurfaceDock). What is offered, whether it can run and whether it
+// (offers.SurfaceTools), and the writing dock under the page
+// (offers.SurfaceDock). What is offered, whether it can run and whether it
 // is on are the rules' answers; the page only draws them, run as their
 // chords run them, an icon each from its table (toolIcon). The bar stays
 // as one runs, so they chain. Show Formatting arms it: each tool shows the
@@ -128,9 +129,9 @@ func (el *Element) RunTool(id string) {
 // toolShape is how the bar draws a group of a shape.
 func toolShape(s vocab.OfferShape) components.ToolShape {
 	switch s {
-	case vocab.OfferToggles:
+	case offers.OfferToggles:
 		return components.ToolToggles
-	case vocab.OfferChoice:
+	case offers.OfferChoice:
 		return components.ToolChoice
 	}
 	return components.ToolActions
@@ -239,7 +240,7 @@ func (el *Element) toolKey(ev *ui.InputEvent) bool {
 		return true
 	}
 	name, _ := ev.Key.Name()
-	for _, g := range el.Tools(vocab.SurfaceTools) {
+	for _, g := range el.Tools(offers.SurfaceTools) {
 		if t.open == "" && g.Shape == components.ToolChoice {
 			if name == g.OpenKey {
 				t.open = g.Key

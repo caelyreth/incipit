@@ -12,6 +12,7 @@ import (
 
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/policy"
+	"github.com/caelyreth/incipit/internal/editor/rewritelib"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 )
 
@@ -71,15 +72,15 @@ func rewrite(c *policy.Ctx, site policy.Site, opts options) policy.Result {
 	}
 	flat := in.Flat()
 	deferSpaceAt := leadingParagraphDigitsEnd(flat, site.From, site.To)
-	changes := vocab.RefineChanges(c.Doc().Schema(), site.Slot, in, site.From, site.To, site.Spared, func(stretch vocab.Runes, at int) (vocab.Runes, bool) {
+	changes := rewritelib.RefineChanges(c.Doc().Schema(), site.Slot, in, site.From, site.To, site.Spared, func(stretch rewritelib.Runes, at int) (rewritelib.Runes, bool) {
 		return refine(stretch, at, deferSpaceAt, opts)
 	})
 	if len(changes) == 0 {
 		return policy.Swallow
 	}
-	res := policy.Do(vocab.EditsOfChanges(site.Slot, changes)...)
+	res := policy.Do(rewritelib.EditsOfChanges(site.Slot, changes)...)
 	if c.Selection().IsCollapsed() && c.Head().Pos.Ref() == site.Slot && c.Head().Stop == 0 {
-		mapped := vocab.MapOffsetThroughChanges(c.Head().Pos.Offset, changes, true)
+		mapped := rewritelib.MapOffsetThroughChanges(c.Head().Pos.Offset, changes, true)
 		res = res.With(doc.Collapsed(doc.CaretAt(doc.At(site.Slot, mapped))))
 	}
 	return res
@@ -101,7 +102,7 @@ func leadingParagraphDigitsEnd(flat string, from, to int) int {
 	return -1
 }
 
-func refine(cells vocab.Runes, at, deferSpaceAt int, opts options) (vocab.Runes, bool) {
+func refine(cells rewritelib.Runes, at, deferSpaceAt int, opts options) (rewritelib.Runes, bool) {
 	cells = slices.Clone(cells)
 	before := cells.Text()
 	urls := urlRanges(cells)
@@ -131,7 +132,7 @@ var fullwidth = map[rune]rune{
 // and outside URLs, decimals, and pending clock punctuation. Balanced
 // parentheses follow the script of what they enclose so English "(test)" on
 // a CJK line stays ASCII while "(测试)" becomes "（测试）".
-func punctuationWidth(cells vocab.Runes, urls []span) vocab.Runes {
+func punctuationWidth(cells rewritelib.Runes, urls []span) rewritelib.Runes {
 	parenMatched := make([]bool, len(cells))
 	parenCJK := make([]bool, len(cells))
 	var openStack []int
@@ -187,7 +188,7 @@ func punctuationWidth(cells vocab.Runes, urls []span) vocab.Runes {
 	return cells
 }
 
-func hasCJKBetween(cells vocab.Runes, from, to int) bool {
+func hasCJKBetween(cells rewritelib.Runes, from, to int) bool {
 	for i := from; i < to; i++ {
 		if vocab.IsCJK(cells[i].R) {
 			return true
@@ -196,7 +197,7 @@ func hasCJKBetween(cells vocab.Runes, from, to int) bool {
 	return false
 }
 
-func localCJKContext(cells vocab.Runes, i int) bool {
+func localCJKContext(cells rewritelib.Runes, i int) bool {
 	for j := i - 1; j >= 0; j-- {
 		r := cells[j].R
 		if strings.ContainsRune("”’」』）】》〉〕］｝", r) {
@@ -210,7 +211,7 @@ func localCJKContext(cells vocab.Runes, i int) bool {
 	return i+1 < len(cells) && cjkLetter(cells[i+1].R)
 }
 
-func numericException(cells vocab.Runes, i int) bool {
+func numericException(cells rewritelib.Runes, i int) bool {
 	if i == 0 || i+1 >= len(cells) {
 		return false
 	}
@@ -219,7 +220,7 @@ func numericException(cells vocab.Runes, i int) bool {
 
 // deferredException keeps punctuation that might start a decimal, time or
 // URL intact until the character after it proves which it is.
-func deferredException(cells vocab.Runes, i int) bool {
+func deferredException(cells rewritelib.Runes, i int) bool {
 	if i == 0 {
 		return false
 	}
@@ -242,8 +243,8 @@ func deferredException(cells vocab.Runes, i int) bool {
 // cjkLatinSpacing inserts one space at either direction of CJK/Latin
 // adjacency. Punctuation, URL interiors, and paragraph-leading digits
 // being typed before CJK text are not boundaries.
-func cjkLatinSpacing(cells vocab.Runes, at, deferSpaceAt int, urls []span) vocab.Runes {
-	out := make(vocab.Runes, 0, len(cells)+8)
+func cjkLatinSpacing(cells rewritelib.Runes, at, deferSpaceAt int, urls []span) rewritelib.Runes {
+	out := make(rewritelib.Runes, 0, len(cells)+8)
 	pos := at
 	for i, cell := range cells {
 		pos += utf8.RuneLen(cell.R)
@@ -256,7 +257,7 @@ func cjkLatinSpacing(cells vocab.Runes, at, deferSpaceAt int, urls []span) vocab
 		}
 		next := cells[i+1].R
 		if cjkLetter(cell.R) && latinLike(next) || latinLike(cell.R) && cjkLetter(next) {
-			out = append(out, vocab.StyledRune{R: ' ', Marks: vocab.CommonMarks(cell.Marks, cells[i+1].Marks)})
+			out = append(out, rewritelib.StyledRune{R: ' ', Marks: vocab.CommonMarks(cell.Marks, cells[i+1].Marks)})
 		}
 	}
 	return out
@@ -282,7 +283,7 @@ func inSpans(spans []span, at int) bool {
 
 // urlRanges finds scheme URLs and www addresses. Trailing sentence
 // punctuation is left outside the protected range.
-func urlRanges(cells vocab.Runes) []span {
+func urlRanges(cells rewritelib.Runes) []span {
 	var out []span
 	for i := 0; i < len(cells); i++ {
 		if i > 0 && schemeRune(cells[i-1].R) {

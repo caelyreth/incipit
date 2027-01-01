@@ -1,4 +1,4 @@
-package vocab
+package rewritelib
 
 import (
 	"testing"
@@ -55,7 +55,6 @@ func TestMapOffsetThroughChanges(t *testing.T) {
 	t.Parallel()
 	empty := doc.NewInterner().Empty()
 
-	// Insertion right at caret stays ahead of caret when keepBeforeAt is true.
 	ins := []TextChange{{From: 1, To: 1, Items: []doc.Item{doc.TextItem(" ", empty)}}}
 	if got := MapOffsetThroughChanges(1, ins, true); got != 1 {
 		t.Fatalf("insertion at caret (keepBeforeAt=true) = %d, want 1", got)
@@ -67,13 +66,11 @@ func TestMapOffsetThroughChanges(t *testing.T) {
 		t.Fatalf("offset after insertion = %d, want 4", got)
 	}
 
-	// Replacement ending at caret advances caret past the replacement.
 	rep := []TextChange{{From: 1, To: 2, Items: []doc.Item{doc.TextItem("，", empty)}}}
 	if got := MapOffsetThroughChanges(2, rep, true); got != 4 {
 		t.Fatalf("offset after replacement = %d, want 4", got)
 	}
 
-	// Separate delimiter replacements around caret (e.g. "你好 (测试)") keep caret before ')'.
 	parens := []TextChange{
 		{From: 7, To: 8, Items: []doc.Item{doc.TextItem("（", empty)}},
 		{From: 14, To: 15, Items: []doc.Item{doc.TextItem("）", empty)}},

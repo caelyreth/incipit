@@ -18,6 +18,16 @@ import (
 // ID is the policy's id.
 const ID = "pairs"
 
+// GroupPairMatch is the highlight group for a pair or mark enclosing the caret.
+var GroupPairMatch = vocab.NewGroup("pair.match", 0)
+
+type side uint8
+
+const (
+	sideOpen side = iota + 1
+	sideClose
+)
+
 // Options.
 var (
 	// AutoClose types a pair's closer with its opener.
@@ -65,7 +75,7 @@ var Policy = policy.Define(ID, func(p *policy.P) {
 	// end is the closer already there, whoever typed it (navigation).
 	// With mates a pair is a whole: deleting into it shows both sides, and
 	// the next delete takes both (deletion).
-	roles := []vocab.AnyRole{vocab.RolePair, vocab.RoleLeavable}
+	roles := []vocab.AnyRole{vocab.RoleLeavable}
 	if mates {
 		roles = append(roles, vocab.RoleStructure)
 	}
@@ -75,15 +85,15 @@ var Policy = policy.Define(ID, func(p *policy.P) {
 	span := policy.Facts[pair](p, "pair", policy.Provides(bound, roles...))
 	policy.Scan[string](p, scanner{kind: span, kinds: kinds}, []policy.FactID{span.Kind()},
 		policy.Where(func(u *policy.Unit) bool { return !source(u.Spec) }))
-	p.Paint(vocab.GroupPairMatch, span.Inside())
+	p.Paint(GroupPairMatch, span.Inside())
 	// In source text, as code, a pair is the language's: it closes as
 	// typed, but it is no scope Tab leaves, whose Tab indents, no whole a
 	// delete arms, and no range to wash, which would cover whole lines.
-	sourceRoles := []vocab.AnyRole{vocab.RolePair}
+	var sourceOpts []policy.FactOption
 	if over {
-		sourceRoles = append(sourceRoles, vocab.RoleCloser)
+		sourceOpts = append(sourceOpts, policy.Provides(bound, vocab.RoleCloser))
 	}
-	inSource := policy.Facts[pair](p, "source-pair", policy.Provides(bound, sourceRoles...))
+	inSource := policy.Facts[pair](p, "source-pair", sourceOpts...)
 	policy.Scan[string](p, scanner{kind: inSource, kinds: kinds}, []policy.FactID{inSource.Kind()},
 		policy.Where(func(u *policy.Unit) bool { return source(u.Spec) }))
 
@@ -139,11 +149,11 @@ func (s scanner) Step(st string, t policy.Token, emit func(policy.Fact)) string 
 		return st
 	}
 	for i := 0; i < len(t.Text); {
-		k, side, n := s.at(t.Text[i:], st)
-		switch side {
-		case vocab.Open:
+		k, sd, n := s.at(t.Text[i:], st)
+		switch sd {
+		case sideOpen:
 			st += strconv.Itoa(k) + "@" + strconv.Itoa(t.At+i) + ";"
-		case vocab.Close:
+		case sideClose:
 			st = s.close(st, k, t.At+i, emit)
 		}
 		i += max(n, 1)
@@ -153,18 +163,18 @@ func (s scanner) Step(st string, t policy.Token, emit func(policy.Fact)) string 
 
 // at reads a side at the start of text: which kind, which side and its
 // length. A symmetric quote closes when its kind is open innermost.
-func (s scanner) at(text, st string) (int, vocab.Side, int) {
+func (s scanner) at(text, st string) (int, side, int) {
 	for i, k := range s.kinds {
 		switch {
 		case k.open == k.close && strings.HasPrefix(text, k.open):
 			if top, ok := innermost(st); ok && top.kind == i {
-				return i, vocab.Close, len(k.close)
+				return i, sideClose, len(k.close)
 			}
-			return i, vocab.Open, len(k.open)
+			return i, sideOpen, len(k.open)
 		case strings.HasPrefix(text, k.open):
-			return i, vocab.Open, len(k.open)
+			return i, sideOpen, len(k.open)
 		case strings.HasPrefix(text, k.close):
-			return i, vocab.Close, len(k.close)
+			return i, sideClose, len(k.close)
 		}
 	}
 	return 0, 0, 0
@@ -243,13 +253,13 @@ func (p pair) Extent() []vocab.Edge {
 	return []vocab.Edge{open, close}
 }
 func (p pair) Remove() vocab.Edit {
-	return vocab.Sequence(p.EditSide(vocab.Close, ""), p.EditSide(vocab.Open, ""))
+	return vocab.Sequence(p.editSide(sideClose, ""), p.editSide(sideOpen, ""))
 }
 
-// EditSide respells one side as text.
-func (p pair) EditSide(side vocab.Side, spelling vocab.Spelling) vocab.Edit {
+// editSide respells one side as text.
+func (p pair) editSide(sd side, spelling vocab.Spelling) vocab.Edit {
 	s := vocab.Span{Slot: p.slot, From: p.from, To: p.innerFrom}
-	if side == vocab.Close {
+	if sd == sideClose {
 		s = vocab.Span{Slot: p.slot, From: p.innerTo, To: p.to}
 	}
 	return replace(s, string(spelling))

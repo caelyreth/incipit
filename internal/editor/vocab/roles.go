@@ -32,14 +32,6 @@ func Sequence(edits ...Edit) Edit {
 	}
 }
 
-// Side is a side of a pair.
-type Side uint8
-
-const (
-	Open Side = iota + 1
-	Close
-)
-
 // Span is a stretch of one inline slot.
 type Span struct {
 	Slot     doc.SlotRef
@@ -61,14 +53,6 @@ type Edge struct{ From, To doc.Caret }
 // Spelling is one way to write a mark or a block marker.
 type Spelling string
 
-// Pair has two sides with spellings. For ghost notation EditSide
-// reinterprets the spelling through the notation set; for a text pair it
-// is a text edit. The policy editing it never knows which.
-type Pair interface {
-	Sides() (open, close Edge)
-	EditSide(side Side, spelling Spelling) Edit
-}
-
 // Leveled steps up or down one level: heading levels, emphasis spelling,
 // nesting depth.
 type Leveled interface {
@@ -89,11 +73,9 @@ type Closer interface {
 	Closes(text string) bool
 }
 
-// Syntax is text still spelling structure to come, such as a rule
+// Syntax marks text still spelling structure to come, such as a rule
 // waiting for Enter. Rewrites that spare it leave it as typed.
-type Syntax interface {
-	Syntax() Span
-}
+type Syntax any
 
 // Structure is a whole: what is deleted as one is first shown as one.
 // Each provider says what it is: a node, a pair's two sides, a mark's
@@ -134,7 +116,7 @@ func (r Role[T]) RoleID() RoleID { return r.ID }
 func (r Role[T]) String() string { return r.ID.String() }
 func (r RoleID) RoleID() RoleID  { return r }
 
-var roles [8]struct {
+var roles [7]struct {
 	name string
 	typ  reflect.Type
 }
@@ -151,13 +133,12 @@ func (r RoleID) Type() reflect.Type { return roles[r].typ }
 
 // The roles.
 var (
-	RolePair      = newRole[Pair](1, "Pair")
-	RoleLeveled   = newRole[Leveled](2, "Leveled")
-	RoleLeavable  = newRole[Leavable](3, "Leavable")
-	RoleStructure = newRole[Structure](4, "Structure")
-	RoleCloser    = newRole[Closer](5, "Closer")
-	RoleSyntax    = newRole[Syntax](6, "Syntax")
-	RoleSpanned   = newRole[Spanned](7, "Spanned")
+	RoleLeveled   = newRole[Leveled](1, "Leveled")
+	RoleLeavable  = newRole[Leavable](2, "Leavable")
+	RoleStructure = newRole[Structure](3, "Structure")
+	RoleCloser    = newRole[Closer](4, "Closer")
+	RoleSyntax    = newRole[Syntax](5, "Syntax")
+	RoleSpanned   = newRole[Spanned](6, "Spanned")
 )
 
 // Profile is the document profile a program edits: its schema, the roles

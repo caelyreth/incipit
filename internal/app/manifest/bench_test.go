@@ -6,6 +6,7 @@ import (
 
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/engine"
+	"github.com/caelyreth/incipit/internal/editor/offers"
 	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 )
@@ -69,7 +70,7 @@ func BenchmarkOffers(b *testing.B) {
 	b.ResetTimer()
 	for b.Loop() {
 		do(vocab.Type{Text: "a"})
-		e.Offers(1, vocab.SurfaceDock)
-		e.Offers(1, vocab.SurfaceTools)
+		e.Offers(1, offers.SurfaceDock)
+		e.Offers(1, offers.SurfaceTools)
 	}
 }

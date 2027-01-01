@@ -59,16 +59,22 @@ type match struct{}
 // is built.
 var Match *policy.FactKind[match]
 
+// Highlight groups for find matches and the active match flash.
+var (
+	GroupMatch = vocab.NewGroup("find.match", 0)
+	GroupFlash = vocab.NewGroup("find.flash", 0)
+)
+
 // Policy is the find policy.
 var Policy = policy.Define(ID, func(p *policy.P) {
-	Match = policy.Facts[match](p, "match", policy.Styles(vocab.GroupFindMatch))
+	Match = policy.Facts[match](p, "match", policy.Styles(GroupMatch))
 	// Matches are read line by line, so a keystroke reads its own line
 	// again and every other line's come from the store. A formula's source
 	// is not read: the page shows the formula, not its source.
 	p.Analyze(policy.Lines, analyze, []policy.FactID{Match.Kind()},
 		policy.Where(func(u *policy.Unit) bool { return u.Mode != nil && !formula(u.Owner) }))
 	p.Annotation(Flash, func(doc.Reader, policy.Annotation) bool { return true })
-	p.Decorate(Flash, vocab.GroupFindFlash)
+	p.Decorate(Flash, GroupFlash)
 	policy.On(p, "seek", policy.Intent[Seek](), policy.Slot.Inside(), seek).Any()
 	policy.On(p, "step", policy.Intent[Step](), policy.Slot.Inside(), step).Any()
 	p.Command("find.next", "commands.findNext", Step{Dir: vocab.Forward}, policy.Key("primary+g"))

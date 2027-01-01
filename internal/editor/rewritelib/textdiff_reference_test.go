@@ -1,4 +1,4 @@
-package vocab
+package rewritelib
 
 import (
 	"math/rand"
@@ -9,9 +9,6 @@ import (
 	"github.com/caelyreth/incipit/internal/editor/doc"
 )
 
-// The hunks are those of comparing every cell, which the code did before
-// it found the common ends by walking the items: kept here as the
-// reference.
 func TestMinimalTextChangesMatchCellByCellComparison(t *testing.T) {
 	t.Parallel()
 	marks := doc.NewInterner()
@@ -53,7 +50,6 @@ func TestMinimalTextChangesMatchCellByCellComparison(t *testing.T) {
 		}
 		return out
 	}
-	// Middles too large to compare cell by cell are replaced whole.
 	for i, pair := range [][2][]doc.Item{
 		{{doc.TextItem("x"+strings.Repeat("ab", 1500)+"y", sets[0])}, {doc.TextItem("x"+strings.Repeat("中", 2500)+"y", sets[0])}},
 		{{doc.TextItem(strings.Repeat("é", 3000), sets[1])}, {doc.TextItem(strings.Repeat("e", 3000), sets[1]), doc.NodeItem(nodes[0])}},
@@ -82,8 +78,6 @@ func refMinimalTextChanges(before, after []doc.Item) []TextChange {
 	am, bm := a[prefix:len(a)-suffix], b[prefix:len(b)-suffix]
 	matches := myersMatches(am, bm)
 	if matches == nil && (len(am) > 0 || len(bm) > 0) {
-		// A fallback over a very large dissimilar middle has no useful
-		// internal anchors; the common ends already keep it localized.
 		return []TextChange{{From: cellOffset(a, prefix, aLen), To: cellOffset(a, len(a)-suffix, aLen),
 			Items: itemsOfCells(b[prefix : len(b)-suffix])}}
 	}

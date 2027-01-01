@@ -33,7 +33,7 @@ func climbed(c *policy.Ctx, sel doc.Selection) *rung {
 }
 
 // expand climbs one rung of the whole ladder.
-func expand(c *policy.Ctx, _ vocab.ExpandSelection, _ policy.At[doc.SlotRef]) policy.Result {
+func expand(c *policy.Ctx, _ ExpandSelection, _ policy.At[doc.SlotRef]) policy.Result {
 	cands := append(candidatesAt(c), textRungs(c)...)
 	order(c, cands)
 	return climb(c, dedupe(c, cands))
@@ -41,7 +41,7 @@ func expand(c *policy.Ctx, _ vocab.ExpandSelection, _ policy.At[doc.SlotRef]) po
 
 // shrink goes back to where the last rung climbed from, the rung below
 // standing again; with nothing climbed to the selection, it does nothing.
-func shrink(c *policy.Ctx, _ vocab.ShrinkSelection, _ policy.At[doc.SlotRef]) policy.Result {
+func shrink(c *policy.Ctx, _ ShrinkSelection, _ policy.At[doc.SlotRef]) policy.Result {
 	r := climbed(c, c.Selection())
 	if r == nil {
 		return policy.Swallow

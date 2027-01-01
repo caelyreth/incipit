@@ -28,13 +28,14 @@ const (
 	IntentReturn
 	IntentSelectScope
 	IntentDismiss
-	IntentMoveNode
 	IntentTimer
 	IntentUndo
 	IntentRedo
 	IntentCommand
 	numIntents
 )
+
+var intentLine = NewIntentKind("SelectLine")
 
 // IntentKinds lists the primitive intent kinds.
 func IntentKinds() []IntentKind {
@@ -54,7 +55,7 @@ var intentNames = struct {
 	names []string
 }{names: []string{"", "Type", "Delete", "Break", "SoftBreak", "Paste", "Cut", "Compose",
 	"CancelComposition", "Move", "VisualMove", "Place", "Leave", "Return", "SelectScope", "Dismiss",
-	"MoveNode", "Timer", "Undo", "Redo", "Command"}}
+	"Timer", "Undo", "Redo", "Command"}}
 
 // NewIntentKind declares a feature's intent kind. The name is its
 // identity: declaring a name again returns the same kind.
@@ -121,8 +122,6 @@ const (
 	LineEnd
 	PageUp
 	PageDown
-	Left
-	Right
 )
 
 // Text intents.
@@ -161,20 +160,21 @@ type (
 		Dir    Direction
 		Extend bool
 	}
-	// VisualMove carries the stop the renderer resolved for Dir, the goal
-	// x to keep across lines, and whether the caret stood at the edge of
-	// its surface.
+	// VisualMove carries the stop the renderer resolved for Dir and the goal
+	// x to keep across lines.
 	VisualMove struct {
-		Dir           VisualDirection
-		Target        doc.Caret
-		GoalX         float32
-		AtSurfaceEdge bool
-		Extend        bool
+		Dir    VisualDirection
+		Target doc.Caret
+		GoalX  float32
+		Extend bool
 	}
+	// SelectLine selects the caret's line, from Start to End, as the
+	// renderer resolved them; with whole lines selected, the next one
+	// with them.
+	SelectLine struct{ Start, End doc.Caret }
 	// Place puts the caret at a stop the renderer hit, as a click does;
 	// Clicks is the press's count in a run of quick clicks, as the system
-	// counts it, read as a step of the run (Click); Toggle adds to a
-	// selection.
+	// counts it, read as a step of the run (Click).
 	// Node, when set, is an object the pointer hit. Over is the side of
 	// Stop the grapheme under the pointer lies on, zero off text: what a
 	// click is on, which the nearest stop alone does not say.
@@ -184,7 +184,6 @@ type (
 		Over   Direction
 		Clicks int
 		Extend bool
-		Toggle bool
 		// Anchor, when set with Extend, is the place the range extends
 		// from. A pointer gesture carries its press place here so the
 		// engine need not own the gesture in progress.
@@ -201,12 +200,6 @@ type (
 	SelectScope struct{}
 	Dismiss     struct{}
 )
-
-// MoveNode moves a node to a position, as a drag does.
-type MoveNode struct {
-	ID     doc.ID
-	Target doc.Pos
-}
 
 // Timer answers a deadline the engine published.
 type Timer struct{ Deadline time.Time }
@@ -239,7 +232,7 @@ func (Leave) Kind() IntentKind             { return IntentLeave }
 func (Return) Kind() IntentKind            { return IntentReturn }
 func (SelectScope) Kind() IntentKind       { return IntentSelectScope }
 func (Dismiss) Kind() IntentKind           { return IntentDismiss }
-func (MoveNode) Kind() IntentKind          { return IntentMoveNode }
+func (SelectLine) Kind() IntentKind        { return intentLine }
 func (Timer) Kind() IntentKind             { return IntentTimer }
 func (Undo) Kind() IntentKind              { return IntentUndo }
 func (Redo) Kind() IntentKind              { return IntentRedo }

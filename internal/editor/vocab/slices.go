@@ -742,3 +742,11 @@ func BlockCaret(r doc.Reader, gap doc.Pos, edge Direction) (doc.Caret, bool) {
 	}
 	return doc.CaretAt(doc.At(ref, off)), true
 }
+
+func itemsLen(items []doc.Item) int {
+	n := 0
+	for _, it := range items {
+		n += it.Len()
+	}
+	return n
+}

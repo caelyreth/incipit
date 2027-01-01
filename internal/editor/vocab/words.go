@@ -145,3 +145,16 @@ func maskNodes(flat string) string {
 	}
 	return string(b)
 }
+
+// LineAround is the line of text holding [from, to): from the line break
+// before from to the one at or after to.
+func LineAround(text string, from, to int) (int, int) {
+	from, to = max(0, min(from, len(text))), max(0, min(max(from, to), len(text)))
+	for from > 0 && text[from-1] != '\n' {
+		from--
+	}
+	for to < len(text) && text[to] != '\n' {
+		to++
+	}
+	return from, to
+}

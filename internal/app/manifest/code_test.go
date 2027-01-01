@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/caelyreth/incipit/internal/editor/doc"
+	"github.com/caelyreth/incipit/internal/editor/policies/deletion"
 	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 )
@@ -110,7 +111,7 @@ func TestBackspaceAfterCodeHoldsItFirst(t *testing.T) {
 	p.want("page(code(x) paragraph(y))")
 	armed := false
 	for _, pt := range p.e.Decorations(1).Paints {
-		if pt.Group == vocab.GroupArmed && len(pt.Covers) == 1 && pt.Covers[0].Whole {
+		if pt.Group == deletion.GroupArmed && len(pt.Covers) == 1 && pt.Covers[0].Whole {
 			armed = true
 		}
 	}

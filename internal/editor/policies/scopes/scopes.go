@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/caelyreth/incipit/internal/editor/doc"
+	"github.com/caelyreth/incipit/internal/editor/offers"
 	"github.com/caelyreth/incipit/internal/editor/policy"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 )
@@ -18,21 +19,39 @@ import (
 // ID is the policy's id.
 const ID = "scopes"
 
+// GroupScope is the highlight group for the active textual scope at a caret.
+var GroupScope = vocab.NewGroup("scope", 0)
+
+var (
+	intentExpand = vocab.NewIntentKind("ExpandSelection")
+	intentShrink = vocab.NewIntentKind("ShrinkSelection")
+)
+
+// ExpandSelection grows the selection one rung up its structural ladder:
+// word, sentence, block, enclosing scopes, page.
+type ExpandSelection struct{}
+
+// ShrinkSelection returns to the selection ExpandSelection climbed from.
+type ShrinkSelection struct{}
+
+func (ExpandSelection) Kind() vocab.IntentKind { return intentExpand }
+func (ShrinkSelection) Kind() vocab.IntentKind { return intentShrink }
+
 // Policy is the scopes policy.
 var Policy = policy.Define(ID, func(p *policy.P) {
 	policy.On(p, "select", policy.Intent[vocab.SelectScope](), policy.Slot.Inside(), grow).Any()
-	policy.On(p, "expand", policy.Intent[vocab.ExpandSelection](), policy.Slot.Inside(), expand).Any()
-	policy.On(p, "shrink", policy.Intent[vocab.ShrinkSelection](), policy.Slot.Inside(), shrink).Any()
+	policy.On(p, "expand", policy.Intent[ExpandSelection](), policy.Slot.Inside(), expand).Any()
+	policy.On(p, "shrink", policy.Intent[ShrinkSelection](), policy.Slot.Inside(), shrink).Any()
 	writing := policy.Spans(policy.SpanWriting)
-	p.Command("scopes.expand", "commands.expandSelection", vocab.ExpandSelection{}, policy.Key("alt+shift+primary+right"),
-		policy.Offer(vocab.SelectionOffers, 1, "right", writing))
-	p.Command("scopes.shrink", "commands.shrinkSelection", vocab.ShrinkSelection{}, policy.Key("alt+shift+primary+left"),
-		policy.Offer(vocab.SelectionOffers, 0, "left", writing))
+	p.Command("scopes.expand", "commands.expandSelection", ExpandSelection{}, policy.Key("alt+shift+primary+right"),
+		policy.Offer(offers.SelectionOffers, 1, "right", writing))
+	p.Command("scopes.shrink", "commands.shrinkSelection", ShrinkSelection{}, policy.Key("alt+shift+primary+left"),
+		policy.Offer(offers.SelectionOffers, 0, "left", writing))
 	leavable := policy.Role(vocab.RoleLeavable)
 	policy.On(p, "leave-selecting", policy.Intent[vocab.Dismiss](), leavable.Nodes().Own(), selectScope).Caret()
 	policy.On(p, "enter-selected", policy.Intent[vocab.Dismiss](), leavable.Selected(), enterScope).Node()
 	// The innermost textual scope at a collapsed caret.
-	p.Paint(vocab.GroupScope, leavable.Facts().Inside())
+	p.Paint(GroupScope, leavable.Facts().Inside())
 
 	// The card's demonstration, played by the engine itself.
 	p.Showcase(2400*time.Millisecond,

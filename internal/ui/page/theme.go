@@ -7,6 +7,11 @@ package page
 import (
 	"cmp"
 
+	"github.com/caelyreth/incipit/internal/editor/policies/deletion"
+	"github.com/caelyreth/incipit/internal/editor/policies/feedback"
+	"github.com/caelyreth/incipit/internal/editor/policies/find"
+	"github.com/caelyreth/incipit/internal/editor/policies/pairs"
+	"github.com/caelyreth/incipit/internal/editor/policies/scopes"
 	"github.com/caelyreth/incipit/internal/editor/present"
 	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
@@ -45,7 +50,7 @@ func ThemeWith(t theme.Theme, opts ThemeOpts) present.Theme {
 		profile.GroupCodeMark: {Set: present.SetFont | present.SetBackground | present.SetSize, Font: present.FontMono,
 			Size: 0.9, Background: pack(t.Surface.Inset)},
 		profile.GroupStrike:        {Set: present.SetStrike | present.SetColor, Strike: true, Color: pack(t.Text.Muted)},
-		vocab.GroupGhost:           {Set: present.SetColor, Color: pack(t.Prose.Notation)},
+		profile.GroupGhost:         {Set: present.SetColor, Color: pack(t.Prose.Notation)},
 		profile.GroupCode:          {Set: present.SetFont | present.SetSize | present.SetPanel, Font: present.FontMono, Size: 0.9, Panel: true},
 		profile.GroupFormulaSource: {Set: present.SetFont | present.SetColor, Font: present.FontMono, Color: pack(t.Accent.Foreground)},
 		profile.GroupQuote:         {Set: present.SetColor, Color: pack(t.Text.Muted)},
@@ -86,7 +91,7 @@ func ThemeWith(t theme.Theme, opts ThemeOpts) present.Theme {
 		// wherever it is, text or object, so one look means "goes next".
 		vocab.GroupSelection: {Set: present.SetBackground | present.SetOutline, Background: pack(t.Prose.Selection),
 			Outline: pack(t.Accent.Strong)},
-		vocab.GroupArmed: {Set: present.SetLine | present.SetLineColor | present.SetOutline,
+		deletion.GroupArmed: {Set: present.SetLine | present.SetLineColor | present.SetOutline,
 			Line: present.LineBox, LineColor: pack(t.Families[theme.Remnant].Foreground), Outline: pack(t.Families[theme.Remnant].Foreground)},
 		// A tag reads as one, quietly: the neutral fill a list shows tags
 		// in, so tags add no hue to the page.
@@ -105,19 +110,19 @@ func ThemeWith(t theme.Theme, opts ThemeOpts) present.Theme {
 		// An inline prediction reads as text not yet written.
 		profile.GroupSuggestion: {Set: present.SetColor, Color: pack(t.Text.Muted)},
 
-		vocab.GroupPairMatch: {Set: present.SetBackground, Background: pack(t.Families[t.AccentFamily].Surface.ScaleAlpha(0.60))},
-		vocab.GroupScope: {Set: present.SetLine | present.SetLineColor, Line: present.LineUnder,
+		pairs.GroupPairMatch: {Set: present.SetBackground, Background: pack(t.Families[t.AccentFamily].Surface.ScaleAlpha(0.60))},
+		scopes.GroupScope: {Set: present.SetLine | present.SetLineColor, Line: present.LineUnder,
 			LineColor: pack(t.Families[t.AccentFamily].Muted)},
-		vocab.GroupPulse: {Set: present.SetBackground | present.SetLine | present.SetLineColor | present.SetOutline,
+		feedback.GroupPulse: {Set: present.SetBackground | present.SetLine | present.SetLineColor | present.SetOutline,
 			Background: pack(t.Families[theme.Life].Surface.ScaleAlpha(0.65)), Line: present.LineUnder,
 			LineColor: pack(t.Families[theme.Life].Foreground), Outline: pack(t.Families[theme.Life].Foreground)},
 	}
 	// A find's matches are underlined in Regolith, quietly; the one the
 	// selection went to flashes in the hue and keeps the selection's wash,
 	// so the current match is the loudest on the page.
-	th[vocab.GroupFindMatch] = present.Style{Set: present.SetLine | present.SetLineColor, Line: present.LineUnder,
+	th[find.GroupMatch] = present.Style{Set: present.SetLine | present.SetLineColor, Line: present.LineUnder,
 		LineColor: pack(t.Families[theme.Regolith].Foreground)}
-	th[vocab.GroupFindFlash] = present.Style{Set: present.SetBackground | present.SetLine | present.SetLineColor | present.SetOutline,
+	th[find.GroupFlash] = present.Style{Set: present.SetBackground | present.SetLine | present.SetLineColor | present.SetOutline,
 		Background: pack(t.Families[theme.Regolith].Muted), Line: present.LineBox,
 		LineColor: pack(t.Families[theme.Regolith].Foreground), Outline: pack(t.Families[theme.Regolith].Foreground)}
 	for level := 1; level <= 6; level++ {

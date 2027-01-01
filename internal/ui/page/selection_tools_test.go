@@ -9,6 +9,7 @@ import (
 	"ekesti.dev/etch/ui/uitest"
 	"github.com/caelyreth/incipit/internal/app/keymap"
 	"github.com/caelyreth/incipit/internal/editor/doc"
+	"github.com/caelyreth/incipit/internal/editor/offers"
 	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 	"github.com/caelyreth/incipit/locales"
@@ -41,7 +42,7 @@ func selectSpan(t *testing.T, el *Element, ref doc.SlotRef, from, to int) {
 
 // toolOn is whether the tool over the selection is on.
 func toolOn(el *Element, id string) bool {
-	for _, g := range el.Tools(vocab.SurfaceTools) {
+	for _, g := range el.Tools(offers.SurfaceTools) {
 		for _, tool := range g.Tools {
 			if tool.ID == id {
 				return tool.On

@@ -54,25 +54,12 @@ func (g Group) Fallback() Group {
 	return groups.fallback[g]
 }
 
-// The groups of generic editor states.
+// The groups of universal editor states.
 var (
 	GroupText        = NewGroup("text", 0)
-	GroupGhost       = NewGroup("notation.ghost", 0)
 	GroupComposition = NewGroup("composition", 0)
 	// GroupSelection styles what the selection covers.
 	GroupSelection = NewGroup("selection", 0)
-	// GroupArmed styles what the next delete takes, held by the first.
-	GroupArmed = NewGroup("armed", 0)
-	// GroupPairMatch styles the pair or mark a caret is inside.
-	GroupPairMatch = NewGroup("pair.match", 0)
-	// GroupScope styles the innermost textual scope at the caret.
-	GroupScope = NewGroup("scope", 0)
-	// GroupPulse styles text a rewrite or history changed.
-	GroupPulse = NewGroup("feedback.pulse", 0)
-	// GroupFindMatch styles a match of a sheet's find; GroupFindFlash the
-	// match the selection went to, for a moment.
-	GroupFindMatch = NewGroup("find.match", 0)
-	GroupFindFlash = NewGroup("find.flash", 0)
 )
 
 // Phases and origin classes are the document's.

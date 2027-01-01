@@ -16,6 +16,7 @@ import (
 	"github.com/caelyreth/incipit/internal/app/workspace"
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/engine"
+	"github.com/caelyreth/incipit/internal/editor/offers"
 	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 	"github.com/caelyreth/incipit/internal/ui/components"
@@ -307,7 +308,7 @@ func (a *AppState) BindShell() {
 	}
 	a.Shell.Tools = func() []components.ToolGroup {
 		if el := a.frontEditor(); el != nil {
-			return el.Tools(vocab.SurfaceDock)
+			return el.Tools(offers.SurfaceDock)
 		}
 		return nil
 	}

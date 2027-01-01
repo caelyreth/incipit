@@ -21,10 +21,13 @@ const PulseFor = 620 * time.Millisecond
 // Pulse marks text a rewrite or history changed.
 var Pulse = policy.NewAnnotationKind("feedback.pulse", false)
 
+// GroupPulse is the highlight group for feedback pulses.
+var GroupPulse = vocab.NewGroup("feedback.pulse", 0)
+
 // Policy is the feedback policy.
 var Policy = policy.Define(ID, func(p *policy.P) {
 	p.Annotation(Pulse, valid)
-	p.Decorate(Pulse, vocab.GroupPulse)
+	p.Decorate(Pulse, GroupPulse)
 	p.Observe("pulse", policy.Trigger{}, observe)
 
 	// The card's demonstration, played by the engine itself.

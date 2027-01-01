@@ -40,6 +40,13 @@ import (
 // ID is the policy's id.
 const ID = "notation"
 
+type side uint8
+
+const (
+	sideOpen side = iota + 1
+	sideClose
+)
+
 // Reveal modes, as option values.
 const (
 	RevealShown  = "shown"
@@ -83,11 +90,11 @@ var Policy = policy.Define(ID, func(p *policy.P) {
 		// A mark is a pair, and a scope to leave, however its signs are
 		// drawn.
 		spans: policy.KeyedFacts(p, "span", func(s markSpan) doc.MarkKind { return s.Mark.Kind },
-			policy.Provides(boundSpan, vocab.RolePair, vocab.RoleLeavable, vocab.RoleCloser, vocab.RoleStructure)),
+			policy.Provides(boundSpan, vocab.RoleLeavable, vocab.RoleCloser, vocab.RoleStructure)),
 		markers: policy.KeyedFacts(p, "marker", func(g markerGhost) doc.Kind { return g.Marker.Kind }, policy.Projects()),
 		fences:  policy.Facts[closingFence](p, "fence", policy.Projects()),
 	}
-	p.Paint(vocab.GroupPairMatch, k.spans.Inside())
+	p.Paint(vocab.NewGroup("pair.match", 0), k.spans.Inside())
 	// A code block's text is literal: notation spells only its fences,
 	// drawn whatever the reveal mode, as every block's marker is.
 	p.Analyze(policy.Lines, analyze(sp, k), k.all(), policy.Config(sp),
@@ -224,7 +231,7 @@ func (k kinds) all() []policy.FactID {
 // its marker, the opening fence with its info string, before its first
 // line, and the closing fence after its last.
 func analyzeFences(k kinds) func(u *policy.Unit, e *policy.Emit) {
-	ghost := []vocab.Group{vocab.GroupGhost}
+	ghost := []vocab.Group{profile.GroupGhost}
 	return func(u *policy.Unit, e *policy.Emit) {
 		if m, ok := u.Context.(profile.Marker); ok && u.From == 0 && m.Kind == profile.Code {
 			k.markers.Glyph(e, 0, policy.Glyph{Spelling: m.Spelling(), Attach: policy.AttachBefore, Groups: ghost, Block: true},
@@ -355,11 +362,11 @@ func analyze(sp spelling, k kinds) func(u *policy.Unit, e *policy.Emit) {
 			case i > 0:
 				at = runs[i-1].to
 			}
-			type side struct {
+			type ghostSide struct {
 				g     markGhost
 				reach int
 			}
-			var closing, opening []side
+			var closing, opening []ghostSide
 			if i > 0 {
 				for _, m := range runs[i-1].marks {
 					if has(i, m) {
@@ -374,7 +381,7 @@ func analyze(sp spelling, k kinds) func(u *policy.Unit, e *policy.Emit) {
 						j--
 					}
 					back := at - runs[j].from
-					closing = append(closing, side{markGhost{Side: vocab.Close, Mark: m, Spelling: s, Back: back}, back})
+					closing = append(closing, ghostSide{markGhost{Side: sideClose, Mark: m, Spelling: s, Back: back}, back})
 				}
 			}
 			if i < len(runs) {
@@ -391,17 +398,17 @@ func analyze(sp spelling, k kinds) func(u *policy.Unit, e *policy.Emit) {
 						j++
 					}
 					ahead := runs[j].to - at
-					opening = append(opening, side{markGhost{Side: vocab.Open, Mark: m, Spelling: s, Ahead: ahead}, ahead})
+					opening = append(opening, ghostSide{markGhost{Side: sideOpen, Mark: m, Spelling: s, Ahead: ahead}, ahead})
 				}
 			}
 			// Innermost closes first; outermost opens first.
-			slices.SortStableFunc(closing, func(a, b side) int {
+			slices.SortStableFunc(closing, func(a, b ghostSide) int {
 				if a.reach != b.reach {
 					return a.reach - b.reach
 				}
 				return depth(a.g.Mark.Kind) - depth(b.g.Mark.Kind)
 			})
-			slices.SortStableFunc(opening, func(a, b side) int {
+			slices.SortStableFunc(opening, func(a, b ghostSide) int {
 				if a.reach != b.reach {
 					return b.reach - a.reach
 				}
@@ -411,15 +418,15 @@ func analyze(sp spelling, k kinds) func(u *policy.Unit, e *policy.Emit) {
 			// below the boundary, stop 0; opening signs above it.
 			put := func(g markGhost) {
 				attach := policy.AttachAfter
-				if g.Side == vocab.Close {
+				if g.Side == sideClose {
 					attach = policy.AttachBefore
 				}
 				ref := k.signs.Glyph(e, at, policy.Glyph{Spelling: g.Spelling, Attach: attach, Hidden: sp.Hidden,
-					Groups: []vocab.Group{vocab.GroupGhost, profile.MarkGroup(g.Mark.Kind)}}, g)
+					Groups: []vocab.Group{profile.GroupGhost, profile.MarkGroup(g.Mark.Kind)}}, g)
 				switch g.Side {
-				case vocab.Open:
+				case sideOpen:
 					opens[signKey{g.Mark.Kind, at + g.Ahead}] = ref
-				case vocab.Close:
+				case sideClose:
 					if o, ok := opens[signKey{g.Mark.Kind, at}]; ok {
 						k.spans.Between(e, o, ref, markSpan{Mark: g.Mark, Spelling: g.Spelling})
 					}
@@ -433,7 +440,7 @@ func analyze(sp spelling, k kinds) func(u *policy.Unit, e *policy.Emit) {
 				// a stop before its first glyph and after each, then its
 				// separator, then the text's own stop.
 				k.markers.Glyph(e, 0, policy.Glyph{Spelling: sp.markerSpelling(*marker, u.Enclosing), Attach: policy.AttachBefore,
-					Groups: []vocab.Group{vocab.GroupGhost}, Block: true}, markerGhost{Marker: *marker})
+					Groups: []vocab.Group{profile.GroupGhost}, Block: true}, markerGhost{Marker: *marker})
 			}
 			for _, o := range opening {
 				put(o.g)
@@ -450,7 +457,7 @@ func sameMark(a, b doc.Mark) bool { return a.Kind == b.Kind && a.Attrs.Equal(b.A
 // line, so its reach is relative: Back and Ahead reach from the sign to
 // the run's edges.
 type markGhost struct {
-	Side     vocab.Side
+	Side     side
 	Mark     doc.Mark
 	Spelling vocab.Spelling
 	Back     int
@@ -511,21 +518,7 @@ func (s markSpan) Extent() []vocab.Edge {
 	open, close := s.Sides()
 	return []vocab.Edge{open, close}
 }
-func (s markSpan) Remove() vocab.Edit { return s.EditSide(vocab.Open, "") }
-
-// EditSide reinterprets a side's new spelling through the notation set:
-// the run takes the mark the spelling spells, or none for no spelling.
-// Signs spell both sides alike, so either side edits the whole run.
-func (s markSpan) EditSide(_ vocab.Side, sp vocab.Spelling) vocab.Edit {
-	if sp == "" {
-		return vocab.ClearMark(s.run(), s.Mark.Kind)
-	}
-	k, ok := profile.MarkOfSpelling(sp)
-	if !ok || k == s.Mark.Kind {
-		return vocab.Sequence()
-	}
-	return vocab.Sequence(vocab.ClearMark(s.run(), s.Mark.Kind), vocab.ApplyMark(s.run(), doc.Mark{Kind: k}))
-}
+func (s markSpan) Remove() vocab.Edit { return vocab.ClearMark(s.run(), s.Mark.Kind) }
 
 // Closes: any delimiter of the mark's kind closes it, whichever spelling
 // is drawn.
@@ -925,7 +918,7 @@ func toggleBox(_ *policy.Ctx, _ vocab.Type, at policy.At[markerGhost]) policy.Re
 // clickBox flips the task box a click lands among the glyphs of, the
 // caret staying; any other click places the caret as clicks do.
 func clickBox(c *policy.Ctx, k kinds, in vocab.Place) policy.Result {
-	if in.Extend || in.Toggle || in.Node != 0 {
+	if in.Extend || in.Node != 0 {
 		return policy.Pass
 	}
 	for _, f := range c.Facts(in.Stop.Pos.Ref(), k.markers.Kind()) {
@@ -986,7 +979,7 @@ func (l layout) marks(k kinds, s int) *doc.MarkSet {
 		if !ok || f.Outer.From.Stop >= s {
 			continue
 		}
-		if g.Side == vocab.Close {
+		if g.Side == sideClose {
 			ms = ms.Without(g.Mark.Kind)
 		} else {
 			ms = ms.With(g.Mark)

@@ -188,12 +188,12 @@ func TestTheActiveScopeIsHighlighted(t *testing.T) {
 	t.Parallel()
 	p := open(t)
 	p.typeText("a *b")
-	if p.painted(vocab.GroupScope) != 1 {
-		t.Fatalf("scope highlights = %d", p.painted(vocab.GroupScope))
+	if p.painted(GroupScope) != 1 {
+		t.Fatalf("scope highlights = %d", p.painted(GroupScope))
 	}
 	p.do(vocab.Leave{})
-	if p.painted(vocab.GroupScope) != 0 {
-		t.Fatalf("the scope stayed highlighted outside it: %d", p.painted(vocab.GroupScope))
+	if p.painted(GroupScope) != 0 {
+		t.Fatalf("the scope stayed highlighted outside it: %d", p.painted(GroupScope))
 	}
 }
 
@@ -204,7 +204,7 @@ func TestAnUnopenedDelimiterIsNotAScope(t *testing.T) {
 	for _, input := range []string{"*", "**"} {
 		p := open(t)
 		p.typeText(input)
-		if got := p.painted(vocab.GroupScope); got != 0 {
+		if got := p.painted(GroupScope); got != 0 {
 			t.Fatalf("%q painted %d scope highlights", input, got)
 		}
 	}
@@ -284,22 +284,22 @@ func TestExpandClimbsTheLadderAndShrinkRetracesIt(t *testing.T) {
 	p.do(vocab.Move{Unit: vocab.ByGrapheme, Dir: vocab.Backward})
 	caret := p.selection()
 
-	p.do(vocab.ExpandSelection{})
+	p.do(ExpandSelection{})
 	p.wantSpan("word", 10, 12)
-	p.do(vocab.ExpandSelection{})
+	p.do(ExpandSelection{})
 	p.wantSpan("sentence", 7, 12)
-	p.do(vocab.ExpandSelection{})
+	p.do(ExpandSelection{})
 	p.wantSpan("block", 0, 12)
 
-	p.do(vocab.ShrinkSelection{})
+	p.do(ShrinkSelection{})
 	p.wantSpan("back to the sentence", 7, 12)
-	p.do(vocab.ShrinkSelection{})
+	p.do(ShrinkSelection{})
 	p.wantSpan("back to the word", 10, 12)
-	p.do(vocab.ShrinkSelection{})
+	p.do(ShrinkSelection{})
 	if got := p.selection(); got.Anchor != caret.Anchor || got.Head != caret.Head {
 		t.Fatalf("shrinking all the way made %+v, want the caret %+v", got, caret)
 	}
-	p.do(vocab.ShrinkSelection{})
+	p.do(ShrinkSelection{})
 	if got := p.selection(); got.Head != caret.Head || !got.IsCollapsed() {
 		t.Fatalf("shrinking past the caret moved it to %+v", got)
 	}
@@ -311,7 +311,7 @@ func TestExpandTakesTheWordEndingAtTheCaret(t *testing.T) {
 	t.Parallel()
 	p := open(t)
 	p.typeText("ab cd")
-	p.do(vocab.ExpandSelection{})
+	p.do(ExpandSelection{})
 	p.wantSpan("word before the caret", 3, 5)
 
 	p = open(t)
@@ -319,7 +319,7 @@ func TestExpandTakesTheWordEndingAtTheCaret(t *testing.T) {
 	for range 3 {
 		p.do(vocab.Move{Unit: vocab.ByGrapheme, Dir: vocab.Backward})
 	}
-	p.do(vocab.ExpandSelection{})
+	p.do(ExpandSelection{})
 	p.wantSpan("no word at the space", 0, 6)
 }
 
@@ -329,10 +329,10 @@ func TestShrinkForgetsAClimbMovedAwayFrom(t *testing.T) {
 	t.Parallel()
 	p := open(t)
 	p.typeText("ab cd")
-	p.do(vocab.ExpandSelection{})
+	p.do(ExpandSelection{})
 	p.do(vocab.Move{Unit: vocab.ByGrapheme, Dir: vocab.Backward, Extend: true})
 	before := p.selection()
-	p.do(vocab.ShrinkSelection{})
+	p.do(ShrinkSelection{})
 	if got := p.selection(); got != before {
 		t.Fatalf("shrink after moving made %+v, want %+v left alone", got, before)
 	}
@@ -347,7 +347,7 @@ func TestSelectScopeSkipsTheTextRungsAndShrinksBack(t *testing.T) {
 	caret := p.selection()
 	p.do(vocab.SelectScope{})
 	p.wantSpan("select all", 0, 9)
-	p.do(vocab.ShrinkSelection{})
+	p.do(ShrinkSelection{})
 	if got := p.selection(); got.Head != caret.Head || !got.IsCollapsed() {
 		t.Fatalf("shrink from select all made %+v, want the caret", got)
 	}

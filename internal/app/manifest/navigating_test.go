@@ -3,6 +3,7 @@ package manifest
 import (
 	"testing"
 
+	"github.com/caelyreth/incipit/internal/editor/policies/navigation"
 	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 )
@@ -14,9 +15,9 @@ func TestMatchPairGoesBetweenAPairsEnds(t *testing.T) {
 	p := open(t)
 	p.typeText("a (bc")
 	p.do(left)
-	p.do(vocab.MatchPair{})
+	p.do(navigation.MatchPair{})
 	p.typeText("1")
-	p.do(vocab.MatchPair{})
+	p.do(navigation.MatchPair{})
 	p.typeText("2")
 	p.want("page(paragraph(a (2bc1)))")
 }
@@ -26,7 +27,7 @@ func TestMatchPairGoesBetweenAMarksEnds(t *testing.T) {
 	t.Parallel()
 	p := open(t)
 	p.typeText("a **bold")
-	p.do(vocab.MatchPair{})
+	p.do(navigation.MatchPair{})
 	p.typeText("x")
 	p.want("page(paragraph(a <xbold>))")
 }
@@ -36,7 +37,7 @@ func TestMatchPairOutsideAPairStays(t *testing.T) {
 	t.Parallel()
 	p := open(t)
 	p.typeText("ab")
-	p.do(vocab.MatchPair{})
+	p.do(navigation.MatchPair{})
 	p.typeText("c")
 	p.want("page(paragraph(abc))")
 }

@@ -6,6 +6,7 @@ import (
 
 	"github.com/caelyreth/incipit/internal/app/keymap"
 	"github.com/caelyreth/incipit/internal/editor/engine"
+	"github.com/caelyreth/incipit/internal/editor/offers"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 	"github.com/caelyreth/incipit/locales"
 	"ekesti.dev/etch"
@@ -239,7 +240,7 @@ type commandItem struct {
 }
 
 // offerItem is an item of the Format menu and the command the rules
-// offer it for (vocab.SurfaceMenuBar), whose key and state it shows; its
+// offer it for (offers.SurfaceMenuBar), whose key and state it shows; its
 // key is spelled as a commandItem's is.
 type offerItem struct {
 	item        *menu.MenuItem
@@ -258,7 +259,7 @@ func (a *AppState) offeredItems() []*menu.MenuItem {
 	}
 	var out []*menu.MenuItem
 	for _, g := range a.Product.Program.Offered() {
-		if g.Group.In&vocab.SurfaceMenuBar == 0 {
+		if g.Group.In&offers.SurfaceMenuBar == 0 {
 			continue
 		}
 		for _, c := range g.Commands {
@@ -269,7 +270,7 @@ func (a *AppState) offeredItems() []*menu.MenuItem {
 					a.refreshEditorChrome()
 				}
 			})}
-			if g.Group.Shape != vocab.OfferActions {
+			if g.Group.Shape != offers.OfferActions {
 				item.Type = menu.MenuItemCheckbox
 			}
 			a.offerItems = append(a.offerItems, offerItem{item: item, id: id})
@@ -346,12 +347,12 @@ func (a *AppState) syncMenu() {
 	hasPage := desk && mounted
 	// The offered items are as the rules offer them for the page in
 	// front: enabled where they can run, checked where they are on.
-	offers := a.menuOffers
-	clear(offers)
+	offered := a.menuOffers
+	clear(offered)
 	if el := a.pageElement(); hasPage && el != nil {
-		for _, g := range el.Editor.Engine.Offers(el.Editor.View, vocab.SurfaceMenuBar) {
+		for _, g := range el.Editor.Engine.Offers(el.Editor.View, offers.SurfaceMenuBar) {
 			for _, o := range g.Offers {
-				offers[o.Command] = o
+				offered[o.Command] = o
 			}
 		}
 	}
@@ -360,7 +361,7 @@ func (a *AppState) syncMenu() {
 		if hasPage && !a.recording {
 			accelerator = f.accelerator
 		}
-		o := offers[f.id]
+		o := offered[f.id]
 		a.showItem(f.item, menuShown{accelerator: accelerator, label: f.item.Label, enabled: o.Available && hasPage, checked: o.On})
 	}
 	// While the field is in front, Undo and Redo are its own, named for

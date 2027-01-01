@@ -168,7 +168,7 @@ func containerIndent(look vocab.Presentation, r doc.Reader, id doc.ID) (int, boo
 	}
 	slices.Reverse(anc)
 	path := append(anc[1:], id)
-	ctx := vocab.Container{}
+	var ctx vocab.Container
 	for _, pid := range path {
 		n, ok := r.Node(pid)
 		if !ok {
@@ -184,7 +184,10 @@ func containerIndent(look vocab.Presentation, r doc.Reader, id doc.ID) (int, boo
 		}
 		ctx = c.Inner
 	}
-	return ctx.Indent, true
+	if ind, ok := ctx.(interface{ IndentLevel() int }); ok {
+		return ind.IndentLevel(), true
+	}
+	return 0, true
 }
 
 func unitIDFor(r doc.Reader, pres []*present.Presentation, id doc.ID) doc.ID {
