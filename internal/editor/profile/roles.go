@@ -1,21 +1,61 @@
 package profile
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 )
 
-// Profile is the product profile as the framework reads it.
-var Profile vocab.Profile = product{}
+// Profile is the default product profile with all built-in capabilities enabled.
+var Profile vocab.Profile = ProfileFor(vocab.CapsAll)
 
-type product struct{}
+// ProfileFor returns a vocab.Profile compiled for caps and optional extension
+// KindBundles.
+func ProfileFor(caps vocab.CapabilitySet, bundles ...KindBundle) vocab.Profile {
+	return product{
+		caps:    caps,
+		schema:  SchemaFor(caps, bundles...),
+		bundles: activeBundles(caps, bundles),
+	}
+}
 
-func (product) Schema() *doc.Schema             { return Schema() }
-func (product) Roles(k doc.Kind) []vocab.RoleID { return NodeRoles(k) }
-func (product) Role(r doc.Reader, n *doc.Node, role vocab.RoleID) (any, bool) {
-	return NodeRole(r, n, role)
+type product struct {
+	caps    vocab.CapabilitySet
+	schema  *doc.Schema
+	bundles []KindBundle
+}
+
+func (p product) Schema() *doc.Schema { return p.schema }
+
+func (p product) Roles(k doc.Kind) []vocab.RoleID {
+	roles := kindRoles(k)
+	for _, b := range p.bundles {
+		if b.Roles != nil {
+			roles = append(roles, b.Roles.Roles(k)...)
+		}
+	}
+	if spec, ok := p.schema.Kind(k); ok && spec.Object && len(spec.Slots) > 0 && k != OpaqueInline {
+		if !slices.Contains(roles, vocab.RoleLeavable.ID) {
+			roles = append([]vocab.RoleID{vocab.RoleLeavable.ID}, roles...)
+		}
+	}
+	return roles
+}
+
+func (p product) Role(r doc.Reader, n *doc.Node, role vocab.RoleID) (any, bool) {
+	if v, ok := nodeRole(r, n, role, p.Roles); ok {
+		return v, true
+	}
+	for _, b := range p.bundles {
+		if b.Roles != nil {
+			if v, ok := b.Roles.Role(r, n, role); ok {
+				return v, true
+			}
+		}
+	}
+	return nil, false
 }
 
 func (product) Dissolve(tx *doc.Tx, id doc.ID) (doc.ID, bool, error) {
@@ -37,8 +77,8 @@ func (product) Dissolve(tx *doc.Tx, id doc.ID) (doc.ID, bool, error) {
 	return id, true, nil
 }
 
-func (product) PlainText(n *doc.Node) (string, bool) {
-	g, ok := GridNode(Schema(), n)
+func (p product) PlainText(n *doc.Node) (string, bool) {
+	g, ok := GridNode(p.schema, n)
 	if !ok {
 		return "", false
 	}
@@ -51,7 +91,7 @@ func (product) PlainText(n *doc.Node) (string, bool) {
 			if j > 0 {
 				b.WriteByte('\t')
 			}
-			b.WriteString(strings.Join(strings.Fields(vocab.PlainText(Profile, vocab.Slice{Nodes: []*doc.Node{cell}})), " "))
+			b.WriteString(strings.Join(strings.Fields(vocab.PlainText(p, vocab.Slice{Nodes: []*doc.Node{cell}})), " "))
 		}
 	}
 	return b.String(), true
@@ -73,12 +113,13 @@ func (product) Context(r doc.Reader, ref doc.SlotRef) any {
 	return nil
 }
 
-// NodeRoles lists the roles a node kind provides. Every object with a
-// slot of its own is Leavable: its text, however deep, is left beside it
-// and returned to at its end, whatever the object.
+// NodeRoles lists the roles a built-in node kind provides. Every object with a
+// slot of its own (except OpaqueInline, which is an atomic inline token) is
+// Leavable: its text, however deep, is left beside it and returned to at its
+// end, whatever the object.
 func NodeRoles(k doc.Kind) []vocab.RoleID {
 	roles := kindRoles(k)
-	if spec, ok := Schema().Kind(k); ok && spec.Object && len(spec.Slots) > 0 {
+	if spec, ok := Schema().Kind(k); ok && spec.Object && len(spec.Slots) > 0 && k != OpaqueInline {
 		roles = append([]vocab.RoleID{vocab.RoleLeavable.ID}, roles...)
 	}
 	return roles
@@ -96,14 +137,18 @@ func kindRoles(k doc.Kind) []vocab.RoleID {
 		return []vocab.RoleID{vocab.RoleLeveled.ID, vocab.RoleStructure.ID}
 	case Table:
 		return []vocab.RoleID{vocab.RoleStructure.ID, vocab.RoleSpanned.ID}
-	case Math, Figure, Divider:
+	case Math, Figure, Divider, OpaqueBlock, Meta, OpaqueInline, ExtInline, Comment:
 		return []vocab.RoleID{vocab.RoleStructure.ID}
 	}
 	return nil
 }
 
-// NodeRole returns n's implementation of role.
+// NodeRole returns n's implementation of role for built-in kinds.
 func NodeRole(r doc.Reader, n *doc.Node, role vocab.RoleID) (any, bool) {
+	return nodeRole(r, n, role, NodeRoles)
+}
+
+func nodeRole(r doc.Reader, n *doc.Node, role vocab.RoleID, rolesOf func(doc.Kind) []vocab.RoleID) (any, bool) {
 	switch role {
 	case vocab.RoleLeveled.ID:
 		switch n.Kind() {
@@ -119,7 +164,7 @@ func NodeRole(r doc.Reader, n *doc.Node, role vocab.RoleID) (any, bool) {
 			return spelled(FormulaSpelling), true
 		}
 	case vocab.RoleLeavable.ID:
-		if r.Schema().IsObject(n.Kind()) {
+		if r.Schema().IsObject(n.Kind()) && n.Kind() != OpaqueInline {
 			after, ok1 := vocab.Beside(r, n.ID(), vocab.Forward)
 			last, ok2 := vocab.LastTextSlot(n)
 			if !ok1 || !ok2 {
@@ -136,7 +181,7 @@ func NodeRole(r doc.Reader, n *doc.Node, role vocab.RoleID) (any, bool) {
 			return tableGrid{r: r, table: n.ID()}, true
 		}
 	case vocab.RoleStructure.ID:
-		for _, provided := range NodeRoles(n.Kind()) {
+		for _, provided := range rolesOf(n.Kind()) {
 			if provided == vocab.RoleStructure.ID {
 				edge, ok := vocab.NodeEdge(r, n.ID())
 				return structure{id: n.ID(), edge: edge}, ok

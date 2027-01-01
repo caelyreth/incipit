@@ -15,6 +15,7 @@ var (
 	GroupStrong   = vocab.NewGroup("mark.strong", 0)
 	GroupCodeMark = vocab.NewGroup("mark.code", 0)
 	GroupStrike   = vocab.NewGroup("mark.strike", 0)
+	GroupLink     = vocab.NewGroup("mark.link", 0)
 	// GroupGhost is notation shown around marked text or at a block's start.
 	GroupGhost = vocab.NewGroup("notation.ghost", 0)
 	// GroupTag is a tag written in text.
@@ -64,6 +65,8 @@ func MarkGroup(k doc.MarkKind) vocab.Group {
 		return GroupCodeMark
 	case Strike:
 		return GroupStrike
+	case Link:
+		return GroupLink
 	}
 	return 0
 }

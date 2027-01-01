@@ -32,7 +32,7 @@ func ContainerOf(c vocab.Container) Container {
 
 // Contain: quotes and lists open their slots to the units inside; an item
 // is a unit carrying its marker and opens its body.
-func (product) Contain(r doc.Reader, n *doc.Node, outer vocab.Container) vocab.Contained {
+func (p product) Contain(r doc.Reader, n *doc.Node, outer vocab.Container) vocab.Contained {
 	out := ContainerOf(outer)
 	switch n.Kind() {
 	case Quote:
@@ -55,6 +55,12 @@ func (product) Contain(r doc.Reader, n *doc.Node, outer vocab.Container) vocab.C
 		own.Marker = ItemMarker{Item: n.ID(), Data: mk}
 		return vocab.Contained{Unit: true, Own: own, Open: true, Inner: out}
 	}
+	if spec, ok := p.schema.Kind(n.Kind()); ok && !spec.Object && len(spec.Slots) > 0 && spec.Slots[0].Blocks {
+		inner := out
+		inner.HasMarker = false
+		inner.Marker = ItemMarker{}
+		return vocab.Contained{Open: true, Inner: inner}
+	}
 	return vocab.Contained{Unit: true, Own: out}
 }
 
@@ -70,6 +76,16 @@ func (product) Style(r doc.Reader, n *doc.Node, ctx vocab.Container) vocab.Style
 		s.Role = "listitem"
 	case Code:
 		s.Group, s.Role = GroupCode, "code"
+	case OpaqueBlock:
+		s.Group, s.Role = GroupCode, "region"
+	case Meta:
+		s.Group, s.Role = GroupCode, "region"
+	case OpaqueInline:
+		s.Group, s.Role = GroupCode, "code"
+	case ExtInline:
+		s.Group, s.Role = vocab.GroupText, "group"
+	case Comment:
+		s.Group, s.Role = GroupQuote, "note"
 	case Math:
 		s.Group, s.Role = GroupFormulaSource, "math"
 	case Formula:

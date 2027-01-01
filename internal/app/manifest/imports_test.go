@@ -31,6 +31,7 @@ func TestD14ImportBoundary(t *testing.T) {
 	}{
 		{dir: "internal/editor/doc", allowed: nil, exactAllow: true},
 		{dir: "internal/editor", forbidApp: true, forbidUI: true},
+		{dir: "internal/editor/syntax", allowed: []string{"internal/editor/doc", "internal/editor/profile", "internal/editor/vocab"}, exactAllow: true},
 		{dir: "internal/app/markdown", allowed: []string{"internal/editor/doc", "internal/editor/profile", "internal/editor/vocab"}, exactAllow: true},
 		{dir: "internal/app/html", allowed: []string{"internal/editor/doc", "internal/editor/profile", "internal/editor/vocab"}, exactAllow: true},
 		{dir: "internal/app/clipboard", allowed: []string{"internal/app/html", "internal/app/markdown", "internal/editor/doc", "internal/editor/profile", "internal/editor/store", "internal/editor/vocab"}, exactAllow: true},
