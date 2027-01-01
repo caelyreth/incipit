@@ -77,6 +77,11 @@ type Closer interface {
 // waiting for Enter. Rewrites that spare it leave it as typed.
 type Syntax any
 
+// Tag marks an inline tag span (such as "#ocean") recognised by the tags
+// policy so other policies (such as spelling) can read cached tag spans
+// without importing the tags policy or re-scanning the line.
+type Tag any
+
 // Structure is a whole: what is deleted as one is first shown as one.
 // Each provider says what it is: a node, a pair's two sides, a mark's
 // signs.
@@ -116,7 +121,7 @@ func (r Role[T]) RoleID() RoleID { return r.ID }
 func (r Role[T]) String() string { return r.ID.String() }
 func (r RoleID) RoleID() RoleID  { return r }
 
-var roles [7]struct {
+var roles [8]struct {
 	name string
 	typ  reflect.Type
 }
@@ -139,6 +144,7 @@ var (
 	RoleCloser    = newRole[Closer](4, "Closer")
 	RoleSyntax    = newRole[Syntax](5, "Syntax")
 	RoleSpanned   = newRole[Spanned](6, "Spanned")
+	RoleTag       = newRole[Tag](7, "Tag")
 )
 
 // Profile is the document profile a program edits: its schema, the roles

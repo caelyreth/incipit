@@ -39,19 +39,21 @@ var Policy = policy.Define(ID, func(p *policy.P) {
 		punctuation: policy.Get(p, Punctuation),
 		spacing:     policy.Get(p, Spacing),
 	}
-	p.Rewrite("script", policy.PhaseScript).
-		Trigger(policy.Trigger{
-			Kinds:   []doc.RecordKind{doc.RecordTextInserted},
-			Classes: []doc.OriginClass{doc.OriginTyping},
-		}).
-		Extent(policy.ChangedRanges).
-		// What spells structure still to come, as a list's "1." before CJK
-		// text, is its policy's text: "1。" is a marker no parser reads.
-		Spares(vocab.RoleSyntax).
-		Produces(textEdits...).
-		Do(func(c *policy.Ctx, site policy.Site) policy.Result {
-			return rewrite(c, site, opts)
-		})
+	if opts.punctuation || opts.spacing {
+		p.Rewrite("script", policy.PhaseScript).
+			Trigger(policy.Trigger{
+				Kinds:   []doc.RecordKind{doc.RecordTextInserted},
+				Classes: []doc.OriginClass{doc.OriginTyping},
+			}).
+			Extent(policy.ChangedRanges).
+			// What spells structure still to come, as a list's "1." before CJK
+			// text, is its policy's text: "1。" is a marker no parser reads.
+			Spares(vocab.RoleSyntax).
+			Produces(textEdits...).
+			Do(func(c *policy.Ctx, site policy.Site) policy.Result {
+				return rewrite(c, site, opts)
+			})
+	}
 
 	// The card's demonstration, played by the engine itself.
 	p.Showcase(2400*time.Millisecond,

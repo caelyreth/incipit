@@ -15,9 +15,6 @@ type Container struct {
 	Marker    ItemMarker
 }
 
-// IndentLevel reports the container's body indentation in levels.
-func (c Container) IndentLevel() int { return c.Indent }
-
 // ItemMarker is a list item's marker: the item id and its comparable Marker.
 type ItemMarker struct {
 	Item doc.ID

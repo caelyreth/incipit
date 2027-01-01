@@ -6,7 +6,6 @@
 package pairs
 
 import (
-	"strconv"
 	"strings"
 	"time"
 
@@ -83,19 +82,21 @@ var Policy = policy.Define(ID, func(p *policy.P) {
 		roles = append(roles, vocab.RoleCloser)
 	}
 	span := policy.Facts[pair](p, "pair", policy.Provides(bound, roles...))
-	policy.Scan[string](p, scanner{kind: span, kinds: kinds}, []policy.FactID{span.Kind()},
+	sc := newPairScanner(kinds)
+	p.Analyze(policy.Slots, analyzePairs(sc, span), []policy.FactID{span.Kind()},
+		policy.Config(proseConfig{Quotes: quotes}),
 		policy.Where(func(u *policy.Unit) bool { return !source(u.Spec) }))
 	p.Paint(GroupPairMatch, span.Inside())
 	// In source text, as code, a pair is the language's: it closes as
 	// typed, but it is no scope Tab leaves, whose Tab indents, no whole a
 	// delete arms, and no range to wash, which would cover whole lines.
-	var sourceOpts []policy.FactOption
+	// When overtype is disabled, source-pair has zero consumers, so skip it.
 	if over {
-		sourceOpts = append(sourceOpts, policy.Provides(bound, vocab.RoleCloser))
+		inSource := policy.Facts[pair](p, "source-pair", policy.Provides(bound, vocab.RoleCloser))
+		p.Analyze(policy.Slots, analyzePairs(sc, inSource), []policy.FactID{inSource.Kind()},
+			policy.Config(sourceConfig{Quotes: quotes}),
+			policy.Where(func(u *policy.Unit) bool { return source(u.Spec) }))
 	}
-	inSource := policy.Facts[pair](p, "source-pair", sourceOpts...)
-	policy.Scan[string](p, scanner{kind: inSource, kinds: kinds}, []policy.FactID{inSource.Kind()},
-		policy.Where(func(u *policy.Unit) bool { return source(u.Spec) }))
 
 	for _, k := range kinds {
 		// A selection is wrapped in the pair, opener or not auto-closing:
@@ -135,93 +136,141 @@ var Policy = policy.Define(ID, func(p *policy.P) {
 // source reports source text: a literal slot keeping lines, as code is.
 func source(spec doc.SlotSpec) bool { return spec.Literal && spec.Lines }
 
-// scanner finds balanced pairs in a slot. Its state is the stack of open
-// sides, each "kind@offset;", so it stays comparable.
-type scanner struct {
-	kind  *policy.FactKind[pair]
+type proseConfig struct{ Quotes bool }
+type sourceConfig struct{ Quotes bool }
+
+// pairScanner is a compiled [256]uint8 LUT-driven matcher over LineSlice using
+// a packed []uint64 open-delimiter stack (kindIdx | offset<<8) with zero
+// per-character heap allocations.
+type pairScanner struct {
 	kinds []kind
+	// lead maps a first byte to a non-zero action code:
+	//   0       -> not a delimiter lead byte (skip in 1 lookup)
+	//   1..127  -> ASCII delimiter: low 6 bits = kind index, bit 6 (0x40) = closer,
+	//              0x20 = symmetric (quote)
+	//   0x80    -> multi-byte UTF-8 delimiter lead byte
+	lead [256]uint8
 }
 
-func (s scanner) Start(*policy.Unit) string { return "" }
+const (
+	lutSymmetric uint8 = 0x20
+	lutCloser    uint8 = 0x40
+	lutUTF8      uint8 = 0x80
+	lutKindMask  uint8 = 0x1f
+)
 
-func (s scanner) Step(st string, t policy.Token, emit func(policy.Fact)) string {
-	if t.Kind != policy.TokenText {
-		return st
-	}
-	for i := 0; i < len(t.Text); {
-		k, sd, n := s.at(t.Text[i:], st)
-		switch sd {
-		case sideOpen:
-			st += strconv.Itoa(k) + "@" + strconv.Itoa(t.At+i) + ";"
-		case sideClose:
-			st = s.close(st, k, t.At+i, emit)
-		}
-		i += max(n, 1)
-	}
-	return st
-}
-
-// at reads a side at the start of text: which kind, which side and its
-// length. A symmetric quote closes when its kind is open innermost.
-func (s scanner) at(text, st string) (int, side, int) {
-	for i, k := range s.kinds {
-		switch {
-		case k.open == k.close && strings.HasPrefix(text, k.open):
-			if top, ok := innermost(st); ok && top.kind == i {
-				return i, sideClose, len(k.close)
+func newPairScanner(kinds []kind) pairScanner {
+	ps := pairScanner{kinds: kinds}
+	for i, k := range kinds {
+		idx := uint8(i + 1) // 1-based so 0 stays "no trigger"
+		if len(k.open) == 1 && len(k.close) == 1 {
+			if k.open == k.close {
+				ps.lead[k.open[0]] = lutSymmetric | idx
+			} else {
+				ps.lead[k.open[0]] = idx
+				ps.lead[k.close[0]] = lutCloser | idx
 			}
+		} else {
+			if len(k.open) > 0 {
+				ps.lead[k.open[0]] = lutUTF8
+			}
+			if len(k.close) > 0 {
+				ps.lead[k.close[0]] = lutUTF8
+			}
+		}
+	}
+	return ps
+}
+
+func (s pairScanner) matchUTF8(text string) (int, side, int) {
+	for i, k := range s.kinds {
+		if len(k.open) <= 1 && len(k.close) <= 1 {
+			continue
+		}
+		if strings.HasPrefix(text, k.open) {
 			return i, sideOpen, len(k.open)
-		case strings.HasPrefix(text, k.open):
-			return i, sideOpen, len(k.open)
-		case strings.HasPrefix(text, k.close):
+		}
+		if strings.HasPrefix(text, k.close) {
 			return i, sideClose, len(k.close)
 		}
 	}
 	return 0, 0, 0
 }
 
-type opened struct{ kind, at int }
-
-func entries(st string) []opened {
-	var out []opened
-	for _, e := range strings.Split(strings.TrimSuffix(st, ";"), ";") {
-		if e == "" {
-			continue
-		}
-		k, at, _ := strings.Cut(e, "@")
-		ki, _ := strconv.Atoi(k)
-		ai, _ := strconv.Atoi(at)
-		out = append(out, opened{kind: ki, at: ai})
+// analyzePairs scans a slot's cached LineSlice with a packed []uint64 stack
+// (backed by a 32-entry stack array -> 0 heap allocs for normal nesting).
+// In prose slots (where LineSlice.ProseMask != nil), non-prose bytes (such as
+// inline CodeMark and inline object nodes) are skipped via ProseMask; literal
+// slots (such as Code, Math, and Formula) scan raw text directly.
+func analyzePairs(sc pairScanner, factKind *policy.FactKind[pair]) func(u *policy.Unit, e *policy.Emit) {
+	return func(u *policy.Unit, e *policy.Emit) {
+		scanPairsSlice(sc, factKind, u.LineSlice(), u.From, e)
 	}
-	return out
 }
 
-func innermost(st string) (opened, bool) {
-	es := entries(st)
-	if len(es) == 0 {
-		return opened{}, false
+func scanPairsSlice(sc pairScanner, factKind *policy.FactKind[pair], ls vocab.LineSlice, base int, e *policy.Emit) {
+	raw := ls.Raw
+	if len(raw) == 0 {
+		return
 	}
-	return es[len(es)-1], true
-}
-
-// close pairs a closer with the innermost open side of its kind; open
-// sides inside it are left unclosed. A closer nothing opened is text.
-func (s scanner) close(st string, k, at int, emit func(policy.Fact)) string {
-	es := entries(st)
-	for j := len(es) - 1; j >= 0; j-- {
-		if es[j].kind != k {
+	checkProse := ls.ProseMask != nil
+	var stackBuf [32]uint64
+	stack := stackBuf[:0]
+	n := len(raw)
+	for i := 0; i < n; {
+		code := sc.lead[raw[i]]
+		if code == 0 {
+			i++
 			continue
 		}
-		kd := s.kinds[k]
-		from := es[j].at
-		emit(s.kind.Delimited(from, from+len(kd.open), at, at+len(kd.close), pair{Open: kd.open, Close: kd.close}))
-		var b strings.Builder
-		for _, e := range es[:j] {
-			b.WriteString(strconv.Itoa(e.kind) + "@" + strconv.Itoa(e.at) + ";")
+		if checkProse && !ls.IsProse(i) {
+			i++
+			continue
 		}
-		return b.String()
+		var k int
+		var sd side
+		step := 1
+		switch {
+		case code == lutUTF8:
+			k, sd, step = sc.matchUTF8(raw[i:])
+			if sd == 0 {
+				i++
+				continue
+			}
+		case code&lutSymmetric != 0:
+			k = int(code&lutKindMask) - 1
+			if m := len(stack); m > 0 && int(stack[m-1]&0xff) == k {
+				sd = sideClose
+			} else {
+				sd = sideOpen
+			}
+		case code&lutCloser != 0:
+			k = int(code&lutKindMask) - 1
+			sd = sideClose
+		default:
+			k = int(code&lutKindMask) - 1
+			sd = sideOpen
+		}
+		if sd == sideOpen {
+			stack = append(stack, uint64(k)|(uint64(i)<<8))
+		} else {
+			for j := len(stack) - 1; j >= 0; j-- {
+				if int(stack[j]&0xff) != k {
+					continue
+				}
+				kd := sc.kinds[k]
+				from := int(stack[j] >> 8)
+				e.Fact(factKind.Delimited(
+					base+from, base+from+len(kd.open),
+					base+i, base+i+len(kd.close),
+					pair{Open: kd.open, Close: kd.close},
+				))
+				stack = stack[:j]
+				break
+			}
+		}
+		i += step
 	}
-	return st
 }
 
 // --- the pair ------------------------------------------------------------------

@@ -527,7 +527,9 @@ func nextCell(c *policy.Ctx, _ vocab.Leave, at policy.At[*doc.Node]) policy.Resu
 	if here.Row+1 < rows {
 		return land(id, profile.CellCoord{Row: here.Row + 1})
 	}
-	return land(id, profile.CellCoord{Row: rows}, profile.InsertRows(id, rows, 1))
+	res := land(id, profile.CellCoord{Row: rows}, profile.InsertRows(id, rows, 1))
+	res.Hint = &policy.PreviewHint{After: id}
+	return res
 }
 
 // previousCell is Shift+Tab in a cell: the cell before in reading order.

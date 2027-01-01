@@ -244,7 +244,7 @@ type Outcome struct {
 	Selection doc.Selection
 	Steps     []*doc.Step
 	Records   []doc.Record
-	Makes     *policy.Making
+	Hint      *policy.PreviewHint
 	Trace     *policy.Trace
 }
 
@@ -453,7 +453,7 @@ func (e *Engine) process(viewID uint64, in vocab.Input, commit bool) (result pro
 		return processed{preview: Outcome{
 			Available: out.Available() && (changed || view.Selection != before || plan != nil || res.History == nil),
 			Rule:      out.Rule, Selection: view.Selection, Steps: allSteps,
-			Records: slices.Clone(tx.Journal().Records), Makes: res.Makes, Trace: trace,
+			Records: slices.Clone(tx.Journal().Records), Hint: res.Hint, Trace: trace,
 		}, snap: next}, nil
 	}
 	if view.Selection != before {

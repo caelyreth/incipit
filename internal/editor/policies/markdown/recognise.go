@@ -64,6 +64,8 @@ type inlineConfig struct {
 	Asterisks, Underscores, Code, Strike bool
 }
 
+func (c inlineConfig) any() bool { return c.Asterisks || c.Underscores || c.Code || c.Strike }
+
 // runKinds are the fact kinds of runs. Emphasis, strong and their half
 // closers are keyed by delimiter, so a rule stands in one spelling's runs.
 type runKinds struct {
@@ -109,34 +111,46 @@ func delimEdges(t string, i, n int, c byte) (prevWord, nextWord, prevHugs, nextH
 	return prevWord, nextWord, prevHugs, nextHugs
 }
 
-// analyzeRuns finds the unclosed delimiter runs of one line. Code spans
-// hide other delimiters; closed pairs are not facts (they were text the
-// user kept, such as pasted Markdown, which the importer handles).
+// analyzeRuns finds the unclosed delimiter runs of one line using the shared
+// compiled [256]uint8 LUT LineScanner over the cached LineSlice (disabled
+// options have zeroed LUT entries). Code spans hide other delimiters; closed
+// pairs are not facts (they were text the user kept, such as pasted Markdown,
+// which the importer handles).
 func analyzeRuns(cfg inlineConfig, k *runKinds) func(u *policy.Unit, e *policy.Emit) {
+	scanner := syntax.NewLineScanner(syntax.LineScanOptions{
+		Asterisks:   cfg.Asterisks,
+		Underscores: cfg.Underscores,
+		Code:        cfg.Code,
+		Strike:      cfg.Strike,
+	})
 	return func(u *policy.Unit, e *policy.Emit) {
 		if u.Spec.Literal {
 			return
 		}
-		t := strings.TrimSuffix(u.Text(), "\n")
+		ls := u.LineSlice()
+		scan := scanner.ScanLine(ls, 0)
+		if len(scan.Delims) == 0 {
+			return
+		}
+		t := strings.TrimSuffix(ls.Raw, "\n")
 		base := u.From
 		end := base + len(t)
 		var stack []openRun
 		var waits, empties []openRun
 		code := -1
 		codeWait := false
-		for i := 0; i < len(t); {
-			c := t[i]
-			if c == '`' && cfg.Code {
+		for _, d := range scan.Delims {
+			c, i, n := d.Char, d.From, d.To-d.From
+			if c == '`' {
 				// Only a lone backtick delimits code; longer strings are
 				// fences or literal.
-				if n := len(t[i:]) - len(strings.TrimLeft(t[i:], "`")); n > 1 {
+				if n > 1 {
 					if n == 2 && code < 0 {
 						_, _, prevHugs, nextHugs := delimEdges(t, i, n, c)
 						if !prevHugs && !nextHugs {
 							empties = append(empties, openRun{char: '`', n: 1, start: i, half: -1})
 						}
 					}
-					i += n
 					continue
 				}
 				if code >= 0 {
@@ -147,16 +161,10 @@ func analyzeRuns(cfg inlineConfig, k *runKinds) func(u *policy.Unit, e *policy.E
 					prevWord, nextWord, _, _ := delimEdges(t, i, 1, c)
 					codeWait = !prevWord && !nextWord
 				}
-				i++
 				continue
 			}
-			if code >= 0 || !(c == '*' && cfg.Asterisks || c == '_' && cfg.Underscores || c == '~' && cfg.Strike) {
-				i++
+			if code >= 0 {
 				continue
-			}
-			n := 1
-			for i+n < len(t) && t[i+n] == c {
-				n++
 			}
 			prevSpace := i == 0 || isSpace(t[i-1])
 			nextSpace := i+n >= len(t) || isSpace(t[i+n])
@@ -209,7 +217,6 @@ func analyzeRuns(cfg inlineConfig, k *runKinds) func(u *policy.Unit, e *policy.E
 				((c == '*' || c == '_') && (n == 2 || n == 4) || c == '~' && n == 4) {
 				empties = append(empties, openRun{char: c, n: n / 2, start: i, half: -1})
 			}
-			i += n
 		}
 		if code >= 0 {
 			e.Fact(k.code.Delimited(base+code, base+code+1, end, end, run{Char: '`', N: 1}))
@@ -263,7 +270,7 @@ type blockConfig struct {
 // analyzeBlocks finds a paragraph's block marker and fence.
 func analyzeBlocks(cfg blockConfig, mk *policy.FactKind[marker], fk *policy.FactKind[fence], sk *policy.FactKind[rule]) func(u *policy.Unit, e *policy.Emit) {
 	return func(u *policy.Unit, e *policy.Emit) {
-		t := u.Text()
+		t := u.LineSlice().Raw
 		if t == "" {
 			return
 		}

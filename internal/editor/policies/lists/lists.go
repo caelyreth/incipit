@@ -224,7 +224,18 @@ func nest(c *policy.Ctx, in profile.Nest, at policy.At[*doc.Node]) policy.Result
 	if dir == 0 {
 		dir = vocab.Forward
 	}
-	return policy.Do(l.Step(dir))
+	if dir > 0 {
+		if _, _, index, ok := vocab.Index(c.Doc(), at.Data.ID()); !ok || index == 0 {
+			return policy.Swallow
+		}
+	}
+	shift := 1
+	if dir < 0 {
+		shift = -1
+	}
+	res := policy.Do(l.Step(dir))
+	res.Hint = &policy.PreviewHint{At: doc.Caret{Pos: doc.Pos{Node: at.Data.ID()}}, Shift: shift}
+	return res
 }
 
 // listed is whether every text block the selection touches is in a list

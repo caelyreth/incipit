@@ -170,6 +170,7 @@ type Program struct {
 	// analyzing are the policies with analyzers, in compile order.
 	analyzing  []string
 	factDecls  map[FactID]*factDecl
+	roleFacts  [16][]FactID
 	scopeKinds []FactID
 	scopeIdx   map[FactID]int
 	allMask    factMask
@@ -276,7 +277,35 @@ func (p *Program) Projecting() []FactID      { return p.projecting }
 func (p *Program) Styled() []Styling         { return p.styling }
 func (p *Program) Decorations() []Decoration { return p.decorations }
 func (p *Program) Guides() []Guide           { return p.guides }
-func (p *Program) Strict() bool              { return p.strict }
+// Strict reports whether undeclared rewrite records are rejected.
+func (p *Program) Strict() bool { return p.strict }
+
+// RuleCount returns the number of compiled rules registered by policyID
+// (or total across all policies when policyID is empty).
+func (p *Program) RuleCount(policyID string) int {
+	if policyID == "" {
+		return len(p.rules)
+	}
+	n := 0
+	for _, r := range p.rules {
+		if r.policy == policyID {
+			n++
+		}
+	}
+	return n
+}
+
+// AnalyzerCount returns the number of compiled analyzers registered by policyID
+// (or total across all policies when policyID is empty).
+func (p *Program) AnalyzerCount(policyID string) int {
+	n := 0
+	for _, pol := range p.policies {
+		if policyID == "" || pol.policy.id == policyID {
+			n += len(pol.analyzers)
+		}
+	}
+	return n
+}
 
 // HasAnnotationKind reports whether annotations of k survive in this
 // program: only while a policy declaring k is enabled.
@@ -426,6 +455,32 @@ func Compile(m Manifest, values Values) (*Program, error) {
 		prog.paints = append(prog.paints, p.paints...)
 		prog.guides = append(prog.guides, p.guides...)
 		prog.decorations = append(prog.decorations, p.decorations...)
+	}
+	// Precompute role -> providing FactIDs for O(1) zero-alloc lookups.
+	for k, d := range prog.factDecls {
+		for _, r := range d.roles {
+			if int(r) < len(prog.roleFacts) {
+				prog.roleFacts[r] = append(prog.roleFacts[r], k)
+			}
+		}
+	}
+	for r := range prog.roleFacts {
+		slices.Sort(prog.roleFacts[r])
+	}
+	// Fold declared role-fact dependencies into each analyzer's cache config
+	// so toggling a role-providing policy invalidates dependent caches.
+	for _, p := range prog.policies {
+		for _, a := range p.analyzers {
+			if len(a.reads) == 0 {
+				continue
+			}
+			var b strings.Builder
+			b.WriteString(a.config)
+			for _, r := range a.reads {
+				fmt.Fprintf(&b, "|role:%d=%v", r, prog.factKindsProviding(r))
+			}
+			a.config = b.String()
+		}
 	}
 	produced := func(k FactID) bool { _, ok := prog.analyzerOf[k]; return ok }
 	roleProvided := func(r vocab.RoleID) bool {
@@ -884,16 +939,32 @@ func (p *Program) nodeRole(r doc.Reader, n *doc.Node, role vocab.RoleID) (any, b
 	return v, ok
 }
 
-// factKindsProviding are the fact kinds that provide a role.
+// factKindsProviding are the fact kinds that provide a role (O(1), zero-alloc).
 func (p *Program) factKindsProviding(r vocab.RoleID) []FactID {
-	var out []FactID
-	for k, d := range p.factDecls {
-		if slices.Contains(d.roles, r) {
-			out = append(out, k)
-		}
+	if int(r) < len(p.roleFacts) {
+		return p.roleFacts[r]
 	}
-	slices.Sort(out)
-	return out
+	return nil
+}
+
+// roleFactsOf returns the cached facts of all fact kinds providing role r in
+// slot ref. When a single kind provides r, its cached slice is returned
+// directly without copying.
+func (p *Program) roleFactsOf(store *Store, r doc.Reader, view *View, ref doc.SlotRef, role vocab.RoleID) []Fact {
+	kinds := p.factKindsProviding(role)
+	switch len(kinds) {
+	case 0:
+		return nil
+	case 1:
+		return p.facts(store, r, view, ref, kinds[0])
+	default:
+		var out []Fact
+		for _, k := range kinds {
+			out = append(out, p.facts(store, r, view, ref, k)...)
+		}
+		sortFacts(out)
+		return out
+	}
 }
 
 func (p *Program) kindsProviding(r vocab.RoleID) []doc.Kind {

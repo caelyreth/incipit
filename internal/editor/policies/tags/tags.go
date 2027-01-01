@@ -11,6 +11,7 @@ import (
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/policy"
 	"github.com/caelyreth/incipit/internal/editor/profile"
+	"github.com/caelyreth/incipit/internal/editor/syntax"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 )
 
@@ -20,14 +21,19 @@ const ID = "tags"
 // tag is a tag fact's data: the tag's name.
 type tag struct{ Name string }
 
+func bindTag(policy.At[tag]) vocab.Tag { return struct{}{} }
+
 // Policy is the tags policy.
 var Policy = policy.Define(ID, func(p *policy.P) {
-	tags := policy.Facts[tag](p, "tag", policy.Styles(profile.GroupTag))
-	// Tags are read line by line, so a keystroke reads its own line again
-	// and every other line's tags come from the store.
-	p.Analyze(policy.Lines, analyze(tags), []policy.FactID{tags.Kind()},
-		policy.Where(func(u *policy.Unit) bool { return !u.Spec.Literal && u.Spec.Marks != nil }))
-	policy.On(p, "pick", policy.Intent[profile.PickTag](), tags.Inside(), pick)
+	if p.Has(vocab.CapTags) {
+		tags := policy.Facts[tag](p, "tag", policy.Styles(profile.GroupTag), policy.Provides(bindTag, vocab.RoleTag))
+		// Tags are read line by line via the shared compiled LUT scanner over
+		// cached LineSlice, so a keystroke reads its own line once and spelling
+		// reuses the cached RoleTag facts without rescanning.
+		p.Analyze(policy.Lines, analyze(tags), []policy.FactID{tags.Kind()},
+			policy.Where(func(u *policy.Unit) bool { return !u.Spec.Literal && u.Spec.Marks != nil }))
+		policy.On(p, "pick", policy.Intent[profile.PickTag](), tags.Inside(), pick)
+	}
 
 	// The card's demonstration, played by the engine itself.
 	p.Showcase(2600*time.Millisecond,
@@ -39,7 +45,7 @@ var Policy = policy.Define(ID, func(p *policy.P) {
 
 func analyze(tags *policy.FactKind[tag]) func(u *policy.Unit, e *policy.Emit) {
 	return func(u *policy.Unit, e *policy.Emit) {
-		for _, t := range profile.TagsIn(u.Content, u.From, u.To) {
+		for _, t := range syntax.ScanTags(u.LineSlice(), u.From) {
 			e.Fact(tags.Span(t.From, t.To, tag{Name: t.Name}))
 		}
 	}

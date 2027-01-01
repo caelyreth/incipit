@@ -112,7 +112,7 @@ func (h *hasher128) writeAttrs(a doc.Attrs) {
 
 func (h *hasher128) writeMarkSet(ms *doc.MarkSet) {
 	if ms == nil {
-		h.writeByte(0)
+		h.writeInt(0)
 		return
 	}
 	marks := ms.Marks()
@@ -121,6 +121,28 @@ func (h *hasher128) writeMarkSet(ms *doc.MarkSet) {
 		h.writeUint64(uint64(m.Kind))
 		h.writeAttrs(m.Attrs)
 	}
+}
+
+func sameMarkSet(a, b *doc.MarkSet) bool {
+	if a == b {
+		return true
+	}
+	var am, bm []doc.Mark
+	if a != nil {
+		am = a.Marks()
+	}
+	if b != nil {
+		bm = b.Marks()
+	}
+	if len(am) != len(bm) {
+		return false
+	}
+	for i := range am {
+		if am[i].Kind != bm[i].Kind || !am[i].Attrs.Equal(bm[i].Attrs) {
+			return false
+		}
+	}
+	return true
 }
 
 func (h *hasher128) writeStyleToken(st doc.StyleToken) {
@@ -157,27 +179,38 @@ func (h *hasher128) writeNodeContent(n *doc.Node) {
 	}
 }
 
-// writeInlineRange hashes in[from:to) by text, marks, and structural inline
-// node content (never node pointer identity).
+// writeInlineRange hashes in[from:to) by logical mark runs and structural
+// inline node content (never node pointer identity or unnormalized run splits),
+// so a pre-Commit *doc.Tx and post-Commit *doc.Snapshot produce identical keys.
 func (h *hasher128) writeInlineRange(in *doc.Inline, from, to int) {
 	if in == nil || from >= to {
 		h.writeByte(0)
 		return
 	}
 	h.writeInt(to - from)
+	inText := false
+	var curMarks *doc.MarkSet
 	in.Each(func(at int, it doc.Item) bool {
 		lo, hi := max(at, from), min(at+it.Len(), to)
 		if lo >= hi {
 			return at < to
 		}
 		if it.Node != nil {
-			h.writeByte(2)
+			inText = false
+			h.writeUint64(0x200000002)
 			h.writeNodeContent(it.Node)
 			return true
 		}
-		h.writeByte(1)
-		h.writeMarkSet(it.Marks)
-		h.writeString(it.Text[lo-at : hi-at])
+		if !inText || !sameMarkSet(curMarks, it.Marks) {
+			inText = true
+			curMarks = it.Marks
+			h.writeUint64(0x100000001)
+			h.writeMarkSet(it.Marks)
+		}
+		s := it.Text[lo-at : hi-at]
+		for i := 0; i < len(s); i++ {
+			h.writeByte(s[i])
+		}
 		return true
 	})
 }

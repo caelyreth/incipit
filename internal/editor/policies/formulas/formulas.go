@@ -41,6 +41,9 @@ type draft struct{ Math bool }
 
 // Policy is the formulas policy.
 var Policy = policy.Define(ID, func(p *policy.P) {
+	if !p.Has(vocab.CapMathTeX) {
+		return
+	}
 	dialect := profile.DialectTeX
 	if policy.Get(p, Dialect) == DialectTypst {
 		dialect = profile.DialectTypst
@@ -76,43 +79,37 @@ var spelling = string(syntax.FormulaSpelling)
 
 // analyze finds the line's drafts: each "$" with the word after it, up
 // to a space or another "$", and a paragraph that is "$$" alone. Code and
-// objects stand in no draft.
+// objects stand in no draft (masked out by LineSlice.ProseMask).
 func analyze(drafts *policy.FactKind[draft]) func(u *policy.Unit, e *policy.Emit) {
 	return func(u *policy.Unit, e *policy.Emit) {
-		var b strings.Builder
-		u.Content.Each(func(at int, it doc.Item) bool {
-			lo, hi := max(at, u.From), min(at+it.Len(), u.To)
-			if lo >= hi {
-				return at < u.To
-			}
-			if it.Node != nil || profile.Schema().Literal(it.Marks) {
-				b.WriteString(strings.Repeat("\x00", hi-lo))
-			} else {
-				b.WriteString(it.Text[lo-at : hi-at])
-			}
-			return true
-		})
-		text := b.String()
-		if text == spelling+spelling && u.Owner.Kind() == profile.Paragraph && u.Content.Len() == len(text) {
+		ls := u.LineSlice()
+		dollars := syntax.ScanMath(ls)
+		if len(dollars) == 0 {
+			return
+		}
+		raw := ls.Raw
+		if raw == "$$" && len(dollars) == 2 && u.Owner.Kind() == profile.Paragraph && u.Content.Len() == 2 {
 			e.Fact(drafts.Span(u.From, u.To, draft{Math: true}))
 			return
 		}
-		for i := 0; i < len(text); {
-			if !strings.HasPrefix(text[i:], spelling) {
-				_, n := utf8.DecodeRuneInString(text[i:])
-				i += n
+		lastEnd := 0
+		for _, i := range dollars {
+			if i < lastEnd {
 				continue
 			}
-			end := i + len(spelling)
-			for end < len(text) {
-				r, n := utf8.DecodeRuneInString(text[end:])
-				if r == 0 || unicode.IsSpace(r) || strings.HasPrefix(text[end:], spelling) {
+			end := i + 1
+			for end < len(raw) && ls.IsProse(end) {
+				if raw[end] == '$' {
+					break
+				}
+				r, n := utf8.DecodeRuneInString(raw[end:])
+				if unicode.IsSpace(r) {
 					break
 				}
 				end += n
 			}
 			e.Fact(drafts.Span(u.From+i, u.From+end, draft{}))
-			i = end
+			lastEnd = end
 		}
 	}
 }
@@ -137,7 +134,7 @@ func makeOf(dialect profile.MathDialect) func(*policy.Ctx, vocab.Leave, policy.A
 		}
 		formula := vocab.NewBlock(c.Doc().Schema(), profile.Formula, profile.MathDialectAttrs(dialect), text...)
 		res := policy.Do(vocab.Ops(doc.EditText{At: ref, From: from, To: to, Items: []doc.Item{doc.NodeItem(formula)}}))
-		res.Makes = &policy.Making{From: doc.CaretAt(doc.At(ref, from)), To: doc.CaretAt(doc.At(ref, to)), Label: "guides.formula"}
+		res.Hint = &policy.PreviewHint{From: doc.CaretAt(doc.At(ref, from)), To: doc.CaretAt(doc.At(ref, to)), Label: "guides.formula"}
 		res.Then = func(r doc.Reader) doc.Selection {
 			n, _ := r.Node(ref.Node)
 			if it, _, ok := n.Slot(ref.Slot).Content().ItemAt(from); ok && it.Node != nil {
@@ -175,7 +172,7 @@ func toMath(c *policy.Ctx, at policy.At[draft], dialect profile.MathDialect) pol
 		}
 		return tx.Apply(doc.Insert{Parent: gp, Slot: gslot, Index: index, Nodes: []*doc.Node{vocab.NewBlock(tx.Schema(), profile.Math, profile.MathDialectAttrs(dialect))}})
 	})
-	res.Makes = &policy.Making{From: doc.CaretAt(doc.At(at.Slot, at.Fact.Outer.From.At)), To: doc.CaretAt(doc.At(at.Slot, at.Fact.Outer.To.At)), Label: "guides.math"}
+	res.Hint = &policy.PreviewHint{From: doc.CaretAt(doc.At(at.Slot, at.Fact.Outer.From.At)), To: doc.CaretAt(doc.At(at.Slot, at.Fact.Outer.To.At)), Label: "guides.math"}
 	res.Then = func(r doc.Reader) doc.Selection {
 		c, _ := vocab.BlockCaret(r, doc.Pos{Node: gp, Slot: gslot, Offset: index}, vocab.Backward)
 		return doc.Collapsed(c)

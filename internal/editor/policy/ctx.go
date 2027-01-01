@@ -195,7 +195,10 @@ func buildUnit(prog *Program, store *Store, r doc.Reader, view *View, ref doc.Sl
 		From:    0,
 		To:      content.Len(),
 		Line:    -1,
+		prog:    prog,
 		store:   store,
+		r:       r,
+		view:    view,
 		schema:  r.Schema(),
 	}
 	if snap, isSnap := r.(*doc.Snapshot); isSnap {
@@ -276,6 +279,13 @@ func (p *Program) FactContext(store *Store, r doc.Reader, view *View, block *doc
 // no cache holds them.
 func (c *Ctx) Facts(ref doc.SlotRef, k FactID) []Fact {
 	return c.prog.facts(c.store, c.r, c.view, ref, k)
+}
+
+// RoleFacts returns the cached facts of all fact kinds providing role in an
+// inline slot. When a single kind provides the role (the common case), the
+// cached slice is returned directly with zero allocation.
+func (c *Ctx) RoleFacts(ref doc.SlotRef, role vocab.AnyRole) []Fact {
+	return c.prog.roleFactsOf(c.store, c.r, c.view, ref, role.RoleID())
 }
 
 // Stack is the scope stack at the head. A node selection's node is its

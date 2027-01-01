@@ -175,13 +175,17 @@ var Policy = policy.Define(ID, func(p *policy.P) {
 	c := checker
 	if c == nil {
 		p.Unlisted()
+		p.Command(profile.LearnSpellingCommand, "commands.learnSpelling", profile.LearnSpelling{}, policy.Offer(profile.SpellingOffers, 0, ""))
+		p.Command(profile.IgnoreSpellingCommand, "commands.ignoreSpelling", profile.IgnoreSpelling{}, policy.Offer(profile.SpellingOffers, 1, ""))
+		return
 	}
 	// Sentences are checked one by one, so a keystroke checks its own
 	// sentence again and every other's marks come from the store: the
 	// system's checker takes time in proportion to the text it reads.
 	p.Analyze(policy.Sentences, analyze(c, grammar, misspelled, questioned), []policy.FactID{misspelled.Kind(), questioned.Kind()},
-		policy.Where(func(u *policy.Unit) bool { return c != nil && !u.Spec.Literal && u.Spec.Marks != nil }),
-		policy.Config(struct{ Checker, Grammar bool }{c != nil, grammar}))
+		policy.Where(func(u *policy.Unit) bool { return !u.Spec.Literal && u.Spec.Marks != nil }),
+		policy.Config(struct{ Checker, Grammar bool }{true, grammar}),
+		policy.Reads(vocab.RoleTag))
 
 	p.Annotation(Corrected, validCorrected)
 	p.Decorate(Corrected, profile.GroupCorrected)
@@ -190,7 +194,7 @@ var Policy = policy.Define(ID, func(p *policy.P) {
 	p.Annotation(SuggestionKind, nil)
 	p.SuppressGuides(SuggestionKind)
 
-	if c != nil && correctOn {
+	if correctOn {
 		p.Rewrite("autocorrect", policy.PhaseCharacters).
 			Trigger(policy.Trigger{Kinds: []doc.RecordKind{doc.RecordTextInserted}, Classes: []doc.OriginClass{doc.OriginTyping}}).
 			Extent(policy.ChangedRanges).
@@ -198,14 +202,13 @@ var Policy = policy.Define(ID, func(p *policy.P) {
 			Produces(doc.RecordTextInserted, doc.RecordTextDeleted).
 			Undo(policy.SeparateUndo).
 			Do(autocorrect(c))
+		policy.On(p, "revert-correction", policy.Intent[profile.RevertCorrection](), policy.Slot.Inside(), revertCorrection).Any()
 	}
-	if c != nil {
-		p.Observe("typingWord", policy.Trigger{Kinds: []doc.RecordKind{doc.RecordTextInserted, doc.RecordTextDeleted}, Classes: []doc.OriginClass{doc.OriginTyping}}, observeTypingWord)
-		// A timer or a suggestion arriving is not the writer doing
-		// something else, and changes nothing a record would note.
-		p.Observe("stopTyping", policy.Trigger{Classes: []doc.OriginClass{doc.OriginPaste, doc.OriginCommand, doc.OriginPointer, doc.OriginAgent, doc.OriginHistory}}, stopTyping)
-	}
-	if c != nil && predictOn {
+	p.Observe("typingWord", policy.Trigger{Kinds: []doc.RecordKind{doc.RecordTextInserted, doc.RecordTextDeleted}, Classes: []doc.OriginClass{doc.OriginTyping}}, observeTypingWord)
+	// A timer or a suggestion arriving is not the writer doing
+	// something else, and changes nothing a record would note.
+	p.Observe("stopTyping", policy.Trigger{Classes: []doc.OriginClass{doc.OriginPaste, doc.OriginCommand, doc.OriginPointer, doc.OriginAgent, doc.OriginHistory}}, stopTyping)
+	if predictOn {
 		p.Observe("predict", policy.Trigger{Kinds: []doc.RecordKind{doc.RecordTextInserted, doc.RecordTextDeleted}, Classes: []doc.OriginClass{doc.OriginTyping}}, observePredict(predictNext))
 		policy.On(p, "predict-due", policy.Intent[vocab.Timer](), policy.Slot.Inside(), askPrediction(predictNext)).Caret()
 	}
@@ -222,7 +225,6 @@ var Policy = policy.Define(ID, func(p *policy.P) {
 		return ignore(c, wordOf(c, at))
 	}).Caret()
 	policy.On(p, "correct", policy.Intent[profile.CorrectSpelling](), misspelled.Inside(), correct).Caret()
-	policy.On(p, "revert-correction", policy.Intent[profile.RevertCorrection](), policy.Slot.Inside(), revertCorrection).Any()
 	policy.On(p, "set-suggestion", policy.Intent[profile.SetSuggestion](), policy.Slot.Inside(), setSuggestion).Any()
 	policy.On(p, "accept-suggestion", policy.Intent[vocab.Leave](), policy.Annotated(SuggestionKind).Inside(), acceptSuggestion).Caret()
 	policy.On(p, "dismiss-suggestion", policy.Intent[vocab.Dismiss](), policy.Annotated(SuggestionKind).Inside(), dismissSuggestion).Caret()
@@ -350,8 +352,7 @@ func autocorrect(c Checker) policy.RewriteFunc {
 			return policy.Swallow
 		}
 		lineFrom, lineTo := vocab.LineAround(flat, w.From, w.To)
-		tags := profile.TagsIn(in, lineFrom, lineTo)
-		if slices.ContainsFunc(tags, func(t profile.Tag) bool { return t.From < w.To && w.From < t.To }) {
+		if hasTagOverlap(ctx.RoleFacts(site.Slot, vocab.RoleTag), w.From, w.To) {
 			return policy.Swallow
 		}
 		lineText := strings.ReplaceAll(flat[lineFrom:lineTo], string(doc.NodeByte), " ")
@@ -404,9 +405,7 @@ func observeTypingWord(ctx *policy.Ctx, _ []doc.Record) policy.Result {
 	if !ok || !w.Word || w.From >= w.To || w.To < pos.Offset {
 		return drop
 	}
-	lineFrom, lineTo := vocab.LineAround(flat, w.From, w.To)
-	tags := profile.TagsIn(in, lineFrom, lineTo)
-	if slices.ContainsFunc(tags, func(t profile.Tag) bool { return t.From < w.To && w.From < t.To }) {
+	if hasTagOverlap(ctx.RoleFacts(pos.Ref(), vocab.RoleTag), w.From, w.To) {
 		return drop
 	}
 	return policy.Result{
@@ -482,8 +481,7 @@ func isProseForPrediction(ctx *policy.Ctx, pos doc.Pos) bool {
 			return false
 		}
 	}
-	tags := profile.TagsIn(in, lineFrom, lineTo)
-	if slices.ContainsFunc(tags, func(t profile.Tag) bool { return t.From <= pos.Offset && pos.Offset <= t.To }) {
+	if hasTagTouching(ctx.RoleFacts(pos.Ref(), vocab.RoleTag), pos.Offset) {
 		return false
 	}
 	if strings.HasSuffix(flat[lineFrom:pos.Offset], "#") {
@@ -678,21 +676,60 @@ func wordOf(c *policy.Ctx, at policy.At[issue]) string {
 	return content.FlatRange(at.Fact.Outer.From.At, at.Fact.Outer.To.At)
 }
 
-// analyze checks a line: its inline objects read as spaces, its tags are
+// hasTagOverlap reports whether any sorted RoleTag fact overlaps [from, to).
+func hasTagOverlap(tags []policy.Fact, from, to int) bool {
+	if len(tags) == 0 {
+		return false
+	}
+	i, _ := slices.BinarySearchFunc(tags, from, func(f policy.Fact, target int) int {
+		if f.Outer.To.At <= target {
+			return -1
+		}
+		return 1
+	})
+	for ; i < len(tags) && tags[i].Outer.From.At < to; i++ {
+		if tags[i].Outer.From.At < to && from < tags[i].Outer.To.At {
+			return true
+		}
+	}
+	return false
+}
+
+// hasTagTouching reports whether any sorted RoleTag fact covers or abuts off.
+func hasTagTouching(tags []policy.Fact, off int) bool {
+	if len(tags) == 0 {
+		return false
+	}
+	i, _ := slices.BinarySearchFunc(tags, off, func(f policy.Fact, target int) int {
+		if f.Outer.To.At < target {
+			return -1
+		}
+		return 1
+	})
+	for ; i < len(tags) && tags[i].Outer.From.At <= off; i++ {
+		if tags[i].Outer.From.At <= off && off <= tags[i].Outer.To.At {
+			return true
+		}
+	}
+	return false
+}
+
+// analyze checks a sentence: its inline objects read as spaces, its tags
+// (read from cached RoleTag facts in Store, avoiding redundant scans) are
 // not words to check, and the words the view ignores are not marked. A
 // grammar issue crossing a misspelled word is left to the word.
 func analyze(c Checker, grammar bool, misspelled, questioned *policy.FactKind[issue]) func(u *policy.Unit, e *policy.Emit) {
 	return func(u *policy.Unit, e *policy.Emit) {
-		text := u.Text()
+		text := u.LineSlice().Raw
 		ignoring, _ := u.Mode.(ignored)
-		tags := profile.TagsIn(u.Content, u.From, u.To)
+		tags := u.RoleFacts(vocab.RoleTag)
 		issues := c.Check(strings.ReplaceAll(text, string(doc.NodeByte), " "), grammar)
 		// Words first, then grammar that crosses none, emitted in order.
 		var words, shown []Issue
 		for _, is := range issues {
 			from, to := u.From+is.From, u.From+is.To
 			if !is.Grammar && from < to && !ignoring.has(text[is.From:is.To]) &&
-				!slices.ContainsFunc(tags, func(t profile.Tag) bool { return t.From < to && from < t.To }) &&
+				!hasTagOverlap(tags, from, to) &&
 				!slices.ContainsFunc(u.Annotations, func(a policy.Annotation) bool {
 					return a.Kind == TypingWord && a.Anchor.From.Offset < to && from < a.Anchor.To.Offset
 				}) {

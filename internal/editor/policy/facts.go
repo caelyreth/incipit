@@ -421,8 +421,12 @@ type Unit struct {
 	// stands before the slot's text, so a unit after the first has none.
 	Context any
 
-	// Internal cache wiring for annotation-independent LineSlice access.
+	// Internal cache wiring for annotation-independent LineSlice and cross-policy
+	// role-fact access (zero cross-policy imports).
+	prog      *Program
 	store     *Store
+	r         doc.Reader
+	view      *View
 	schema    *doc.Schema
 	provStyle doc.StyleToken
 }
@@ -439,6 +443,17 @@ func (u *Unit) LineSlice() vocab.LineSlice {
 		return u.store.LineSlice(u.schema, u.Content, u.From, u.To, u.Spec.Literal, u.provStyle)
 	}
 	return vocab.BuildLineSlice(u.schema, u.Content, u.From, u.To, u.Spec.Literal)
+}
+
+// RoleFacts returns cached facts of all fact kinds providing role in this
+// unit's inline slot. Analyzers calling RoleFacts should declare
+// policy.Reads(role) so cache keys invalidate if the role's provider policy
+// is toggled.
+func (u *Unit) RoleFacts(role vocab.AnyRole) []Fact {
+	if u.prog == nil || u.store == nil || u.r == nil {
+		return nil
+	}
+	return u.prog.roleFactsOf(u.store, u.r, u.view, u.Slot, role.RoleID())
 }
 
 // TokenKind is the kind of a unit token.
@@ -585,6 +600,7 @@ type analyzer struct {
 	// config identifies the analyzer's configuration: caches are keyed by
 	// it, so only analyzers whose configuration changed lose them.
 	config string
+	reads  []vocab.RoleID
 	where  func(*Unit) bool
 
 	granularity Granularity
@@ -608,6 +624,17 @@ func Where(fn func(u *Unit) bool) AnalyzerOption { return func(a *analyzer) { a.
 // analyzers that are closures over option values.
 func Config(v any) AnalyzerOption {
 	return func(a *analyzer) { a.config = fmt.Sprintf("%T:%#v", v, v) }
+}
+
+// Reads declares roles whose cached facts the analyzer reads via
+// Unit.RoleFacts. Compile folds the resolved provider fact kinds into the
+// analyzer's cache key so toggling a provider policy invalidates cached facts.
+func Reads(roles ...vocab.AnyRole) AnalyzerOption {
+	return func(a *analyzer) {
+		for _, r := range roles {
+			a.reads = append(a.reads, r.RoleID())
+		}
+	}
 }
 
 func (p *P) addAnalyzer(a *analyzer, kinds []FactID, opts []AnalyzerOption) {

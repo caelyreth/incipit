@@ -45,19 +45,21 @@ var Policy = policy.Define(ID, func(p *policy.P) {
 		punctuation: policy.Get(p, Punctuation),
 		quotes:      policy.Get(p, QuotePlacement),
 	}
-	p.Rewrite("characters", policy.PhaseCharacters).
-		Trigger(policy.Trigger{
-			Kinds:   []doc.RecordKind{doc.RecordTextInserted},
-			Classes: []doc.OriginClass{doc.OriginTyping},
-		}).
-		Extent(policy.ChangedRanges).
-		// What spells structure still to come, as a rule's dashes do, is
-		// its policy's text.
-		Spares(vocab.RoleSyntax).
-		Produces(textEdits...).
-		Do(func(c *policy.Ctx, site policy.Site) policy.Result {
-			return rewrite(c, site, opts)
-		})
+	if opts.symbols || opts.punctuation || opts.quotes {
+		p.Rewrite("characters", policy.PhaseCharacters).
+			Trigger(policy.Trigger{
+				Kinds:   []doc.RecordKind{doc.RecordTextInserted},
+				Classes: []doc.OriginClass{doc.OriginTyping},
+			}).
+			Extent(policy.ChangedRanges).
+			// What spells structure still to come, as a rule's dashes do, is
+			// its policy's text.
+			Spares(vocab.RoleSyntax).
+			Produces(textEdits...).
+			Do(func(c *policy.Ctx, site policy.Site) policy.Result {
+				return rewrite(c, site, opts)
+			})
+	}
 
 	// The card's demonstration, played by the engine itself.
 	p.Showcase(2400*time.Millisecond,

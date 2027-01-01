@@ -241,18 +241,28 @@ type Result struct {
 	// GoalX, when set, is the new remembered horizontal position; motion
 	// that is not vertical clears it.
 	GoalX *float64
-	// Makes, when set, is what the edits make of the text they replace,
-	// which a guide to the result's command names over that text.
-	Makes *Making
+	// Hint, when set, declaratively describes how this result renders as a
+	// key guide in a command preview (replacing engine-side heuristics).
+	Hint *PreviewHint
 
 	pass bool
 }
 
-// Making is what a result makes, Label a text key, of the text from From
-// to To.
-type Making struct {
+// PreviewHint declaratively describes how a command preview renders as a key
+// guide in the editor view.
+type PreviewHint struct {
+	// At is the anchor caret for the guide (for example, a unit's start for
+	// Shift).
+	At doc.Caret
+	// From and To mark the pre-edit text span transformed when Label is set.
 	From, To doc.Caret
-	Label    string
+	// Label is a localization key naming what the command makes over [From, To].
+	Label string
+	// Shift is the indentation level delta (+1 nest, -1 outdent) anchored at At.
+	Shift int
+	// After names an existing unit ID when the command creates a new unit
+	// following it (such as Tab in a table's last cell adding a row).
+	After doc.ID
 }
 
 // Empty reports whether the result does nothing.

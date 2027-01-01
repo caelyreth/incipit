@@ -29,86 +29,106 @@ var (
 
 // Policy is the markdown policy.
 var Policy = policy.Define("markdown", func(p *policy.P) {
-	inline := inlineConfig{Asterisks: policy.Get(p, Asterisks), Underscores: policy.Get(p, Underscores),
-		Code: policy.Get(p, Code), Strike: policy.Get(p, Strike)}
-	blocks := blockConfig{Headings: policy.Get(p, Headings), Lists: policy.Get(p, Lists), Quotes: policy.Get(p, Quotes),
-		Code: policy.Get(p, Code), Rules: policy.Get(p, Rules), Tables: policy.Get(p, Tables)}
-
-	char := func(r run) byte { return r.Char }
-	k := &runKinds{
-		em:     policy.KeyedFacts(p, "em", char),
-		strong: policy.KeyedFacts(p, "strong", char),
-		half:   policy.KeyedFacts(p, "half", func(h half) byte { return h.Char }),
-		open:   policy.KeyedFacts(p, "open", markOfRun),
-		empty:  policy.KeyedFacts(p, "empty", markOfRun),
-		code:   policy.Facts[run](p, "code"),
-		strike: policy.Facts[run](p, "strike"),
+	inline := inlineConfig{
+		Asterisks:   policy.Get(p, Asterisks),
+		Underscores: policy.Get(p, Underscores) && p.Has(vocab.CapUnderscoreEmphasis),
+		Code:        policy.Get(p, Code),
+		Strike:      policy.Get(p, Strike) && p.Has(vocab.CapGFM),
 	}
-	p.Analyze(policy.Lines, analyzeRuns(inline, k), k.all(), policy.Config(inline))
+	blocks := blockConfig{
+		Headings: policy.Get(p, Headings),
+		Lists:    policy.Get(p, Lists),
+		Quotes:   policy.Get(p, Quotes),
+		Code:     policy.Get(p, Code),
+		Rules:    policy.Get(p, Rules),
+		Tables:   policy.Get(p, Tables) && p.Has(vocab.CapGFM),
+	}
 
-	// A block's marker and a rule's line are markdown's while they are
-	// typed: rewrites spare them, so "1." before CJK text stays a marker.
-	mk := policy.Facts[marker](p, "marker", policy.Provides(bindSyntax[marker], vocab.RoleSyntax))
-	fk := policy.Facts[fence](p, "fence")
-	sk := policy.Facts[rule](p, "rule", policy.Provides(bindSyntax[rule], vocab.RoleSyntax))
-	p.Analyze(policy.Slots, analyzeBlocks(blocks, mk, fk, sk), []policy.FactID{mk.Kind(), fk.Kind(), sk.Kind()},
-		policy.Config(blocks), policy.Where(func(u *policy.Unit) bool {
-			return u.Owner.Kind() == profile.Paragraph || u.Owner.Kind() == profile.Item
-		}))
-
-	// Closing delimiters, typed past a run's opener, in prose: inline code
-	// keeps its delimiters as typed, but for the backtick that closes it.
-	past := func(s policy.Subject[run]) policy.Place[run] { return policy.Or(s.Within(), s.AtEnd()) }
-	noSpace := policy.Not(policy.PrevChar(vocab.ClassSpace))
-	for _, c := range []byte{'*', '_'} {
-		if c == '*' && !inline.Asterisks || c == '_' && !inline.Underscores {
-			continue
+	if inline.any() {
+		char := func(r run) byte { return r.Char }
+		k := &runKinds{
+			em:     policy.KeyedFacts(p, "em", char),
+			strong: policy.KeyedFacts(p, "strong", char),
+			half:   policy.KeyedFacts(p, "half", func(h half) byte { return h.Char }),
+			open:   policy.KeyedFacts(p, "open", markOfRun),
+			empty:  policy.KeyedFacts(p, "empty", markOfRun),
+			code:   policy.Facts[run](p, "code"),
+			strike: policy.Facts[run](p, "strike"),
 		}
-		s := string(c)
-		policy.On(p, "close-emphasis-"+s, policy.Typed(s), past(k.em.Key(c)), closeRun(profile.Emphasis, false)).When(policy.Prose, noSpace)
-		policy.On(p, "close-strong-"+s, policy.Typed(s), k.strong.Key(c).Inside(), closeRun(profile.Strong, true)).
-			When(policy.Prose, policy.Behind(k.half.Key(c)))
-	}
-	if inline.Code {
-		policy.On(p, "close-code", policy.Typed("`"), past(k.code.Subject), closeRun(profile.CodeMark, false))
-	}
-	if inline.Strike {
-		policy.On(p, "close-strike", policy.Typed("~"), k.strike.Inside(), closeRun(profile.Strike, true)).
-			When(policy.Prose, policy.Behind(k.half.Key('~')))
+		p.Analyze(policy.Lines, analyzeRuns(inline, k), k.all(), policy.Config(inline))
+
+		// Closing delimiters, typed past a run's opener, in prose: inline code
+		// keeps its delimiters as typed, but for the backtick that closes it.
+		past := func(s policy.Subject[run]) policy.Place[run] { return policy.Or(s.Within(), s.AtEnd()) }
+		noSpace := policy.Not(policy.PrevChar(vocab.ClassSpace))
+		for _, c := range []byte{'*', '_'} {
+			if c == '*' && !inline.Asterisks || c == '_' && !inline.Underscores {
+				continue
+			}
+			s := string(c)
+			policy.On(p, "close-emphasis-"+s, policy.Typed(s), past(k.em.Key(c)), closeRun(profile.Emphasis, false)).When(policy.Prose, noSpace)
+			policy.On(p, "close-strong-"+s, policy.Typed(s), k.strong.Key(c).Inside(), closeRun(profile.Strong, true)).
+				When(policy.Prose, policy.Behind(k.half.Key(c)))
+		}
+		if inline.Code {
+			policy.On(p, "close-code", policy.Typed("`"), past(k.code.Subject), closeRun(profile.CodeMark, false))
+		}
+		if inline.Strike {
+			policy.On(p, "close-strike", policy.Typed("~"), k.strike.Inside(), closeRun(profile.Strike, true)).
+				When(policy.Prose, policy.Behind(k.half.Key('~')))
+		}
+
+		// Opening delimiters: content typed right after an unclosed opener
+		// opens its mark at once, the closing sign shown ahead, as a bracket
+		// closes as it opens. Notation edits the signs from there.
+		content := policy.TypedClass(vocab.ClassWord | vocab.ClassDigit | vocab.ClassCJK)
+		open := func(name string, mark doc.MarkKind) {
+			policy.On(p, "open-"+name, content,
+				policy.Or(k.open.Key(mark).Behind(), k.empty.Key(mark).Empty()),
+				openMark(mark)).When(policy.Prose)
+		}
+		if inline.Asterisks || inline.Underscores {
+			open("emphasis", profile.Emphasis)
+			open("strong", profile.Strong)
+		}
+		if inline.Code {
+			open("code", profile.CodeMark)
+		}
+		if inline.Strike {
+			open("strike", profile.Strike)
+		}
 	}
 
-	// Opening delimiters: content typed right after an unclosed opener
-	// opens its mark at once, the closing sign shown ahead, as a bracket
-	// closes as it opens. Notation edits the signs from there.
-	content := policy.TypedClass(vocab.ClassWord | vocab.ClassDigit | vocab.ClassCJK)
-	open := func(name string, mark doc.MarkKind) {
-		policy.On(p, "open-"+name, content,
-			policy.Or(k.open.Key(mark).Behind(), k.empty.Key(mark).Empty()),
-			openMark(mark)).When(policy.Prose)
-	}
-	if inline.Asterisks || inline.Underscores {
-		open("emphasis", profile.Emphasis)
-		open("strong", profile.Strong)
-	}
-	if inline.Code {
-		open("code", profile.CodeMark)
-	}
-	if inline.Strike {
-		open("strike", profile.Strike)
-	}
+	hasMarkers := blocks.Headings || blocks.Lists || blocks.Quotes
+	hasFences := blocks.Code || blocks.Rules || blocks.Tables
+	if hasMarkers || hasFences {
+		// A block's marker and a rule's line are markdown's while they are
+		// typed: rewrites spare them, so "1." before CJK text stays a marker.
+		mk := policy.Facts[marker](p, "marker", policy.Provides(bindSyntax[marker], vocab.RoleSyntax))
+		fk := policy.Facts[fence](p, "fence")
+		sk := policy.Facts[rule](p, "rule", policy.Provides(bindSyntax[rule], vocab.RoleSyntax))
+		p.Analyze(policy.Slots, analyzeBlocks(blocks, mk, fk, sk), []policy.FactID{mk.Kind(), fk.Kind(), sk.Kind()},
+			policy.Config(blocks), policy.Where(func(u *policy.Unit) bool {
+				return u.Owner.Kind() == profile.Paragraph || u.Owner.Kind() == profile.Item
+			}))
 
-	// Block prefixes and fences, right behind the caret, written in prose:
-	// typed in inline code, they are code.
-	policy.On(p, "block-marker", policy.Typed(" "), mk.Behind(), blockMarker).When(policy.Prose)
-	// Text that arrives at once, as an input method's ". " after "1",
-	// writes a marker's space without the keystroke rule seeing it: the
-	// structure phase reads it, as that rule would have.
-	p.Rewrite("block-marker-written", policy.PhaseStructure).
-		Trigger(policy.Trigger{Kinds: []doc.RecordKind{doc.RecordTextInserted}, Classes: []doc.OriginClass{doc.OriginTyping}}).
-		Extent(policy.ChangedRanges).
-		Produces(doc.RecordTextInserted, doc.RecordTextDeleted, doc.RecordNodeChanged, doc.RecordNodesInserted, doc.RecordNodesRemoved, doc.RecordNodeMoved, doc.RecordTransferred).
-		Do(func(c *policy.Ctx, site policy.Site) policy.Result { return writtenMarker(c, site, mk) })
-	policy.On(p, "fence", policy.Intent[vocab.Break](), fk.Behind(), fenceBlock).When(policy.Prose)
+		if hasMarkers {
+			// Block prefixes right behind the caret, written in prose:
+			// typed in inline code, they are code.
+			policy.On(p, "block-marker", policy.Typed(" "), mk.Behind(), blockMarker).When(policy.Prose)
+			// Text that arrives at once, as an input method's ". " after "1",
+			// writes a marker's space without the keystroke rule seeing it: the
+			// structure phase reads it, as that rule would have.
+			p.Rewrite("block-marker-written", policy.PhaseStructure).
+				Trigger(policy.Trigger{Kinds: []doc.RecordKind{doc.RecordTextInserted}, Classes: []doc.OriginClass{doc.OriginTyping}}).
+				Extent(policy.ChangedRanges).
+				Produces(doc.RecordTextInserted, doc.RecordTextDeleted, doc.RecordNodeChanged, doc.RecordNodesInserted, doc.RecordNodesRemoved, doc.RecordNodeMoved, doc.RecordTransferred).
+				Do(func(c *policy.Ctx, site policy.Site) policy.Result { return writtenMarker(c, site, mk) })
+		}
+		if hasFences {
+			policy.On(p, "fence", policy.Intent[vocab.Break](), fk.Behind(), fenceBlock).When(policy.Prose)
+		}
+	}
 
 	// The card's demonstration, played by the engine itself.
 	p.Showcase(2600*time.Millisecond,

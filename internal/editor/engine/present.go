@@ -1,8 +1,6 @@
 package engine
 
 import (
-	"slices"
-
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/policy"
 	"github.com/caelyreth/incipit/internal/editor/present"
@@ -79,17 +77,14 @@ func (e *Engine) DecorationsOf(view uint64, pres []*present.Presentation) presen
 	return d
 }
 
-// guides previews each guide's command and shows those that would take
-// the selection elsewhere in the shape it has: a caret to another caret,
-// a range, selecting only, to another range, which the guide covers. A
-// command that would turn one into the other offers nothing to show
-// where it acts. The caller holds mu.
+// guides previews each guide's command and renders either the command's
+// explicit PreviewHint or, for pure selection moves with no edits, the
+// post-preview caret or selection range. The caller holds mu.
 func (e *Engine) guides(viewID uint64, v *policy.View, pres []*present.Presentation) []present.Guide {
 	if v.Composition != nil || e.prog.SuppressesGuides(v.Annotations) {
 		return nil
 	}
 	point := v.Selection.IsCollapsed()
-	look, _ := e.prog.Profile().(vocab.Presentation)
 	claimedKey := map[string]bool{}
 	var out []present.Guide
 	for _, g := range e.prog.Guides() {
@@ -102,56 +97,36 @@ func (e *Engine) guides(viewID uint64, v *policy.View, pres []*present.Presentat
 		if err != nil || !res.preview.Available || to.IsCollapsed() != point {
 			continue
 		}
-		if m := res.preview.Makes; m != nil && point {
-			// What the command makes, named over the text it makes it of.
-			out = append(out, present.Guide{Command: g.Command, At: m.From, Covers: present.Covers(e.snap, pres, m.From, m.To), Label: m.Label})
-			if cmd.Key != "" {
-				claimedKey[cmd.Key] = true
-			}
-			continue
-		}
-		if point && len(res.preview.Steps) > 0 && res.snap != nil && look != nil {
-			curIndent, ok1 := containerIndent(look, e.snap, v.Selection.Head.Pos.Node)
-			nextIndent, ok2 := containerIndent(look, res.snap, to.Head.Pos.Node)
-			if ok1 && ok2 && nextIndent != curIndent {
-				// An indent moves the whole unit: its guide stands at the
-				// unit's start, on its first line, wherever the caret is.
-				at := v.Selection.Head
-				if unit := unitIDFor(e.snap, pres, at.Pos.Node); unit != 0 {
-					at = doc.Caret{Pos: doc.Pos{Node: unit}}
-				}
-				out = append(out, present.Guide{Command: g.Command, At: at, Shift: nextIndent - curIndent})
-				if cmd.Key != "" {
-					claimedKey[cmd.Key] = true
-				}
+		var guide present.Guide
+		if h := res.preview.Hint; h != nil {
+			if !point {
 				continue
 			}
-		}
-		if to == v.Selection {
-			continue
-		}
-		guide := present.Guide{Command: g.Command, At: to.Head}
-		if point {
-			_, exists := e.snap.Node(to.Head.Pos.Node)
-			switch {
-			case !exists:
-				// The caret lands in a block the command makes, which stands
-				// after the caret's.
-				guide.After = unitIDFor(e.snap, pres, v.Selection.Head.Pos.Node)
-			case len(res.preview.Steps) > 0:
-				// An edit's caret stands in the text it makes, not in this:
-				// it has no place here to show, as an indent of code's lines.
-				continue
+			guide = present.Guide{
+				Command: g.Command,
+				At:      h.At,
+				Shift:   h.Shift,
+				After:   h.After,
+				Label:   h.Label,
+			}
+			if h.Label != "" {
+				guide.At = h.From
+				guide.Covers = present.Covers(e.snap, pres, h.From, h.To)
+			} else if h.After != 0 {
+				guide.At = to.Head
 			}
 		} else {
-			if len(res.preview.Steps) > 0 {
+			if len(res.preview.Steps) > 0 || to == v.Selection {
 				continue
 			}
-			pt, ok := present.SelectionPaint(e.snap, pres, to)
-			if !ok {
-				continue
+			guide = present.Guide{Command: g.Command, At: to.Head}
+			if !point {
+				pt, ok := present.SelectionPaint(e.snap, pres, to)
+				if !ok {
+					continue
+				}
+				guide.Covers = pt.Covers
 			}
-			guide.Covers = pt.Covers
 		}
 		if cmd.Key != "" {
 			claimedKey[cmd.Key] = true
@@ -159,50 +134,6 @@ func (e *Engine) guides(viewID uint64, v *policy.View, pres []*present.Presentat
 		out = append(out, guide)
 	}
 	return out
-}
-
-func containerIndent(look vocab.Presentation, r doc.Reader, id doc.ID) (int, bool) {
-	anc := doc.Ancestors(r, id)
-	if len(anc) == 0 {
-		return 0, false
-	}
-	slices.Reverse(anc)
-	path := append(anc[1:], id)
-	var ctx vocab.Container
-	for _, pid := range path {
-		n, ok := r.Node(pid)
-		if !ok {
-			return 0, false
-		}
-		c := look.Contain(r, n, ctx)
-		if pid == id && c.Unit {
-			ctx = c.Own
-			break
-		}
-		if !c.Open {
-			break
-		}
-		ctx = c.Inner
-	}
-	if ind, ok := ctx.(interface{ IndentLevel() int }); ok {
-		return ind.IndentLevel(), true
-	}
-	return 0, true
-}
-
-func unitIDFor(r doc.Reader, pres []*present.Presentation, id doc.ID) doc.ID {
-	hasUnit := func(target doc.ID) bool {
-		return slices.ContainsFunc(pres, func(p *present.Presentation) bool { return p.Unit == target })
-	}
-	if hasUnit(id) {
-		return id
-	}
-	for _, aid := range doc.Ancestors(r, id) {
-		if hasUnit(aid) {
-			return aid
-		}
-	}
-	return 0
 }
 
 // Copy is the slice and plain text of what a view's selection covers: the
