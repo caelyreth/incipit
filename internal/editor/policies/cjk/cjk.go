@@ -73,6 +73,17 @@ func rewrite(c *policy.Ctx, site policy.Site, opts options) policy.Result {
 		return policy.Swallow
 	}
 	flat := in.Flat()
+	lineFrom, lineTo := vocab.LineAround(flat, site.From, site.To)
+	hasNonASCII := false
+	for i := lineFrom; i < lineTo; i++ {
+		if flat[i] >= 0x80 {
+			hasNonASCII = true
+			break
+		}
+	}
+	if !hasNonASCII {
+		return policy.Swallow
+	}
 	deferSpaceAt := leadingParagraphDigitsEnd(flat, site.From, site.To)
 	changes := rewritelib.RefineChanges(c.Doc().Schema(), site.Slot, in, site.From, site.To, site.Spared, func(stretch rewritelib.Runes, at int) (rewritelib.Runes, bool) {
 		return refine(stretch, at, deferSpaceAt, opts)

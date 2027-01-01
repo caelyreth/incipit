@@ -129,8 +129,9 @@ func (s *Style) over(o Style) {
 // group.
 func (t Theme) Resolve(groups []vocab.Group) Style {
 	s := Style{Size: 1, Weight: 400, Opacity: 1}
+	var buf [8]vocab.Group
 	for _, g := range groups {
-		var chain []vocab.Group
+		chain := buf[:0]
 		for c := g; c != 0; c = c.Fallback() {
 			chain = append(chain, c)
 		}

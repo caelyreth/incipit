@@ -132,18 +132,59 @@ func graphemeOffset(s string, k int) int {
 // outside the marks wins so clicking or jumping to a mark's edge lands outside
 // its styling.
 func (sl *surfaceLayout) nearest(u int) *stopAt {
-	var best *stopAt
-	bd := math.MaxInt
-	for i := range sl.stops {
-		d := sl.stops[i].u - u
-		if d < 0 {
-			d = -d
-		}
-		if d < bd || (d == 0 && bd == 0 && sl.stops[i].caret().Stop == 0) {
-			best, bd = &sl.stops[i], d
+	stops := sl.stops
+	n := len(stops)
+	if n == 0 {
+		return nil
+	}
+	u32 := int32(u)
+	// Binary search first stop with stops[i].u >= u32.
+	lo, hi := 0, n
+	for lo < hi {
+		mid := int(uint(lo+hi) >> 1)
+		if stops[mid].u < u32 {
+			lo = mid + 1
+		} else {
+			hi = mid
 		}
 	}
-	return best
+	// If there is an exact match at lo, prefer boundary stop 0 among equal-u stops.
+	if lo < n && stops[lo].u == u32 {
+		bestIdx := lo
+		for i := lo; i < n && stops[i].u == u32; i++ {
+			if sl.pres.Stops[stops[i].i].Caret.Stop == 0 {
+				bestIdx = i
+				break
+			}
+		}
+		sa := sl.stopAt(bestIdx)
+		return &sa
+	}
+	// Otherwise compare predecessor (lo-1) and successor (lo), preferring
+	// the first stop at the winning distance (matching the linear scan).
+	bestIdx := -1
+	bd := math.MaxInt
+	if lo > 0 {
+		prevU := stops[lo-1].u
+		// Earliest stop with prevU (matches linear scan strict `< bd`).
+		idx := lo - 1
+		for idx > 0 && stops[idx-1].u == prevU {
+			idx--
+		}
+		d := u - int(prevU)
+		bestIdx, bd = idx, d
+	}
+	if lo < n {
+		d := int(stops[lo].u) - u
+		if d < bd {
+			bestIdx = lo
+		}
+	}
+	if bestIdx < 0 {
+		return nil
+	}
+	sa := sl.stopAt(bestIdx)
+	return &sa
 }
 
 // caretRect is a stop's caret in the surface.
@@ -170,12 +211,21 @@ func (sl *surfaceLayout) onLine(u, i int) int {
 // end is the next line's start, and the caret there stands on the next.
 func (sl *surfaceLayout) lineOf(u int) (textLine, int, int) {
 	lines := sl.layout.Lines()
-	for i, l := range lines {
-		if u < l.End || i == len(lines)-1 || u == l.End && lines[i+1].Start > l.End {
-			return l, i, len(lines)
+	n := len(lines)
+	if n == 0 {
+		return textLine{}, 0, 0
+	}
+	lo, hi := 0, n-1
+	for lo < hi {
+		mid := int(uint(lo+hi) >> 1)
+		l := lines[mid]
+		if u < l.End || (u == l.End && lines[mid+1].Start > l.End) {
+			hi = mid
+		} else {
+			lo = mid + 1
 		}
 	}
-	return textLine{}, 0, 0
+	return lines[lo], lo, n
 }
 
 // --- page geometry --------------------------------------------------------
@@ -339,8 +389,25 @@ func glyphBox(sl *surfaceLayout, r text.Rect) text.Rect {
 
 // lineAt is the line of sl r's middle falls in.
 func lineAt(sl *surfaceLayout, r text.Rect) (textLine, bool) {
-	for _, l := range sl.layout.Lines() {
-		if mid := r.Y + r.H/2; mid >= l.Rect.Y && mid < l.Rect.Y+l.Rect.H {
+	lines := sl.layout.Lines()
+	n := len(lines)
+	if n == 0 {
+		return textLine{}, false
+	}
+	midY := r.Y + r.H/2
+	lo, hi := 0, n
+	for lo < hi {
+		mid := int(uint(lo+hi) >> 1)
+		l := lines[mid]
+		if midY >= l.Rect.Y+l.Rect.H {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	if lo < n {
+		l := lines[lo]
+		if midY >= l.Rect.Y && midY < l.Rect.Y+l.Rect.H {
 			return l, true
 		}
 	}
@@ -359,19 +426,31 @@ func (pl *pageLayout) lookup(c doc.Caret) (place, bool) {
 	return pc, ok
 }
 
-// place finds a caret among the unit's stops in its slots, indexing them
-// the first time, once for the unit's layout.
+// place finds a caret among the unit's stops in its slots via binary search
+// on the surface's sorted stops (zero map allocation).
 func (u *unitLayout) place(c doc.Caret) (place, bool) {
-	if u.at == nil {
-		u.at = map[doc.Caret]place{}
-		for _, s := range orderedStops(u) {
-			if _, dup := u.at[s.stop.caret()]; s.surface != nil && !dup {
-				u.at[s.stop.caret()] = place{unit: u, surface: s.surface, stop: s.stop}
+	ref := c.Pos.Ref()
+	for _, s := range u.surfaces {
+		if s.slot != ref || len(s.stops) == 0 {
+			continue
+		}
+		stops := s.pres.Stops
+		lo, hi := 0, len(s.stops)
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			mc := stops[s.stops[mid].i].Caret
+			if mc.Pos.Offset < c.Pos.Offset || (mc.Pos.Offset == c.Pos.Offset && mc.Stop < c.Stop) {
+				lo = mid + 1
+			} else {
+				hi = mid
 			}
 		}
+		if lo < len(s.stops) && stops[s.stops[lo].i].Caret == c {
+			sa := s.stopAt(lo)
+			return place{unit: u, surface: s, stop: &sa}, true
+		}
 	}
-	pc, ok := u.at[c]
-	return pc, ok
+	return place{}, false
 }
 
 // hit is what a page point is on, as the place a click there sends: the

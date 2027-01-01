@@ -17,8 +17,27 @@ func (pl *pageLayout) unitAtY(y float32) (*unitLayout, float32) {
 	if pl == nil || len(pl.units) == 0 {
 		return nil, y
 	}
-	// The unit under y, or the nearest across the gap y falls in.
 	var u *unitLayout
+	if pl.ht != nil {
+		idx := pl.ht.indexAtY(y, pl.roomShifts)
+		if idx < 0 {
+			return nil, y
+		}
+		u = pl.units[idx]
+		if u.sketch {
+			uy := pl.unitY(idx)
+			u.y = uy
+			u.top = pl.topOf(idx)
+		}
+		if y >= u.bottom() {
+			y = u.bottom() - 1
+		}
+		if y < u.y {
+			y = u.y
+		}
+		return u, y
+	}
+	// Fallback when ht is unset (e.g. unit tests constructing pageLayout directly).
 	for i, cand := range pl.units {
 		if y < cand.bottom() {
 			u = cand
@@ -258,7 +277,10 @@ func (pl *pageLayout) vertical(c doc.Caret, goalX float32, up bool) (doc.Caret, 
 			}
 		}
 	}
-	i := slices.Index(pl.units, u)
+	i := u.index
+	if i < 0 || i >= len(pl.units) || pl.units[i] != u {
+		i = slices.Index(pl.units, u)
+	}
 	step := 1
 	if up {
 		step = -1
@@ -266,9 +288,10 @@ func (pl *pageLayout) vertical(c doc.Caret, goalX float32, up bool) (doc.Caret, 
 	for next := i + step; next >= 0 && next < len(pl.units); next += step {
 		n := pl.units[next]
 		if n.kind == nil {
-			y := n.y + 2
+			ny := pl.unitY(next)
+			y := ny + 2
 			if up {
-				y = n.y + n.h - 2
+				y = ny + n.h - 2
 			}
 			h, ok := pl.hit(goalX, y)
 			return h.Stop, ok

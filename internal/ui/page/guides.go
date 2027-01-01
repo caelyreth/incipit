@@ -331,7 +331,7 @@ func (el *Element) paintBracket(p components.VectorPainter, style components.Key
 	edge := view.X + gap
 	left := ox
 	if pl := el.Editor.layout; pl != nil {
-		for _, u := range pl.units {
+		for _, u := range pl.laid {
 			if top := oy + u.y; top < r.Y+r.H && top+u.h > r.Y {
 				left = min(left, ox+u.x+min(u.box.X, u.drawn.X))
 			}

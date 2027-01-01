@@ -77,12 +77,32 @@ func rewrite(c *policy.Ctx, site policy.Site, opts options) policy.Result {
 		return policy.Swallow
 	}
 	flat := in.Flat()
-	if from, to := vocab.LineAround(flat, site.From, site.To); from >= to {
+	from, to := vocab.LineAround(flat, site.From, site.To)
+	if from >= to || !hasTypographyTrigger(flat, from, to, site.From, site.To) {
 		return policy.Swallow
 	}
 	return policy.Do(rewritelib.RefineLines(c.Doc().Schema(), site.Slot, in, site.From, site.To, site.Spared, func(stretch rewritelib.Runes, at int) (rewritelib.Runes, bool) {
 		return rewriteCells(stretch, opts)
 	})...)
+}
+
+// hasTypographyTrigger reports whether the local edit window around [editFrom, editTo)
+// contains any character capable of triggering symbols, apostrophes, quotes, or
+// punctuation-spacing rewrites.
+func hasTypographyTrigger(flat string, lineFrom, lineTo, editFrom, editTo int) bool {
+	lo := max(lineFrom, editFrom-6)
+	hi := min(lineTo, editTo+6)
+	for i := lo; i < hi; i++ {
+		b := flat[i]
+		if b >= 0x80 {
+			return true
+		}
+		switch b {
+		case '.', '-', '\'', '"', ',', ';', ':':
+			return true
+		}
+	}
+	return false
 }
 
 func rewriteCells(cells rewritelib.Runes, opts options) (rewritelib.Runes, bool) {

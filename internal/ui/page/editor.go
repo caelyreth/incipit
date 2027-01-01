@@ -89,10 +89,13 @@ type Editor struct {
 	// the element takes into its scroll (TakeShift).
 	window, laid window
 	shift        float32
-	// nearBuf and ysBuf are the room the window's reckoning is done in,
-	// kept between layouts.
-	nearBuf []bool
-	ysBuf   []float32
+	// nearBuf, ysBuf, nearIdxBuf, and dirtyIdxBuf are scratch buffers kept
+	// between layouts.
+	nearBuf     []bool
+	ysBuf       []float32
+	nearIdxBuf  []int
+	dirtyIdxBuf []int
+	nearIDsBuf  []doc.ID
 	// closed is an editor whose view is closed: what still shows it, as a
 	// page fading out, draws nothing more.
 	closed bool
@@ -164,30 +167,43 @@ func (ed *Editor) Relayout() *pageLayout {
 	ed.built, ed.builtAsks, ed.laid = in, ed.asks, ed.window
 	ed.relayouts++
 	units := ed.Engine.Units(ed.View)
-	all := ed.Engine.Sketch(ed.View)
-	// The layout before, unit for unit, while the page holds the same
-	// units: what each was placed at is read from it, not looked up.
+	sketches := ed.Engine.Sketch(ed.View)
+	snap := ed.Engine.Snapshot()
+	if ed.cache.canIncremental(snap, sketches, ed.window, ed.metrics) {
+		if dirty, ok := ed.cache.ht.dirtyFromChunks(snap, sketches, ed.dirtyIdxBuf[:0]); ok {
+			ed.dirtyIdxBuf = dirty
+			nearIdx := ed.nearIndices(&ed.cache.ht, units)
+			nearIDs := ed.nearIDsBuf[:0]
+			for _, i := range nearIdx {
+				nearIDs = append(nearIDs, units[i].ID)
+			}
+			ed.nearIDsBuf = nearIDs
+			pres := ed.Engine.Present(ed.View, nearIDs)
+			ed.deco = ed.Engine.DecorationsOf(ed.View, pres)
+			var grew float32
+			ed.layout, grew = ed.cache.buildIncremental(sketches, nearIdx, pres, dirty, ed.deco, ed.theme, ed.metrics, ed.asks, ed.window)
+			ed.shift += grew
+			return ed.layout
+		}
+	}
+	// Full layout build (first frame, structural Shape change, theme/metrics
+	// change, or whole-page Still/print/assistive layout).
 	var hint []*unitLayout
-	if ed.layout != nil && len(ed.layout.units) == len(all) {
+	if ed.layout != nil && len(ed.layout.units) == len(sketches) {
 		hint = ed.layout.units
 	}
-	near := ed.nearUnits(units, all, hint, ed.theme, ed.metrics)
-	var nearIDs []doc.ID
+	near := ed.nearUnits(units, sketches, hint, ed.theme, ed.metrics)
+	nearIDs := ed.nearIDsBuf[:0]
 	for i, ok := range near {
 		if ok {
 			nearIDs = append(nearIDs, units[i].ID)
 		}
 	}
+	ed.nearIDsBuf = nearIDs
 	pres := ed.Engine.Present(ed.View, nearIDs)
 	ed.deco = ed.Engine.DecorationsOf(ed.View, pres)
-	for i, j := 0, 0; i < len(all); i++ {
-		if near[i] {
-			all[i] = pres[j]
-			j++
-		}
-	}
 	before := above(ed.layout, ed.window)
-	ed.layout = ed.cache.build(all, hint, ed.deco, ed.theme, ed.metrics, ed.asks)
+	ed.layout = ed.cache.build(snap, units, sketches, near, pres, hint, ed.deco, ed.theme, ed.metrics, ed.asks)
 	ed.shift += grewAbove(before, ed.layout)
 	return ed.layout
 }
@@ -348,13 +364,11 @@ func (ed *Editor) resolve(in vocab.VisualMove, viewport float32) (vocab.VisualMo
 	head := v.Selection.Head
 	if v.Selection.Kind == doc.SelectNode {
 		// A selected object is left through its gap on the side moved to.
-		for _, u := range pl.units {
-			if u.pres.Unit == v.Selection.Node && u.pres.Gap != nil {
-				head = u.beside(in.Dir == vocab.Down || in.Dir == vocab.PageDown || in.Dir == vocab.LineEnd)
-				if in.Dir == vocab.Up || in.Dir == vocab.Down {
-					in.Target, in.GoalX = head, -1
-					return in, true
-				}
+		if u := pl.unitOf(v.Selection.Node); u != nil && u.pres.Gap != nil {
+			head = u.beside(in.Dir == vocab.Down || in.Dir == vocab.PageDown || in.Dir == vocab.LineEnd)
+			if in.Dir == vocab.Up || in.Dir == vocab.Down {
+				in.Target, in.GoalX = head, -1
+				return in, true
 			}
 		}
 	}

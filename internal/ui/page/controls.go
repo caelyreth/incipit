@@ -97,7 +97,7 @@ func (el *Element) controls() []control {
 		return nil
 	}
 	var out []control
-	for _, u := range pl.units {
+	for _, u := range pl.steppers() {
 		if u.kind != nil {
 			out = append(out, u.kind.controls(el, u)...)
 		}
@@ -196,8 +196,9 @@ func (el *Element) nearAt(x, y float32) doc.ID {
 	if pl == nil || !el.pointerIn {
 		return 0
 	}
-	for i := len(pl.units) - 1; i >= 0; i-- {
-		u := pl.units[i]
+	steppers := pl.steppers()
+	for i := len(steppers) - 1; i >= 0; i-- {
+		u := steppers[i]
 		if u.kind != nil && contains(u.kind.reach(el, u), x, y) {
 			return u.pres.Unit
 		}
@@ -374,15 +375,13 @@ func (el *Element) step() {
 		u *unitLayout
 		y float32
 	}
-	was := map[doc.ID]stood{}
-	for _, u := range pl.units {
-		if !u.sketch {
-			was[u.pres.Unit] = stood{u, u.y}
-		}
+	was := make(map[doc.ID]stood, len(pl.laid))
+	for _, u := range pl.laid {
+		was[u.pres.Unit] = stood{u, u.y}
 	}
 	ed.asks = asks
 	pl = el.relayout()
-	for _, u := range pl.units {
+	for _, u := range pl.laid {
 		w, ok := was[u.pres.Unit]
 		if !ok || u.kind == nil {
 			continue

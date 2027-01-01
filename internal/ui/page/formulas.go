@@ -91,6 +91,9 @@ func (lc *layoutCache) typeset(id doc.ID, src string, dialect profile.MathDialec
 	if len(lc.good) > 4096 {
 		clear(lc.good)
 	}
+	if lc.good == nil {
+		lc.good = map[lastGood]string{}
+	}
 	lc.good[k] = src
 	return mathSetFromBox(res.box)
 }

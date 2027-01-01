@@ -325,7 +325,7 @@ func RefineChanges(s *doc.Schema, slot doc.SlotRef, in *doc.Inline, from, to int
 	var offsets []int
 	stretchFrom, stretchTo := 0, 0
 	flush := func() {
-		defer func() { stretch, offsets = nil, nil }()
+		defer func() { stretch, offsets = stretch[:0], offsets[:0] }()
 		if len(stretch) == 0 || stretchTo < written || stretchFrom > writtenTo {
 			return
 		}
@@ -363,26 +363,38 @@ func RefineChanges(s *doc.Schema, slot doc.SlotRef, in *doc.Inline, from, to int
 		if at >= to {
 			return false
 		}
+		if at > writtenTo && len(stretch) == 0 {
+			return false
+		}
 		if item.Node != nil || s.Literal(item.Marks) {
 			flush()
-			return true
+			return at <= writtenTo
 		}
 		for off, r := range item.Text {
 			abs := at + off
 			if abs < from || abs >= to {
 				continue
 			}
-			if slices.ContainsFunc(spared, func(sp vocab.Span) bool { return sp.From <= abs && abs < sp.To }) {
+			if len(spared) > 0 && slices.ContainsFunc(spared, func(sp vocab.Span) bool { return sp.From <= abs && abs < sp.To }) {
 				flush()
+				if abs > writtenTo {
+					return false
+				}
 				continue
 			}
 			if r == '\n' || len(stretch) > 0 && abs != stretchTo {
 				flush()
+				if abs > writtenTo {
+					return false
+				}
 			}
 			if r == '\n' {
 				continue
 			}
 			if len(stretch) == 0 {
+				if abs > writtenTo {
+					return false
+				}
 				stretchFrom = abs
 			}
 			stretch = append(stretch, StyledRune{R: r, Marks: item.Marks})

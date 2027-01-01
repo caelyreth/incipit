@@ -83,7 +83,7 @@ func (el *Element) paintDecos(p components.VectorPainter, pl *pageLayout, paints
 	if el.decoLayout != pl {
 		// Each unit laid out anew appears with this paint.
 		el.decoLayout = pl
-		for _, u := range pl.units {
+		for _, u := range pl.laid {
 			if u.since.IsZero() {
 				u.since = now
 			}
@@ -142,8 +142,9 @@ func (el *Element) paintDecos(p components.VectorPainter, pl *pageLayout, paints
 			}
 		}
 	}
-	for _, u := range pl.units {
-		if !visible(u) {
+	for _, su := range el.shownUnits {
+		u := su.u
+		if u.sketch {
 			continue
 		}
 		inView[u.pres.Unit] = true
@@ -448,8 +449,8 @@ func (el *Element) shownPaints(pl *pageLayout) []present.Paint {
 	}
 	out := []present.Paint{}
 	r := el.Editor.Engine.Snapshot()
-	pres := make([]*present.Presentation, len(pl.units))
-	for i, u := range pl.units {
+	pres := make([]*present.Presentation, len(pl.laid))
+	for i, u := range pl.laid {
 		pres[i] = u.pres
 	}
 	if pt, ok := present.SelectionPaint(r, pres, g.selection); ok {

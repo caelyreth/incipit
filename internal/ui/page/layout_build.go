@@ -33,158 +33,132 @@ func keyMetrics(p *present.Presentation, m Metrics) Metrics {
 // sketches of units no longer in the page.
 const sweepSketches = 64
 
-// build lays the presentations out. Units whose presentation, metrics and
-// composition are unchanged keep their shaped text.
-//
-// hint, when given, is the layout before, unit for unit: a sketch standing
-// where it stood there is taken from it rather than looked up.
-func (lc *layoutCache) build(pres []*present.Presentation, hint []*unitLayout, deco present.Decorations, th present.Theme, m Metrics, ins map[doc.ID]objectIn) *pageLayout {
-	sugg := spelling.SuggestionOf(deco.Annotations)
-	lc.sugg = sugg
-	defer func() { lc.sugg = nil }()
-	pl := &pageLayout{slots: map[doc.SlotRef]*unitLayout{}, gaps: map[doc.Caret]place{}}
-	lc.gen++
-	if from := (sketchedAt{m, lc.themeID}); lc.sketchedAt != from {
+func (lc *layoutCache) syncSketchedAt(m Metrics) {
+	if from := (sketchedAt{m, lc.themeID}); lc.sketchedAt != from || lc.sketchedGen == 0 {
 		// Sketches are placed again at the measures and theme they are
 		// drawn at now, and the gaps between units resolved again.
 		lc.sketchedAt = from
+		lc.sketchedGen++
 		clear(lc.sketches)
 		clear(lc.gapOf)
 	}
-	y := float32(0)
-	var prev *present.Presentation
-	pl.units = make([]*unitLayout, 0, len(pres))
-	for i, p := range pres {
-		if p == nil {
-			continue
-		}
-		if p.Sketch && i < len(hint) && hint[i].sketch && hint[i].pres == p && lc.sketchedAt == hint[i].placedAt {
-			// A sketch as it was: only its place is new.
-			u := hint[i]
-			u.gen = lc.gen
-			if prev != nil {
-				if u.gapFrom[0] != prev {
-					u.gap, u.gapFrom = lc.gapBetween(prev, p, th), [2]*present.Presentation{prev, p}
-				}
-				y += m.Gap * u.gap
-			}
-			prev = p
-			u.y, u.top = y, y
-			y += u.h
-			pl.units = append(pl.units, u)
-			continue
-		}
-		key := layoutKey{pres: p, metrics: keyMetrics(p, m), theme: lc.themeID, in: objectIn{span: -1}}
-		if in, ok := ins[p.Unit]; ok {
-			key.in = in
-		}
-		if p.Node != nil && p.Node.Kind() == profile.Figure && lc.pictures != nil {
-			shape := profile.ShapeOf(p.Node)
-			if bw, bh, ok := lc.pictures.Size(shape.Media); ok &&
-				shape.Width > 0 && shape.Height > 0 && bw != bh && shape.Width != shape.Height &&
-				(bw > bh) != (shape.Width > shape.Height) {
-				key.in.picW, key.in.picH = shape.Height, shape.Width
-			}
-		}
-		if c := deco.Composition; c != nil && holdsSlot(p, c.At.Ref()) {
-			key.comp = compKey{at: c.At, text: c.Text, selected: c.Selected, active: true}
-		}
-		if s := sugg; s != nil && deco.Composition == nil && holdsSlot(p, s.At.Ref()) {
-			key.sugg = suggKey{at: s.At, text: s.Text, active: true}
-		}
-		size := float32(0)
-		if !p.Object && len(p.Surfaces) > 0 {
-			size = th.Resolve([]vocab.Group{p.Surfaces[0].Group}).Size
-		}
-		u, ok := lc.units[p.Unit]
-		switch {
-		case p.Sketch:
-			u = lc.sketchOf(p, th, m)
-		case !ok || u.key != key:
-			if ok && size != 0 && u.size != 0 && size != u.size {
-				lc.resizedFrom(p.Unit, u)
-			}
-			lm := m
-			if key.in.size != 0 && size != 0 {
-				lm.Body = m.Body * key.in.size / size
-			}
-			u = lc.layUnit(p, deco.Composition, th, lm, key.in)
-			if u.drawn == (text.Rect{}) {
-				u.drawn = u.box
-			}
-			u.key, u.size = key, size
-			lc.units[p.Unit] = u
-			lc.measured[p.Unit] = measured{node: p.Node, metrics: key.metrics, theme: lc.themeID, h: u.h, shape: shapeOf(u)}
-			delete(lc.estimates, p.Unit)
-			if _, was := lc.sketches[p.Unit]; was {
-				if pl.unsketched == nil {
-					pl.unsketched = map[doc.ID]bool{}
-				}
-				pl.unsketched[p.Unit] = true
-				delete(lc.sketches, p.Unit)
-			}
-		}
-		u.gen = lc.gen
-		u.gap, u.gapFrom = 0, [2]*present.Presentation{prev, p}
-		if prev != nil {
-			u.gap = lc.gapBetween(prev, p, th)
-			if lc.print != nil {
-				u.gap = lc.print.gap(prev, p, u.gap)
-			}
-			gap := u.gap
-			if key.in.size != 0 {
-				gap = key.in.gap
-			}
-			y += m.Gap * gap
-		}
-		prev = p
-		u.y, u.top, u.shown, u.fade = y, y, u.h, 1
-		y += u.h
-		// Index the unit's slots, and its gaps in page order: a gap two
-		// objects share is the first's.
-		for i, sf := range p.Surfaces {
-			if i < len(u.surfaces) {
-				pl.slots[sf.Flow.Slot] = u
-			}
-		}
-		for _, g := range u.gaps {
-			if g == nil {
-				continue
-			}
-			if _, dup := pl.gaps[g.caret()]; !dup {
-				pl.gaps[g.caret()] = place{unit: u, stop: g}
-			}
-		}
-		pl.units = append(pl.units, u)
+}
+
+func (lc *layoutCache) canIncremental(snap *doc.Snapshot, sketches []*present.Presentation, w window, m Metrics) bool {
+	if w.whole() || lc.print != nil || snap == nil {
+		return false
 	}
-	for _, u := range pl.units {
+	lc.syncSketchedAt(m)
+	ht := &lc.ht
+	return ht.shape != nil && ht.shape == snap.Shape() &&
+		ht.sketchedGen == lc.sketchedGen &&
+		ht.gapMetric == m.Gap &&
+		!ht.print &&
+		len(ht.units) == len(sketches) &&
+		len(ht.rootChunks) > 0
+}
+
+func (lc *layoutCache) resolveLaidUnit(p *present.Presentation, deco present.Decorations, th present.Theme, m Metrics, ins map[doc.ID]objectIn, pl *pageLayout) (*unitLayout, objectIn) {
+	key := layoutKey{pres: p, metrics: keyMetrics(p, m), theme: lc.themeID, in: objectIn{span: -1}}
+	if in, ok := ins[p.Unit]; ok {
+		key.in = in
+	}
+	if p.Node != nil && p.Node.Kind() == profile.Figure && lc.pictures != nil {
+		shape := profile.ShapeOf(p.Node)
+		if bw, bh, ok := lc.pictures.Size(shape.Media); ok &&
+			shape.Width > 0 && shape.Height > 0 && bw != bh && shape.Width != shape.Height &&
+			(bw > bh) != (shape.Width > shape.Height) {
+			key.in.picW, key.in.picH = shape.Height, shape.Width
+		}
+	}
+	if c := deco.Composition; c != nil && holdsSlot(p, c.At.Ref()) {
+		key.comp = compKey{at: c.At, text: c.Text, selected: c.Selected, active: true}
+	}
+	if s := lc.sugg; s != nil && deco.Composition == nil && holdsSlot(p, s.At.Ref()) {
+		key.sugg = suggKey{at: s.At, text: s.Text, active: true}
+	}
+	size := float32(0)
+	if !p.Object && len(p.Surfaces) > 0 {
+		size = th.Resolve([]vocab.Group{p.Surfaces[0].Group}).Size
+	}
+	u, ok := lc.units[p.Unit]
+	if !ok || u.key == nil || *u.key != key {
+		if ok && size != 0 && u.size != 0 && size != u.size {
+			lc.resizedFrom(p.Unit, u)
+		}
+		lm := m
+		if key.in.size != 0 && size != 0 {
+			lm.Body = m.Body * key.in.size / size
+		}
+		u = lc.layUnit(p, deco.Composition, th, lm, key.in)
+		if u.drawn == (text.Rect{}) {
+			u.drawn = u.box
+		}
+		kc := key
+		u.key, u.size = &kc, size
+		lc.units[p.Unit] = u
+		lc.measured[p.Unit] = measured{node: p.Node, metrics: key.metrics, theme: lc.themeID, h: u.h, shape: shapeOf(u)}
+		delete(lc.estimates, p.Unit)
+		if _, was := lc.sketches[p.Unit]; was {
+			if pl.unsketched == nil {
+				pl.unsketched = map[doc.ID]bool{}
+			}
+			pl.unsketched[p.Unit] = true
+			delete(lc.sketches, p.Unit)
+		}
+	}
+	return u, key.in
+}
+
+func (lc *layoutCache) indexLaid(pl *pageLayout, p *present.Presentation, u *unitLayout) {
+	pl.laid = append(pl.laid, u)
+	pl.byID[p.Unit] = u
+	if u.kind != nil || u.across > 0 {
+		pl.settleable = append(pl.settleable, u)
+	}
+	for i, sf := range p.Surfaces {
+		if i < len(u.surfaces) {
+			pl.slots[sf.Flow.Slot] = u
+		}
+	}
+	for _, g := range u.gaps {
+		if g == nil {
+			continue
+		}
+		if _, dup := pl.gaps[g.caret()]; !dup {
+			pl.gaps[g.caret()] = place{unit: u, stop: g}
+		}
+	}
+}
+
+func (lc *layoutCache) finishLayout(pl *pageLayout, full bool) {
+	for _, u := range pl.laid {
 		if st, ok := edgeStop(u, false); ok {
 			pl.first = st.stop
 			break
 		}
 	}
-	for i := len(pl.units) - 1; i >= 0; i-- {
-		if st, ok := edgeStop(pl.units[i], true); ok {
+	for i := len(pl.laid) - 1; i >= 0; i-- {
+		if st, ok := edgeStop(pl.laid[i], true); ok {
 			pl.last = st.stop
 			break
 		}
 	}
-	pl.height, pl.rest = y, y
 	for id, u := range lc.units {
 		if u.gen != lc.gen {
 			delete(lc.units, id)
 		}
 	}
-	if lc.gen%sweepSketches == 0 {
-		// Sketches of units gone are let go now and then, not at every
-		// build: a long page holds thousands.
+	if full && lc.gen%sweepSketches == 0 {
+		// Sketches of units gone are let go on full builds now and then,
+		// not at every build: a long page holds thousands.
 		for id, u := range lc.sketches {
 			if u.gen != lc.gen {
 				delete(lc.sketches, id)
 			}
 		}
 	}
-	if len(lc.measured) > len(lc.units)+len(lc.sketches) {
+	if full && len(lc.measured) > len(lc.units)+len(lc.sketches) {
 		for id := range lc.measured {
 			if lc.units[id] == nil && lc.sketches[id] == nil {
 				delete(lc.measured, id)
@@ -192,7 +166,246 @@ func (lc *layoutCache) build(pres []*present.Presentation, hint []*unitLayout, d
 			}
 		}
 	}
+}
+
+// build lays the presentations out in full and refreshes the chunked height
+// table. sketches is read-only; near[i] selects nearPres[j] instead of sketches[i].
+func (lc *layoutCache) build(snap *doc.Snapshot, units []present.UnitRef, sketches []*present.Presentation, near []bool, nearPres []*present.Presentation, hint []*unitLayout, deco present.Decorations, th present.Theme, m Metrics, ins map[doc.ID]objectIn) *pageLayout {
+	lc.sugg = spelling.SuggestionOf(deco.Annotations)
+	defer func() { lc.sugg = nil }()
+	lc.gen++
+	lc.syncSketchedAt(m)
+
+	n := len(sketches)
+	pl := &pageLayout{
+		laid:  make([]*unitLayout, 0, len(nearPres)),
+		byID:  make(map[doc.ID]*unitLayout, len(nearPres)),
+		slots: make(map[doc.SlotRef]*unitLayout, len(nearPres)),
+		gaps:  map[doc.Caret]place{},
+	}
+	ht := &lc.ht
+	ht.shape = nil
+	if snap != nil {
+		ht.shape = snap.Shape()
+	}
+	ht.sketchedGen = lc.sketchedGen
+	ht.gapMetric = m.Gap
+	ht.print = lc.print != nil
+	ht.units = make([]*unitLayout, 0, n)
+	ht.unitRelTop = slices.Grow(ht.unitRelTop[:0], n)[:0]
+	ht.unitGapDIP = slices.Grow(ht.unitGapDIP[:0], n)[:0]
+	ht.laidIndices = ht.laidIndices[:0]
+
+	// Pre-allocate sketch slab on cold full builds to avoid N individual
+	// heap allocations for off-screen sketch units.
+	var sketchSlab []unitLayout
+	slabIdx := 0
+	if n > len(nearPres) && len(lc.sketches) == 0 {
+		need := n - len(nearPres)
+		sketchSlab = make([]unitLayout, need)
+		lc.sketches = make(map[doc.ID]*unitLayout, need)
+	}
+	y := float32(0)
+	var prev *present.Presentation
+	nearJ := 0
+	for i := 0; i < n; i++ {
+		var p *present.Presentation
+		if i < len(near) && near[i] {
+			p = nearPres[nearJ]
+			nearJ++
+		} else {
+			p = sketches[i]
+		}
+		if p == nil {
+			continue
+		}
+		idx := len(ht.units)
+		if p.Sketch && i < len(hint) && hint[i].sketch && hint[i].pres == p && lc.sketchedGen == hint[i].placedGen {
+			// A sketch as it was: only its place is new.
+			u := hint[i]
+			u.gen = lc.gen
+			u.index = idx
+			gapDIP := float32(0)
+			if prev != nil {
+				if u.gapFrom[0] != prev {
+					u.gap, u.gapFrom = lc.gapBetween(prev, p, th), [2]*present.Presentation{prev, p}
+				}
+				gapDIP = m.Gap * u.gap
+				y += gapDIP
+			}
+			prev = p
+			u.y, u.top = y, y
+			y += u.h
+			ht.units = append(ht.units, u)
+			ht.unitGapDIP = append(ht.unitGapDIP, gapDIP)
+			ht.unitRelTop = append(ht.unitRelTop, 0)
+			continue
+		}
+		var u *unitLayout
+		var inObj objectIn
+		if p.Sketch {
+			if slabIdx < len(sketchSlab) {
+				u = lc.sketchInto(&sketchSlab[slabIdx], p, th, m)
+				slabIdx++
+			} else {
+				u = lc.sketchOf(p, th, m)
+			}
+		} else {
+			u, inObj = lc.resolveLaidUnit(p, deco, th, m, ins, pl)
+		}
+		u.gen = lc.gen
+		u.index = idx
+		u.gap, u.gapFrom = 0, [2]*present.Presentation{prev, p}
+		gapDIP := float32(0)
+		if prev != nil {
+			u.gap = lc.gapBetween(prev, p, th)
+			if lc.print != nil {
+				u.gap = lc.print.gap(prev, p, u.gap)
+			}
+			gap := u.gap
+			if inObj.size != 0 {
+				gap = inObj.gap
+			}
+			gapDIP = m.Gap * gap
+			y += gapDIP
+		}
+		prev = p
+		u.y, u.top, u.shown, u.fade = y, y, u.h, 1
+		y += u.h
+		ht.units = append(ht.units, u)
+		ht.unitGapDIP = append(ht.unitGapDIP, gapDIP)
+		ht.unitRelTop = append(ht.unitRelTop, 0)
+		if !u.sketch {
+			ht.laidIndices = append(ht.laidIndices, idx)
+			lc.indexLaid(pl, p, u)
+		}
+	}
+
+	numChunks := (len(ht.units) + heightChunkSize - 1) / heightChunkSize
+	ht.chunkSum = slices.Grow(ht.chunkSum[:0], numChunks)[:numChunks]
+	ht.chunkTop = slices.Grow(ht.chunkTop[:0], numChunks)[:numChunks]
+	for c := 0; c < numChunks; c++ {
+		ht.recomputeChunk(c)
+	}
+	ht.refreshChunkTops(0)
+	if len(ht.units) == len(units) && lc.print == nil {
+		ht.indexRootChunks(snap, units)
+	} else {
+		ht.rootChunks = ht.rootChunks[:0]
+	}
+
+	pl.units = ht.units
+	pl.ht = ht
+	pl.height, pl.rest = ht.total, ht.total
+	lc.finishLayout(pl, true)
 	return pl
+}
+
+// buildIncremental patches only the units in oldLaid ∪ nearIdx ∪ dirtyIdx in
+// O(sqrt(B) + V) while preserving exact chunked prefix heights and grewAbove.
+func (lc *layoutCache) buildIncremental(sketches []*present.Presentation, nearIdx []int, nearPres []*present.Presentation, dirtyIdx []int, deco present.Decorations, th present.Theme, m Metrics, ins map[doc.ID]objectIn, win window) (*pageLayout, float32) {
+	lc.sugg = spelling.SuggestionOf(deco.Annotations)
+	defer func() { lc.sugg = nil }()
+	lc.gen++
+	ht := &lc.ht
+
+	pl := &pageLayout{
+		laid:  make([]*unitLayout, 0, len(nearIdx)),
+		byID:  make(map[doc.ID]*unitLayout, len(nearIdx)),
+		slots: make(map[doc.SlotRef]*unitLayout, len(nearIdx)),
+		gaps:  map[doc.Caret]place{},
+	}
+
+	// Build sorted unique union of oldLaid, nearIdx, and dirtyIdx.
+	touched := make([]int, 0, len(ht.laidIndices)+len(nearIdx)+len(dirtyIdx))
+	touched = append(touched, ht.laidIndices...)
+	touched = append(touched, nearIdx...)
+	touched = append(touched, dirtyIdx...)
+	slices.Sort(touched)
+	touched = slices.Compact(touched)
+
+	var dirtyChunks []int
+	minDirtyChunk := len(ht.chunkSum)
+	markChunkDirty := func(c int) {
+		if len(dirtyChunks) == 0 || dirtyChunks[len(dirtyChunks)-1] != c {
+			dirtyChunks = append(dirtyChunks, c)
+		}
+		if c < minDirtyChunk {
+			minDirtyChunk = c
+		}
+	}
+
+	grewDelta := float32(0)
+	ni := 0
+	for _, i := range touched {
+		oldU := ht.units[i]
+		oldTop := ht.topOf(i)
+		oldH := oldU.h
+		oldGapDIP := ht.unitGapDIP[i]
+
+		for ni < len(nearIdx) && nearIdx[ni] < i {
+			ni++
+		}
+		isNear := ni < len(nearIdx) && nearIdx[ni] == i
+
+		var p *present.Presentation
+		var u *unitLayout
+		var inObj objectIn
+		if isNear {
+			p = nearPres[ni]
+			u, inObj = lc.resolveLaidUnit(p, deco, th, m, ins, pl)
+		} else {
+			p = sketches[i]
+			u = lc.sketchOf(p, th, m)
+		}
+		u.gen = lc.gen
+		u.index = i
+		var prev *present.Presentation
+		gapDIP := float32(0)
+		if i > 0 {
+			prev = sketches[i-1]
+			u.gap = lc.gapBetween(prev, p, th)
+			u.gapFrom = [2]*present.Presentation{prev, p}
+			gap := u.gap
+			if inObj.size != 0 {
+				gap = inObj.gap
+			}
+			gapDIP = m.Gap * gap
+		} else {
+			u.gap, u.gapFrom = 0, [2]*present.Presentation{}
+		}
+
+		if !win.whole() && oldTop+oldH <= win.top && u.pres.Unit == oldU.pres.Unit && u.pres.Node == oldU.pres.Node {
+			grewDelta += u.h - oldH
+		}
+		ht.units[i] = u
+		ht.unitGapDIP[i] = gapDIP
+		if u.h != oldH || gapDIP != oldGapDIP {
+			markChunkDirty(i / heightChunkSize)
+		}
+		if isNear {
+			lc.indexLaid(pl, p, u)
+		}
+	}
+
+	if len(dirtyChunks) > 0 {
+		for _, c := range dirtyChunks {
+			ht.recomputeChunk(c)
+		}
+		ht.refreshChunkTops(minDirtyChunk)
+	}
+
+	for _, u := range pl.laid {
+		top := ht.topOf(u.index)
+		u.top, u.y, u.shown, u.fade = top, top, u.h, 1
+	}
+	ht.laidIndices = append(ht.laidIndices[:0], nearIdx...)
+
+	pl.units = ht.units
+	pl.ht = ht
+	pl.height, pl.rest = ht.total, ht.total
+	lc.finishLayout(pl, false)
+	return pl, grewDelta
 }
 
 // sketchedAt is what sketches were placed at: the measures and theme.
@@ -227,12 +440,19 @@ func (lc *layoutCache) sketchOf(p *present.Presentation, th present.Theme, m Met
 	if u, ok := lc.sketches[p.Unit]; ok && u.pres == p {
 		return u
 	}
+	return lc.sketchInto(&unitLayout{}, p, th, m)
+}
+
+func (lc *layoutCache) sketchInto(u *unitLayout, p *present.Presentation, th present.Theme, m Metrics) *unitLayout {
 	h, _ := lc.heightOf(p, th, m)
 	shape := -1
 	if ms, ok := lc.measured[p.Unit]; ok && ms.node == p.Node {
 		shape = ms.shape
 	}
-	u := &unitLayout{pres: p, sketch: true, shape: shape, x: indentOf(p.Context, m), h: h, shown: h, fade: 1, placedAt: lc.sketchedAt}
+	*u = unitLayout{pres: p, sketch: true, shape: shape, x: indentOf(p.Context, m), h: h, shown: h, fade: 1, placedGen: lc.sketchedGen}
+	if lc.sketches == nil {
+		lc.sketches = map[doc.ID]*unitLayout{}
+	}
 	lc.sketches[p.Unit] = u
 	return u
 }
@@ -261,9 +481,12 @@ func orderedStops(u *unitLayout) []surfStop {
 		}
 		s := u.surfaces[st.Surface]
 		i := next[st.Surface]
-		if i < len(s.stops) && s.stops[i].caret() == st.Caret {
-			out = append(out, surfStop{s, &s.stops[i]})
-			next[st.Surface]++
+		if i < len(s.stops) {
+			sa := s.stopAt(i)
+			if sa.caret() == st.Caret {
+				out = append(out, surfStop{s, &sa})
+				next[st.Surface]++
+			}
 		}
 	}
 	return out
@@ -299,8 +522,11 @@ func edgeStop(u *unitLayout, last bool) (surfStop, bool) {
 		if last {
 			i = len(s.stops) - 1
 		}
-		if i >= 0 && i < len(s.stops) && s.stops[i].caret() == st.Caret {
-			return surfStop{s, &s.stops[i]}, true
+		if i >= 0 && i < len(s.stops) {
+			sa := s.stopAt(i)
+			if sa.caret() == st.Caret {
+				return surfStop{s, &sa}, true
+			}
 		}
 	}
 	return surfStop{}, false
@@ -527,11 +753,25 @@ func utf16Len(s string) int {
 // laySurface shapes one surface's flow as shape sets it, and maps its
 // stops.
 func (lc *layoutCache) laySurface(index int, s present.Surface, p *present.Presentation, comp *policy.Composition, th present.Theme, m Metrics, shape textShape) *surfaceLayout {
-	sl := &surfaceLayout{index: index, card: s.Card, unit: p.Unit, anchor: s.Anchor, slot: s.Flow.Slot, w: shape.Width, open: s.Open, shown: s.Open}
+	sl := &surfaceLayout{index: index, card: s.Card, unit: p.Unit, anchor: s.Anchor, slot: s.Flow.Slot, pres: p, w: shape.Width, open: s.Open, shown: s.Open}
 	base := th.Resolve([]vocab.Group{s.Group})
 	tspans := make([]text.Span, 0, len(s.Flow.Items)+1)
 	var objSpecs []objSpanSpec
 	var textBuf strings.Builder
+	estBytes := 0
+	for _, it := range s.Flow.Items {
+		switch it.Kind {
+		case present.TextRun:
+			estBytes += len(it.Text)
+		case present.GhostItem:
+			estBytes += len(it.Spelling)
+		case present.BreakItem:
+			estBytes++
+		case present.BoxItem:
+			estBytes += 3
+		}
+	}
+	textBuf.Grow(estBytes)
 	u, runePos := 0, 0
 	add := func(sg seg, content string, sp text.Span, st present.Style, groups []vocab.Group) {
 		sg.u0 = u
@@ -611,6 +851,12 @@ func (lc *layoutCache) laySurface(index int, s present.Surface, p *present.Prese
 	// addGhost adds a ghost's spelling, or the part of it holding stops
 	// stopFrom to stopFrom+stops where the composition cuts it.
 	addGhost := func(it present.Item, spelling string, stopFrom, stops int, style present.Style) {
+		// Hidden ghosts have empty spelling: they hold stops without taking
+		// room or shaping text.
+		if spelling == "" {
+			add(seg{kind: segGhost, from: it.From, to: it.From, stopFrom: stopFrom, stops: stops}, "", text.Span{}, style, it.Groups)
+			return
+		}
 		// A ghost takes its room in the line and is drawn on its own,
 		// in its group's ink resolved at paint time.
 		// TODO(ghosts): a setting to draw ghosts over the text, without
@@ -729,19 +975,27 @@ func (lc *layoutCache) laySurface(index int, s present.Surface, p *present.Prese
 	for _, line := range sl.layout.Lines() {
 		sl.reach = max(sl.reach, line.Rect.X+line.Rect.W)
 	}
-	n := 0
-	for _, st := range p.Stops {
-		if int(st.Surface) == index {
-			n++
+	if len(p.Surfaces) == 1 && !p.Object {
+		sl.stops = make([]surfStopAt, len(p.Stops))
+		at := newU16Cursor(sl)
+		for i, st := range p.Stops {
+			sl.stops[i] = surfStopAt{i: int32(i), u: int32(at.of(st.Offset(), st.Caret.Stop))}
 		}
-	}
-	sl.stops = make([]stopAt, 0, n)
-	at := newU16Cursor(sl)
-	for i, st := range p.Stops {
-		if int(st.Surface) != index {
-			continue
+	} else {
+		n := 0
+		for _, st := range p.Stops {
+			if int(st.Surface) == index {
+				n++
+			}
 		}
-		sl.stops = append(sl.stops, stopAt{pres: p, i: int32(i), u: at.of(st.Offset(), st.Caret.Stop)})
+		sl.stops = make([]surfStopAt, 0, n)
+		at := newU16Cursor(sl)
+		for i, st := range p.Stops {
+			if int(st.Surface) != index {
+				continue
+			}
+			sl.stops = append(sl.stops, surfStopAt{i: int32(i), u: int32(at.of(st.Offset(), st.Caret.Stop))})
+		}
 	}
 	return sl
 }

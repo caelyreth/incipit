@@ -137,22 +137,32 @@ func (e *Emit) Fact(f Fact) { e.facts = append(e.facts, f) }
 
 // done numbers the glyphs' stops and returns every fact.
 func (e *Emit) done() []Fact {
-	below := map[int]int{}
+	if len(e.glyphs) == 0 && len(e.spans) == 0 {
+		return e.facts
+	}
+	var below, above map[int]int
 	for _, g := range e.glyphs {
 		if g.Glyph.Attach == AttachBefore {
+			if below == nil {
+				below = map[int]int{}
+			}
 			below[g.Outer.From.At] -= g.Glyph.Stops()
 		}
 	}
-	above := map[int]int{}
 	for i := range e.glyphs {
 		g := &e.glyphs[i]
 		at, n := g.Outer.From.At, g.Glyph.Stops()
-		from := &above
+		var from map[int]int
 		if g.Glyph.Attach == AttachBefore {
-			from = &below
+			from = below
+		} else {
+			if above == nil {
+				above = map[int]int{}
+			}
+			from = above
 		}
-		s := (*from)[at]
-		(*from)[at] = s + n
+		s := from[at]
+		from[at] = s + n
 		g.Outer = Range{Edge{at, s}, Edge{at, s + n}}
 		g.Inner = Range{Edge{at, s + 1}, Edge{at, s + n - 1}}
 	}
@@ -406,7 +416,8 @@ type Unit struct {
 	Owner *doc.Node
 	Spec  doc.SlotSpec
 	// Enclosing are the kinds of the owner's ancestors, outermost first.
-	Enclosing []doc.Kind
+	Enclosing    []doc.Kind
+	enclosingBuf [4]doc.Kind
 	Content   *doc.Inline
 	// From and To are the unit's range in the slot; Line is the chunk's
 	// index, or -1 for a whole slot.

@@ -350,10 +350,22 @@ func (s *Store) mergeChunks(a *analyzer, u *Unit) []Fact {
 	var out []Fact
 	ranges := a.chunker.Chunk(u.Content)
 	chunkerName := a.chunker.Name()
+	chunk := unitPool.Get().(*Unit)
+	defer releaseUnit(chunk)
 	for i, r := range ranges {
-		chunk := *u
+		*chunk = *u
+		if len(u.Enclosing) > 0 {
+			copy(chunk.enclosingBuf[:], u.Enclosing)
+			if len(u.Enclosing) <= len(chunk.enclosingBuf) {
+				chunk.Enclosing = chunk.enclosingBuf[:len(u.Enclosing)]
+			}
+		}
 		chunk.From, chunk.To, chunk.Line = r[0], r[1], i
-		chunk.Annotations = annotationsIn(u.Annotations, r[0], r[1])
+		if len(u.Annotations) > 0 {
+			chunk.Annotations = annotationsIn(u.Annotations, r[0], r[1])
+		} else {
+			chunk.Annotations = nil
+		}
 		if i > 0 {
 			// What the slot's place adds stands before its text, so before
 			// its first chunk: a chunk after it is read, and kept, without.
@@ -362,7 +374,7 @@ func (s *Store) mergeChunks(a *analyzer, u *Unit) []Fact {
 		key := lineKey{
 			config:  a.config,
 			chunker: chunkerName,
-			context: unitContext(&chunk),
+			context: unitContext(chunk),
 			line:    lineIdentity(u.Content, r[0], r[1]),
 		}
 		s.mu.Lock()
@@ -373,18 +385,24 @@ func (s *Store) mergeChunks(a *analyzer, u *Unit) []Fact {
 		s.mu.Unlock()
 		if !ok {
 			em := &Emit{}
-			a.unit(&chunk, em)
+			a.unit(chunk, em)
 			facts := em.done()
-			for j := range facts {
-				facts[j] = shift(facts[j], -r[0])
+			if r[0] != 0 {
+				for j := range facts {
+					facts[j] = shift(facts[j], -r[0])
+				}
 			}
 			e = &lineFacts{facts: facts, gen: s.gen}
 			s.mu.Lock()
 			s.lines[key] = e
 			s.mu.Unlock()
 		}
-		for _, f := range e.facts {
-			out = append(out, shift(f, r[0]))
+		if r[0] == 0 {
+			out = append(out, e.facts...)
+		} else {
+			for _, f := range e.facts {
+				out = append(out, shift(f, r[0]))
+			}
 		}
 	}
 	sortFacts(out)
@@ -864,6 +882,7 @@ func (s *Store) factsAt(p *Program, r doc.Reader, view *View, ref doc.SlotRef, a
 		return nil
 	}
 	all := s.analyze(a, u, c)
+	releaseUnit(u)
 	s.mu.Lock()
 	sl.facts = append(sl.facts, analyzed{a: a, facts: all})
 	s.mu.Unlock()
@@ -899,7 +918,8 @@ func (s *Store) context(p *Program, r doc.Reader, view *View, sl *heldSlot, i in
 	if known {
 		return c, true
 	}
-	_, c, ok := s.unit(p, r, view, sl, i)
+	u, c, ok := s.unit(p, r, view, sl, i)
+	releaseUnit(u)
 	return c, ok
 }
 

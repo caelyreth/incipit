@@ -75,15 +75,11 @@ func (el *Element) settleRooms(pl *pageLayout, now time.Time, frame, animate boo
 	if el.roomsOf != pl {
 		// A new layout: the rooms of units it no longer has go.
 		el.roomsOf = pl
-		seen := make(map[doc.ID]bool, len(el.rooms))
-		for _, u := range pl.units {
-			if !u.sketch {
-				seen[u.pres.Unit] = true
-			}
-		}
-		for id := range el.rooms {
-			if !seen[id] {
-				delete(el.rooms, id)
+		if len(el.rooms) > 0 {
+			for id := range el.rooms {
+				if pl.byID[id] == nil {
+					delete(el.rooms, id)
+				}
 			}
 		}
 	}
@@ -97,10 +93,7 @@ func (el *Element) settleRooms(pl *pageLayout, now time.Time, frame, animate boo
 		// comes in quietly, as one put by goes.
 		in := el.flowIns[:0]
 		shift := float32(0)
-		for _, u := range pl.units {
-			if u.sketch {
-				continue
-			}
+		for _, u := range pl.laid {
 			id := u.pres.Unit
 			shape := shapeOf(u)
 			extent, _, _ := f.drawn(id, u.h)
@@ -126,6 +119,7 @@ func (el *Element) settleRooms(pl *pageLayout, now time.Time, frame, animate boo
 	}
 	gap := el.Editor.metrics.Gap
 	el.left = el.left[:0]
+	pl.roomShifts = pl.roomShifts[:0]
 	shift := float32(0)
 	// What left after after stands past end, each taking the room it
 	// closes from, with the gap it had.
@@ -140,11 +134,10 @@ func (el *Element) settleRooms(pl *pageLayout, now time.Time, frame, animate boo
 		}
 	}
 	leave(0, -gap)
-	for _, u := range pl.units {
-		if u.sketch {
-			u.y = u.top + shift
-			continue
-		}
+	if shift != 0 {
+		pl.roomShifts = append(pl.roomShifts, roomShift{afterIdx: -1, delta: shift})
+	}
+	for _, u := range pl.laid {
 		id := u.pres.Unit
 		extent, alpha, offset := f.drawn(id, u.h)
 		u.y = u.top + shift + offset
@@ -154,6 +147,7 @@ func (el *Element) settleRooms(pl *pageLayout, now time.Time, frame, animate boo
 				el.left = append(el.left, left{u: x.kept.(*unitLayout), y: u.y + x.lead, clip: max(extent-x.lead, 0), alpha: x.alpha.Value()})
 			}
 		}
+		prevShift := shift
 		shift += extent - u.h
 		if frame {
 			f.saw(id, u.y)
@@ -164,6 +158,9 @@ func (el *Element) settleRooms(pl *pageLayout, now time.Time, frame, animate boo
 			r.last = u
 		}
 		leave(id, u.top+u.h)
+		if shift != prevShift {
+			pl.roomShifts = append(pl.roomShifts, roomShift{afterIdx: u.index, delta: shift})
+		}
 	}
 	pl.height = pl.rest + shift
 	el.roomsMoving = moving || el.roomsMoving && !frame

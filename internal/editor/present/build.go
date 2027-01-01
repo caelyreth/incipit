@@ -19,17 +19,21 @@ type env struct {
 	look  vocab.Presentation
 }
 
-func build(e env, u UnitRef, n *doc.Node, key unitKey) *Presentation {
+func build(e env, u UnitRef, n *doc.Node, key unitKey, cachedStops []Stop) *Presentation {
 	style := e.look.Style(e.r, n, u.Context)
 	p := &Presentation{Unit: u.ID, Kind: n.Kind(), Node: n, Context: u.Context, Group: style.Group,
 		Role: style.Role, Level: style.Level, Gap: u.Gap, Gaps: u.Gaps, key: key}
+	collectStops := cachedStops == nil
+	if !collectStops {
+		p.Stops = cachedStops
+	}
 	if p.Object = e.r.Schema().IsObject(n.Kind()); p.Object {
 		// An object is drawn by its kind's renderer from its node, between
 		// gap stops; every text slot it holds, however deep (a figure's
 		// caption, a math block's source, a table's cells), is one of its
 		// surfaces, read in document order between the gaps, open while the
 		// object is held, in the look of the node holding it.
-		if u.Gap != nil && u.Gaps[0] {
+		if collectStops && u.Gap != nil && u.Gaps[0] {
 			p.Stops = append(p.Stops, Stop{Caret: doc.CaretAt(*u.Gap), Surface: -1, Class: StopGap})
 		}
 		var held func(n *doc.Node)
@@ -40,7 +44,7 @@ func build(e env, u UnitRef, n *doc.Node, key unitKey) *Presentation {
 					if n.ID() != u.ID {
 						group = e.look.Style(e.r, n, u.Context).Group
 					}
-					flowOf(e, p, doc.SlotRef{Node: n.ID(), Slot: i}, group, false, 0, key.held)
+					flowOf(e, p, doc.SlotRef{Node: n.ID(), Slot: i}, group, false, 0, key.held, collectStops)
 					continue
 				}
 				for _, c := range sl.Children() {
@@ -49,7 +53,7 @@ func build(e env, u UnitRef, n *doc.Node, key unitKey) *Presentation {
 			}
 		}
 		held(n)
-		if u.Gap != nil && u.Gaps[1] {
+		if collectStops && u.Gap != nil && u.Gaps[1] {
 			after := doc.Pos{Node: u.Gap.Node, Slot: u.Gap.Slot, Offset: u.Gap.Offset + 1}
 			p.Stops = append(p.Stops, Stop{Caret: doc.CaretAt(after), Surface: -1, Class: StopGap})
 		}
@@ -59,14 +63,14 @@ func build(e env, u UnitRef, n *doc.Node, key unitKey) *Presentation {
 	if !ok || ref.Node != n.ID() {
 		return p
 	}
-	flowOf(e, p, ref, p.Group, false, 0, true)
+	flowOf(e, p, ref, p.Group, false, 0, true, collectStops)
 	return p
 }
 
-// flowOf presents an inline slot as a surface, appending its stops; each
-// inline object's own slot follows it as a card, its stops inside the box,
-// open while the object is held.
-func flowOf(e env, p *Presentation, ref doc.SlotRef, base vocab.Group, card bool, anchor doc.ID, open bool) {
+// flowOf presents an inline slot as a surface, appending its stops when
+// collectStops is true; each inline object's own slot follows it as a card,
+// its stops inside the box, open while the object is held.
+func flowOf(e env, p *Presentation, ref doc.SlotRef, base vocab.Group, card bool, anchor doc.ID, open, collectStops bool) {
 	prog, store, r, view := e.prog, e.store, e.r, e.view
 	owner, _ := r.Node(ref.Node)
 	slot := owner.Slot(ref.Slot)
@@ -128,14 +132,20 @@ func flowOf(e env, p *Presentation, ref doc.SlotRef, base vocab.Group, card bool
 	// The stops since the last flush are gathered at the end of p.Stops,
 	// from mark on, which a slot's text sizes once (a stop per byte at
 	// most, and its edge).
-	p.Stops = slices.Grow(p.Stops, content.Len()+1)
-	mark := len(p.Stops)
+	mark := 0
+	if collectStops {
+		p.Stops = slices.Grow(p.Stops, content.Len()+1)
+		mark = len(p.Stops)
+	}
 	// flush puts the stops gathered so far in order. At one offset
 	// they stand in stop order: what attaches to the content before, below
 	// the position's own stop 0, gathered with the text before it; what
 	// attaches to the content after, above. Two projected items meeting
 	// share the stop between them.
 	flush := func() {
+		if !collectStops {
+			return
+		}
 		stops := p.Stops[mark:]
 		order := func(a, b Stop) int {
 			if a.Offset() != b.Offset() {
@@ -169,26 +179,30 @@ func flowOf(e env, p *Presentation, ref doc.SlotRef, base vocab.Group, card bool
 			}
 			items = append(items, Item{Kind: GhostItem, From: off, To: off, Spelling: spelling,
 				Groups: append([]vocab.Group{base}, g.Groups...), StopFrom: from, StopTo: to})
-			ghostStop := func(s int) Stop {
-				return Stop{Caret: doc.Caret{Pos: doc.At(ref, off), Stop: s}, Surface: int32(index), Class: StopGhost}
-			}
-			if from < 0 {
-				// Below the position's own stop, the stop before the ghost
-				// is the ghost's to give.
-				st := ghostStop(from)
-				st.Outside = g.Block
-				p.Stops = append(p.Stops, st)
-			}
-			for s := from + 1; s <= to; s++ {
-				if s != 0 {
-					p.Stops = append(p.Stops, ghostStop(s))
+			if collectStops {
+				ghostStop := func(s int) Stop {
+					return Stop{Caret: doc.Caret{Pos: doc.At(ref, off), Stop: s}, Surface: int32(index), Class: StopGhost}
+				}
+				if from < 0 {
+					// Below the position's own stop, the stop before the ghost
+					// is the ghost's to give.
+					st := ghostStop(from)
+					st.Outside = g.Block
+					p.Stops = append(p.Stops, st)
+				}
+				for s := from + 1; s <= to; s++ {
+					if s != 0 {
+						p.Stops = append(p.Stops, ghostStop(s))
+					}
 				}
 			}
 			gi++
 		}
 	}
 	stop := func(off int) {
-		p.Stops = append(p.Stops, Stop{Caret: doc.CaretAt(doc.At(ref, off)), Surface: int32(index), Class: cls})
+		if collectStops {
+			p.Stops = append(p.Stops, Stop{Caret: doc.CaretAt(doc.At(ref, off)), Surface: int32(index), Class: cls})
+		}
 	}
 	stop(0)
 	content.Each(func(at int, it doc.Item) bool {
@@ -202,8 +216,10 @@ func flowOf(e env, p *Presentation, ref doc.SlotRef, base vocab.Group, card bool
 				// Stops are ordered by position: the card's sit inside the
 				// box, between its two flow stops.
 				flush()
-				flowOf(e, p, src, face, true, it.Node.ID(), p.key.isOpen(it.Node.ID()))
-				mark = len(p.Stops)
+				flowOf(e, p, src, face, true, it.Node.ID(), p.key.isOpen(it.Node.ID()), collectStops)
+				if collectStops {
+					mark = len(p.Stops)
+				}
 			}
 			stop(at + 1)
 			return true
@@ -260,8 +276,8 @@ func flowOf(e env, p *Presentation, ref doc.SlotRef, base vocab.Group, card bool
 			}
 			// A stop after each grapheme, from one segmenting of the piece:
 			// cut at line breaks and facts' edges, it starts at a boundary.
-			for g := graphemes.FromString(text); g.Next(); {
-				stop(from + g.End())
+			if collectStops {
+				p.Stops = appendGraphemeStops(p.Stops, ref, int32(index), cls, text, from)
 			}
 		}
 		return true
@@ -391,27 +407,46 @@ func flowStops(e env, out []Stop, ref doc.SlotRef, nextSurface *int32) []Stop {
 				gat := ghosts[gi].Outer.From.At
 				if gat > pos {
 					seg := it.Text[pos-at : gat-at]
-					for g := graphemes.FromString(seg); g.Next(); {
-						out = append(out, Stop{Caret: doc.CaretAt(doc.At(ref, pos+g.End())), Surface: index, Class: StopFlow})
-					}
+					out = appendGraphemeStops(out, ref, index, StopFlow, seg, pos)
 					pos = gat
 				}
 				emitGhosts(gat)
 			}
 			if pos < end {
 				seg := it.Text[pos-at : end-at]
-				for g := graphemes.FromString(seg); g.Next(); {
-					out = append(out, Stop{Caret: doc.CaretAt(doc.At(ref, pos+g.End())), Surface: index, Class: StopFlow})
-				}
+				out = appendGraphemeStops(out, ref, index, StopFlow, seg, pos)
 			}
 			return true
 		}
-		for g := graphemes.FromString(it.Text); g.Next(); {
-			out = append(out, Stop{Caret: doc.CaretAt(doc.At(ref, at+g.End())), Surface: index, Class: StopFlow})
-		}
+		out = appendGraphemeStops(out, ref, index, StopFlow, it.Text, at)
 		return true
 	})
 	emitGhosts(content.Len())
 	flush()
+	return out
+}
+
+// appendGraphemeStops appends one Stop after each grapheme cluster of text
+// starting at slot offset base. Pure ASCII runs without CR have a 1:1 byte-to-
+// grapheme mapping per UAX #29 (GB3 only joins CR+LF; all other joiners are
+// non-ASCII), bypassing the grapheme iterator.
+func appendGraphemeStops(out []Stop, ref doc.SlotRef, surface int32, cls StopClass, text string, base int) []Stop {
+	ascii := true
+	for i := 0; i < len(text); i++ {
+		b := text[i]
+		if b >= 0x80 || b == '\r' {
+			ascii = false
+			break
+		}
+	}
+	if ascii {
+		for i := 1; i <= len(text); i++ {
+			out = append(out, Stop{Caret: doc.CaretAt(doc.At(ref, base+i)), Surface: surface, Class: cls})
+		}
+		return out
+	}
+	for g := graphemes.FromString(text); g.Next(); {
+		out = append(out, Stop{Caret: doc.CaretAt(doc.At(ref, base+g.End())), Surface: surface, Class: cls})
+	}
 	return out
 }

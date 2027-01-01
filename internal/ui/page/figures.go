@@ -569,12 +569,9 @@ func (el *Element) dropPlace(x, y float32) (doc.Caret, float32, bool) {
 	if pl == nil || len(pl.units) == 0 {
 		return doc.Caret{}, 0, false
 	}
-	u := pl.units[len(pl.units)-1]
-	for _, cand := range pl.units {
-		if y < cand.bottom() {
-			u = cand
-			break
-		}
+	u, _ := pl.unitAtY(y)
+	if u == nil {
+		return doc.Caret{}, 0, false
 	}
 	after := y >= u.y+u.h/2
 	gap := el.Editor.metrics.Gap / 2
@@ -586,10 +583,10 @@ func (el *Element) dropPlace(x, y float32) (doc.Caret, float32, bool) {
 	case u.kind != nil && u.pres.Gap != nil:
 		return u.beside(after), line, true
 	case len(u.surfaces) > 0 && len(u.surfaces[0].stops) > 0:
-		stops := u.surfaces[0].stops
-		at := stops[0].caret()
+		s0 := u.surfaces[0]
+		at := s0.stopAt(0).caret()
 		if after {
-			at = stops[len(stops)-1].caret()
+			at = s0.stopAt(len(s0.stops) - 1).caret()
 		}
 		return doc.CaretAt(at.Pos), line, true
 	}

@@ -83,12 +83,13 @@ func (lc *layoutCache) heightOf(p *present.Presentation, th present.Theme, m Met
 	if ms, ok := lc.measured[p.Unit]; ok && ms.node == p.Node && ms.metrics == km && ms.theme == lc.themeID {
 		return ms.h, true
 	}
+	if u, ok := lc.sketches[p.Unit]; ok && u.pres == p && u.placedGen == lc.sketchedGen {
+		return u.h, false
+	}
 	if e, ok := lc.estimates[p.Unit]; ok && e.node == p.Node && e.metrics == km {
 		return e.h, false
 	}
-	h := estimate(p, th, m)
-	lc.estimates[p.Unit] = estimated{node: p.Node, metrics: km, h: h}
-	return h, false
+	return estimate(p, th, m), false
 }
 
 // estimate is a unit's height from its text alone: as many lines as its
@@ -104,20 +105,90 @@ func estimate(p *present.Presentation, th present.Theme, m Metrics) float32 {
 		return 3 * lineHeight(m, m.Body)
 	}
 	width := max(m.Width-indentOf(p.Context, m), size)
+	txt := p.Node.Text()
+	// Fast ASCII scan: avoids utf8 decoding and unicode.Is table lookups on
+	// Latin prose without line breaks.
+	asciiNoNL := true
+	for i := 0; i < len(txt); i++ {
+		b := txt[i]
+		if b >= utf8.RuneSelf || b == '\n' {
+			asciiNoNL = false
+			break
+		}
+	}
 	var advance float32
-	for _, r := range p.Node.Text() {
-		switch {
-		case r == '\n':
-			// A line break ends a line of its own.
-			advance = float32(math.Ceil(float64(advance/width))) * width
-		case r > utf8.RuneSelf && (unicode.Is(unicode.Han, r) || unicode.Is(unicode.Hiragana, r) || unicode.Is(unicode.Katakana, r) || unicode.Is(unicode.Hangul, r)):
-			advance += size
-		default:
-			advance += size * 0.5
+	if asciiNoNL {
+		advance = float32(len(txt)) * (size * 0.5)
+	} else {
+		for _, r := range txt {
+			switch {
+			case r == '\n':
+				// A line break ends a line of its own.
+				advance = float32(math.Ceil(float64(advance/width))) * width
+			case r > utf8.RuneSelf && (unicode.Is(unicode.Han, r) || unicode.Is(unicode.Hiragana, r) || unicode.Is(unicode.Katakana, r) || unicode.Is(unicode.Hangul, r)):
+				advance += size
+			default:
+				advance += size * 0.5
+			}
 		}
 	}
 	lines := max(float32(math.Ceil(float64(advance/width))), 1)
 	return lines * line
+}
+
+// nearIndices returns the sorted, deduplicated unit indices to lay out using
+// ht's O(log(B/128) + V) range queries instead of scanning all B sketches.
+func (ed *Editor) nearIndices(ht *heightTable, units []present.UnitRef) []int {
+	w := ed.window
+	from, to := w.band()
+	v := w.bottom - w.top
+	start, end := ht.rangeForY(from, to)
+	out := ed.nearIdxBuf[:0]
+	for i := start; i < end; i++ {
+		out = append(out, i)
+	}
+	var ends []int
+	sel := ed.Selection()
+	for _, pos := range []doc.Pos{sel.Head.Pos, sel.Anchor.Pos} {
+		if sel.Kind == doc.SelectNode {
+			pos = doc.Pos{Node: sel.Node}
+		}
+		if i, ok := ed.Engine.UnitAt(ed.View, pos); ok {
+			ends = append(ends, i)
+		}
+	}
+	if sel.Kind == doc.SelectNode && len(ends) == 0 {
+		if u := ed.layout.unitOf(sel.Node); u != nil {
+			ends = append(ends, u.index)
+		}
+	}
+	for k, i := range ends {
+		out = append(out, i)
+		if k > 0 {
+			continue
+		}
+		topI := ht.topOf(i)
+		botI := topI + ht.units[i].h
+		for j := i - 1; j >= 0 && ht.topOf(j)+ht.units[j].h >= topI-v; j-- {
+			out = append(out, j)
+		}
+		for j := i + 1; j < len(units) && ht.topOf(j) <= botI+v; j++ {
+			out = append(out, j)
+		}
+	}
+	if len(ed.asks) > 0 {
+		for id := range ed.asks {
+			if i, ok := ed.Engine.UnitAt(ed.View, doc.Pos{Node: id}); ok {
+				out = append(out, i)
+			} else if u := ed.layout.unitOf(id); u != nil {
+				out = append(out, u.index)
+			}
+		}
+	}
+	slices.Sort(out)
+	out = slices.Compact(out)
+	ed.nearIdxBuf = out
+	return out
 }
 
 // nearUnits says which of units are laid out: every unit where the window
@@ -232,8 +303,8 @@ func above(pl *pageLayout, w window) []stood {
 		return nil
 	}
 	var out []stood
-	for _, u := range pl.units {
-		if u.top+u.h > w.top {
+	for i, u := range pl.units {
+		if pl.topOf(i)+u.h > w.top {
 			break
 		}
 		out = append(out, stood{id: u.pres.Unit, node: u.pres.Node, h: u.h})

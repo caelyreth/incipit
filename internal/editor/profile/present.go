@@ -92,6 +92,8 @@ func ContainerOf(c vocab.Container) Container {
 
 // Contain: quotes and lists open their slots to the units inside; an item
 // is a unit carrying its marker and opens its body.
+var zeroContainer vocab.Container = Container{}
+
 func (p product) Contain(r doc.Reader, n *doc.Node, outer vocab.Container) vocab.Contained {
 	out := ContainerOf(outer)
 	switch n.Kind() {
@@ -120,6 +122,9 @@ func (p product) Contain(r doc.Reader, n *doc.Node, outer vocab.Container) vocab
 		inner.HasMarker = false
 		inner.Marker = ItemMarker{}
 		return vocab.Contained{Open: true, Inner: inner}
+	}
+	if out == (Container{}) {
+		return vocab.Contained{Unit: true, Own: zeroContainer}
 	}
 	return vocab.Contained{Unit: true, Own: out}
 }

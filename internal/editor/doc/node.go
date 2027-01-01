@@ -233,6 +233,11 @@ func (n *Node) clone() *Node {
 // Text is the plain text of the node's inline slots, in reading order,
 // including the slots of nested inline nodes.
 func (n *Node) Text() string {
+	if len(n.slots) == 1 && n.slots[0].inline {
+		if in := n.slots[0].Content(); in != nil && in.size == len(in.text) {
+			return in.text
+		}
+	}
 	var b strings.Builder
 	n.writeText(&b)
 	return b.String()

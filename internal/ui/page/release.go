@@ -14,7 +14,7 @@ const keepViews = 2
 // bottom on the screen, the page's top at oy.
 func releaseFar(pl *pageLayout, oy, top, bottom float32) {
 	band := keepViews * (bottom - top)
-	for _, u := range pl.units {
+	for _, u := range pl.laid {
 		if uy := oy + u.y; uy+u.h >= top-band && uy <= bottom+band {
 			u.far, u.held = false, false
 			continue

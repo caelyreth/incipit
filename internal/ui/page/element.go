@@ -2,6 +2,7 @@ package page
 
 import (
 	"runtime"
+	"sync"
 	"time"
 
 	"github.com/caelyreth/incipit/internal/app/keymap"
@@ -300,7 +301,7 @@ func (el *Element) metrics(width float32) Metrics {
 // to the paint's time on a frame; it reports whether any still moves.
 func (el *Element) settle(pl *pageLayout, frame bool) bool {
 	moving := false
-	for _, u := range pl.units {
+	for _, u := range pl.settleable {
 		if u.kind != nil && u.kind.settle(el, u, frame) || u.kind == nil && el.settleAcross(u, frame) {
 			moving = true
 		}
@@ -404,7 +405,7 @@ func (el *Element) Animating() bool {
 // followPointer has the objects follow the pointer, c timing what waits
 // for it to rest.
 func (el *Element) followPointer(c components.Clock) {
-	for _, u := range el.Editor.layout.units {
+	for _, u := range el.Editor.layout.steppers() {
 		if u.kind != nil {
 			u.kind.follow(el, c, u)
 		}
@@ -417,7 +418,7 @@ func (el *Element) textSize() (float32, float32) {
 		return 0, 0
 	}
 	var w float32
-	for _, u := range pl.units {
+	for _, u := range pl.laid {
 		for _, s := range u.surfaces {
 			w = max(w, u.x+s.x+s.reach)
 		}
@@ -1023,6 +1024,8 @@ func (el *Element) commandEnabled(name string) bool {
 
 // --- painting -------------------------------------------------------------
 
+var defaultKeymaps sync.Map // *policy.Program -> *keymap.Keymap
+
 // keys are the keymap the page's keys resolve through: Keys, or the
 // defaults of what its program declares, made once for that program.
 func (el *Element) keys() *keymap.Keymap {
@@ -1032,7 +1035,13 @@ func (el *Element) keys() *keymap.Keymap {
 	prog := el.Editor.Engine.Program()
 	if el.defaults.program != prog || el.defaults.keys == nil {
 		el.defaults.program = prog
-		el.defaults.keys = keymap.Default(keymap.Declared(prog.Catalog()))
+		if cached, ok := defaultKeymaps.Load(prog); ok {
+			el.defaults.keys = cached.(*keymap.Keymap)
+		} else {
+			km := keymap.Default(keymap.Declared(prog.Catalog()))
+			actual, _ := defaultKeymaps.LoadOrStore(prog, km)
+			el.defaults.keys = actual.(*keymap.Keymap)
+		}
 	}
 	return el.defaults.keys
 }

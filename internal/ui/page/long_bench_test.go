@@ -9,6 +9,8 @@ import (
 	"github.com/caelyreth/incipit/internal/editor/engine"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 	"github.com/caelyreth/incipit/internal/ui/theme"
+	"ekesti.dev/etch/ui"
+	"ekesti.dev/etch/ui/uitest"
 )
 
 const longParagraph = "Some **marked** text, a #tag and `code`, and plain words after it to fill a line or two. "
@@ -87,36 +89,107 @@ func BenchmarkTheMemoryOfAnOpenPage(b *testing.B) {
 // BenchmarkFirstFrameOnALongPage measures opening a fresh element on an
 // existing long document through its first rendered frame.
 func BenchmarkFirstFrameOnALongPage(b *testing.B) {
+	run := func(b *testing.B, n int, backend uitest.Backend) {
+		seed := newBenchElement(b, longPage(n, false))
+		seed.Editor.Do(vocab.Move{Unit: vocab.ToPageEdge, Dir: vocab.Backward}, time.Unix(101, 0))
+		snap := seed.Editor.Engine.Snapshot()
+		prog := seed.Editor.Engine.Program()
+		th := theme.DefaultSettings().Semantic()
+		prose := theme.DefaultSettings().Prose()
+
+		var laidUnits, relayouts, iters float64
+		b.ReportAllocs()
+		b.ResetTimer()
+		for b.Loop() {
+			ed := NewEditor(engine.New(snap, prog, engine.Options{}), 1)
+			el := NewElement(ed)
+			el.Theme, el.Prose = th, prose
+			el.RestoreScroll(0)
+			el.Editor.CancelReveal()
+			tv, err := uitest.NewTestRoot(el.View, uitest.TestRootOpts{
+				Width:   900,
+				Height:  600,
+				Scale:   1,
+				Backend: backend,
+			})
+			if err != nil {
+				b.Fatal(err)
+			}
+			tv.StepFrame(0)
+			laidUnits += float64(len(ed.cache.measured))
+			relayouts += float64(ed.relayouts)
+			iters++
+			tv.Close()
+			ed.Close()
+		}
+		b.ReportMetric(laidUnits/iters, "laid/op")
+		b.ReportMetric(relayouts/iters, "relayouts/op")
+	}
 	for _, c := range []struct {
 		name string
 		n    int
 	}{{"paragraphs=60", 60}, {"paragraphs=300", 300}} {
-		b.Run(c.name, func(b *testing.B) {
-			seed := newBenchElement(b, longPage(c.n, false))
-			seed.Editor.Do(vocab.Move{Unit: vocab.ToPageEdge, Dir: vocab.Backward}, time.Unix(101, 0))
-			snap := seed.Editor.Engine.Snapshot()
-			prog := seed.Editor.Engine.Program()
-			th := theme.DefaultSettings().Semantic()
-			prose := theme.DefaultSettings().Prose()
-
-			var laidUnits, relayouts, iters float64
-			b.ReportAllocs()
-			b.ResetTimer()
-			for b.Loop() {
-				ed := NewEditor(engine.New(snap, prog, engine.Options{}), 1)
-				el := NewElement(ed)
-				el.Theme, el.Prose = th, prose
-				el.RestoreScroll(0)
-				el.Editor.CancelReveal()
-				tt := newTester(&testing.T{}, el.View, 900, 600)
-				tt.Frame()
-				laidUnits += float64(len(ed.cache.measured))
-				relayouts += float64(ed.relayouts)
-				iters++
-				ed.Close()
-			}
-			b.ReportMetric(laidUnits/iters, "laid/op")
-			b.ReportMetric(relayouts/iters, "relayouts/op")
-		})
+		b.Run(c.name, func(b *testing.B) { run(b, c.n, uitest.BackendSoftware) })
 	}
+	b.Run("noop", func(b *testing.B) {
+		for _, c := range []struct {
+			name string
+			n    int
+		}{{"paragraphs=60", 60}, {"paragraphs=300", 300}} {
+			b.Run(c.name, func(b *testing.B) {
+				seed := newBenchElement(b, longPage(c.n, false))
+				seed.Editor.Do(vocab.Move{Unit: vocab.ToPageEdge, Dir: vocab.Backward}, time.Unix(101, 0))
+				snap := seed.Editor.Engine.Snapshot()
+				prog := seed.Editor.Engine.Program()
+				th := theme.DefaultSettings().Semantic()
+				prose := theme.DefaultSettings().Prose()
+
+				// Reuse one open window host (matching opening a sheet in an
+				// already-running app) while mounting a brand-new Editor +
+				// Element under a fresh ui.Key on every iteration.
+				rev := ui.NewState[uint64](0)
+				var current *Element
+				var gen uint64
+				tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
+					_ = rev.Get(c)
+					if current != nil {
+						ui.Key(c, gen, func() {
+							current.View(c)
+						})
+					}
+				}, uitest.TestRootOpts{
+					Width:   900,
+					Height:  600,
+					Scale:   1,
+					Backend: uitest.BackendNoop,
+				})
+				if err != nil {
+					b.Fatal(err)
+				}
+				b.Cleanup(tv.Close)
+				tv.StepFrame(0)
+
+				var laidUnits, relayouts, iters float64
+				b.ReportAllocs()
+				b.ResetTimer()
+				for b.Loop() {
+					ed := NewEditor(engine.New(snap, prog, engine.Options{}), 1)
+					el := NewElement(ed)
+					el.Theme, el.Prose = th, prose
+					el.RestoreScroll(0)
+					el.Editor.CancelReveal()
+					current = el
+					gen++
+					rev.Touch()
+					tv.StepFrame(0)
+					laidUnits += float64(len(ed.cache.measured))
+					relayouts += float64(ed.relayouts)
+					iters++
+					ed.Close()
+				}
+				b.ReportMetric(laidUnits/iters, "laid/op")
+				b.ReportMetric(relayouts/iters, "relayouts/op")
+			})
+		}
+	})
 }

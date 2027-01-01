@@ -168,9 +168,15 @@ type surfaceHint struct {
 	groups []vocab.Group
 }
 
+// surfStopAt is a pointer-free stop entry stored in surfaceLayout.stops so
+// Go's GC does not scan per-grapheme pointers on long paragraphs.
+type surfStopAt struct {
+	i int32
+	u int32
+}
+
 // stopAt is a stop, the i-th of its presentation's, and the UTF-16
-// index it stands at in its surface. It names the stop rather than copying
-// its caret: a page holds one per grapheme.
+// index it stands at in its surface.
 type stopAt struct {
 	pres *present.Presentation
 	i    int32
@@ -190,6 +196,7 @@ type surfaceLayout struct {
 	unit   doc.ID
 	anchor doc.ID
 	slot   doc.SlotRef
+	pres   *present.Presentation
 	// cardFormula and cardDialect record the anchored Formula node and its
 	// active dialect when this surface is an inline formula's card.
 	cardFormula doc.ID
@@ -199,7 +206,7 @@ type surfaceLayout struct {
 	text        string
 	segs        []seg
 	hints       []surfaceHint
-	stops       []stopAt
+	stops       []surfStopAt
 	// x and y place the surface in its unit; w and h are its extent,
 	// fontSize its resolved base font size in DIPs, and reach how far right
 	// its lines' text goes, kept as it is laid out so what measures the page
@@ -224,14 +231,18 @@ type surfaceLayout struct {
 	hasSugg   bool
 }
 
+func (s *surfaceLayout) stopAt(idx int) stopAt {
+	st := s.stops[idx]
+	return stopAt{pres: s.pres, i: st.i, u: int(st.u)}
+}
+
 // unitLayout is one laid-out unit.
 type unitLayout struct {
-	key       layoutKey
+	key       *layoutKey
 	pres      *present.Presentation
 	accessKey string
-	// at is where each of the unit's stops in its slots is, made when
-	// first looked up (place).
-	at map[doc.Caret]place
+	// index is the unit's position in pageLayout.units for O(1) lookup.
+	index int
 	// since is when the layout was first painted.
 	since time.Time
 	// kind is an object's renderer, nil for text; what it keeps here
@@ -248,9 +259,9 @@ type unitLayout struct {
 	sketch bool
 	shape  int
 	// gen is the build that last kept the layout (layoutCache.gen), and
-	// placedAt, for a sketch, what it was placed at.
-	gen      uint64
-	placedAt sketchedAt
+	// placedGen, for a sketch, the sketchedGen it was placed at.
+	gen       uint64
+	placedGen uint64
 	// gapFrom are the presentations the gap above it was resolved
 	// between: the one above and its own.
 	gapFrom [2]*present.Presentation
@@ -332,6 +343,19 @@ type objectIn struct {
 // pageLayout is the page's units laid out from top to bottom.
 type pageLayout struct {
 	units []*unitLayout
+	// laid are the non-sketch units in document order (typically ~30-60
+	// units near the viewport, or all units in whole-page/print mode).
+	laid []*unitLayout
+	// settleable are the laid units that need per-frame horizontal/object
+	// settling (u.kind != nil || u.across > 0).
+	settleable []*unitLayout
+	// byID indexes laid units by doc.ID for O(1) lookup in unitOf.
+	byID map[doc.ID]*unitLayout
+	// ht backs O(1) topOf and O(sqrt(B)) Y range queries / hit tests.
+	ht *heightTable
+	// roomShifts holds active cumulative room/exit offsets for sketch units
+	// whenever settleRooms moves units off their settled top.
+	roomShifts []roomShift
 	// height is the page's height as drawn, rooms on their way; rest is
 	// its height with every room settled.
 	height, rest float32
@@ -357,13 +381,40 @@ type pageLayout struct {
 func (pl *pageLayout) steppers() []*unitLayout {
 	if !pl.movingFound {
 		pl.movingFound = true
-		for _, u := range pl.units {
+		for _, u := range pl.laid {
 			if u.kind != nil || holdsInline(u) {
 				pl.moving = append(pl.moving, u)
 			}
 		}
 	}
 	return pl.moving
+}
+
+func (pl *pageLayout) topOf(i int) float32 {
+	if pl.ht != nil && i >= 0 && i < len(pl.ht.units) {
+		return pl.ht.topOf(i)
+	}
+	if i >= 0 && i < len(pl.units) {
+		return pl.units[i].top
+	}
+	return 0
+}
+
+func (pl *pageLayout) unitY(i int) float32 {
+	if pl.ht != nil && i >= 0 && i < len(pl.ht.units) {
+		return pl.ht.unitY(i, pl.roomShifts)
+	}
+	if i >= 0 && i < len(pl.units) {
+		return pl.units[i].y
+	}
+	return 0
+}
+
+func (pl *pageLayout) visibleRange(fromY, toY float32) (int, int) {
+	if pl.ht != nil {
+		return pl.ht.visibleRange(fromY, toY, pl.roomShifts)
+	}
+	return 0, len(pl.units)
 }
 
 // holdsInline reports whether a unit lays out an inline object.
@@ -394,11 +445,13 @@ type layoutCache struct {
 	measured  map[doc.ID]measured
 	estimates map[doc.ID]estimated
 	// gen counts the builds, which stamp the layouts they keep;
-	// sketchedAt is what the sketches were placed at, and gapOf the gaps
-	// between looks resolved there.
-	gen        uint64
-	sketchedAt sketchedAt
-	gapOf      map[gapKey]float32
+	// sketchedAt / sketchedGen track what sketches were placed at, and gapOf
+	// the gaps between looks resolved there.
+	gen         uint64
+	sketchedAt  sketchedAt
+	sketchedGen uint64
+	ht          heightTable
+	gapOf       map[gapKey]float32
 	// resized is where each unit whose text changed size was drawn as it
 	// changed, until a paint takes it up (sizes.go).
 	resized map[doc.ID]resize
@@ -412,8 +465,11 @@ type layoutCache struct {
 }
 
 func newLayoutCache() *layoutCache {
-	return &layoutCache{units: map[doc.ID]*unitLayout{}, good: map[lastGood]string{},
-		sketches: map[doc.ID]*unitLayout{}, measured: map[doc.ID]measured{}, estimates: map[doc.ID]estimated{}, gapOf: map[gapKey]float32{}}
+	return &layoutCache{
+		units:    map[doc.ID]*unitLayout{},
+		measured: map[doc.ID]measured{},
+		gapOf:    map[gapKey]float32{},
+	}
 }
 
 // keyMetrics is what of m p's layout is keyed on: the margins only for

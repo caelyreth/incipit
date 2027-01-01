@@ -98,7 +98,8 @@ func TestStopsAreFoundWhereTheirOffsetsAre(t *testing.T) {
 	checked := 0
 	for _, u := range el.Editor.layout.units {
 		for _, sl := range u.surfaces {
-			for _, st := range sl.stops {
+			for i := range sl.stops {
+				st := sl.stopAt(i)
 				ps := st.pres.Stops[st.i]
 				if want := sl.u16Of(ps.Offset(), ps.Caret.Stop); st.u != want {
 					t.Fatalf("stop %d of %q stands at %d, not %d", st.i, sl.text, st.u, want)

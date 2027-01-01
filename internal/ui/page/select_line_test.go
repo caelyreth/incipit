@@ -20,7 +20,7 @@ func TestSelectLineTakesTheLineThenTheNext(t *testing.T) {
 	if len(lines) < 3 {
 		t.Fatalf("the text lays out in %d lines, want at least 3", len(lines))
 	}
-	el.Editor.Do(vocab.Place{Stop: sl.stops[3].caret()}, time.Unix(5000, 0))
+	el.Editor.Do(vocab.Place{Stop: sl.stopAt(3).caret()}, time.Unix(5000, 0))
 	el.relayout()
 
 	clock := int64(6000)

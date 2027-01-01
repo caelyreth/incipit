@@ -126,7 +126,7 @@ func panelOf(u *unitLayout) (text.Rect, bool) {
 // inside the box's edge by a background's own room, so the background
 // meets it.
 func boxed(u *unitLayout, s *surfaceLayout, rg input.TextRange) (decoRow, bool) {
-	if u.kind == nil || len(s.stops) == 0 || rg.Start > s.stops[0].u || rg.End < s.stops[len(s.stops)-1].u {
+	if u.kind == nil || len(s.stops) == 0 || rg.Start > int(s.stops[0].u) || rg.End < int(s.stops[len(s.stops)-1].u) {
 		return decoRow{}, false
 	}
 	r, ok := u.kind.cover(u, s)
@@ -243,6 +243,9 @@ func standIn(u *unitLayout, s *surfaceLayout) text.Rect {
 
 // unitOf is the laid-out unit of a presented one.
 func (pl *pageLayout) unitOf(id doc.ID) *unitLayout {
+	if u, ok := pl.byID[id]; ok {
+		return u
+	}
 	for _, u := range pl.units {
 		if u.pres.Unit == id {
 			return u

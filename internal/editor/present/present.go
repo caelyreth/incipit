@@ -339,9 +339,15 @@ func (pr *Presenter) unitsOf(r doc.Reader) *unitList {
 	if pr.units != nil && pr.units.shape == r.Shape() {
 		return pr.units
 	}
-	var out []UnitRef
-	var path, steps []int32
-	at := []int32{0}
+	root := r.Root()
+	initCap := 0
+	if root.NumSlots() == 1 && !root.Slot(0).IsInline() {
+		initCap = root.Slot(0).Len()
+	}
+	out := make([]UnitRef, 0, initCap)
+	var path []int32
+	steps := make([]int32, 0, initCap*2)
+	at := make([]int32, 1, initCap+1)
 	var chunks []unitChunk
 	var walk func(n *doc.Node, ctx Context)
 	walk = func(n *doc.Node, ctx Context) {
@@ -370,7 +376,6 @@ func (pr *Presenter) unitsOf(r doc.Reader) *unitList {
 			}
 		}
 	}
-	root := r.Root()
 	if root.NumSlots() == 1 && !root.Slot(0).IsInline() {
 		rootSlot := root.Slot(0)
 		rootSlot.EachChunk(func(key any, start int, nodes []*doc.Node) bool {
@@ -527,7 +532,7 @@ func (pr *Presenter) UnitStops(prog *policy.Program, store *policy.Store, r doc.
 	}
 	pr.mu.Unlock()
 	stops := buildStops(env{prog, store, r, view, pr.look}, u, n)
-	if cap(stops) > len(stops) {
+	if cap(stops) > len(stops)*2 && cap(stops)-len(stops) > 64 {
 		stops = slices.Clone(stops)
 	}
 	pr.mu.Lock()
@@ -585,10 +590,11 @@ func (pr *Presenter) sweep(gen uint64) {
 	}
 }
 
-// Sketch returns stand-ins for every unit, in the order of Units, as a
-// renderer places a unit far from its view without its text: its kind,
+// Sketch returns read-only stand-ins for every unit, in the order of Units,
+// as a renderer places a unit far from its view without its text: its kind,
 // look, context and gaps, and no surfaces or stops. A unit's stand-in is
-// the same pointer while what it is drawn from is unchanged.
+// the same pointer while what it is drawn from is unchanged. The returned
+// slice must not be mutated by callers and is valid until the next Sketch call.
 func (pr *Presenter) Sketch(r doc.Reader) []*Presentation {
 	ul := pr.unitsOf(r)
 	pr.mu.Lock()
@@ -596,13 +602,17 @@ func (pr *Presenter) Sketch(r doc.Reader) []*Presentation {
 	if pr.sketchedOf != ul {
 		// Another structure: the stand-ins kept by unit go over to it.
 		kept := make([]*Presentation, len(ul.list))
-		for i, u := range ul.list {
-			kept[i] = pr.sketches[u.ID]
-		}
-		clear(pr.sketches)
-		for i, u := range ul.list {
-			if kept[i] != nil {
-				pr.sketches[u.ID] = kept[i]
+		if len(pr.sketches) == 0 {
+			pr.sketches = make(map[doc.ID]*Presentation, len(ul.list))
+		} else {
+			for i, u := range ul.list {
+				kept[i] = pr.sketches[u.ID]
+			}
+			clear(pr.sketches)
+			for i, u := range ul.list {
+				if kept[i] != nil {
+					pr.sketches[u.ID] = kept[i]
+				}
 			}
 		}
 		pr.sketchedOf, pr.sketched = ul, kept
@@ -611,6 +621,11 @@ func (pr *Presenter) Sketch(r doc.Reader) []*Presentation {
 		} else {
 			pr.sketchedChunks = nil
 		}
+	}
+	var slab []Presentation
+	slabIdx := 0
+	if len(pr.sketches) == 0 && len(ul.list) > 0 {
+		slab = make([]Presentation, len(ul.list))
 	}
 	updateUnit := func(i int) {
 		u := ul.list[i]
@@ -622,7 +637,14 @@ func (pr *Presenter) Sketch(r doc.Reader) []*Presentation {
 			return
 		}
 		style := pr.look.Style(r, n, u.Context)
-		p := &Presentation{Unit: u.ID, Kind: n.Kind(), Node: n, Context: u.Context, Group: style.Group,
+		var p *Presentation
+		if slabIdx < len(slab) {
+			p = &slab[slabIdx]
+			slabIdx++
+		} else {
+			p = &Presentation{}
+		}
+		*p = Presentation{Unit: u.ID, Kind: n.Kind(), Node: n, Context: u.Context, Group: style.Group,
 			Role: style.Role, Level: style.Level, Gap: u.Gap, Gaps: u.Gaps, Object: r.Schema().IsObject(n.Kind()), Sketch: true}
 		pr.sketched[i], pr.sketches[u.ID] = p, p
 	}
@@ -647,7 +669,7 @@ func (pr *Presenter) Sketch(r doc.Reader) []*Presentation {
 			return true
 		})
 		if matchedAll && ci == len(ul.chunks) {
-			return slices.Clone(pr.sketched)
+			return pr.sketched
 		}
 		// Fallback if chunk count differed (e.g. owned Tx).
 		clear(pr.sketchedChunks)
@@ -655,7 +677,7 @@ func (pr *Presenter) Sketch(r doc.Reader) []*Presentation {
 	for i := range ul.list {
 		updateUnit(i)
 	}
-	return slices.Clone(pr.sketched)
+	return pr.sketched
 }
 
 func samePos(a, b *doc.Pos) bool { return a == b || a != nil && b != nil && *a == *b }
@@ -686,20 +708,32 @@ func (pr *Presenter) present(prog *policy.Program, store *policy.Store, r doc.Re
 		key.held = u.Gap != nil && held(r, n, view.Selection)
 	}
 	key.facts = prog.FactContext(store, r, view, n)
+	skey := stopsKey{node: n, context: u.Context, program: prog.Version()}
+	if u.Gap != nil {
+		skey.gap, skey.gapped, skey.gaps = *u.Gap, true, u.Gaps
+	}
+	skey.facts = prog.ProjectingFactContext(store, r, view, n)
 	pr.mu.Lock()
 	m, ok := pr.memo[u.ID]
+	var cachedStops []Stop
+	if !(ok && m.key == key) {
+		if se, sok := pr.stopsMemo[u.ID]; sok && se.key == skey {
+			cachedStops = se.stops
+		}
+	}
 	pr.mu.Unlock()
 	if ok && m.key == key {
 		return m
 	}
-	p := build(env{prog, store, r, view, pr.look}, u, n, key)
-	// The stops were gathered in room for a stop per byte; the memo keeps
-	// only what they took.
-	if cap(p.Stops) > len(p.Stops) {
+	p := build(env{prog, store, r, view, pr.look}, u, n, key, cachedStops)
+	if cachedStops == nil && cap(p.Stops) > len(p.Stops)*2 && cap(p.Stops)-len(p.Stops) > 64 {
 		p.Stops = slices.Clone(p.Stops)
 	}
 	pr.mu.Lock()
 	pr.memo[u.ID] = p
+	if cachedStops == nil && pr.stopsMemo != nil {
+		pr.stopsMemo[u.ID] = stopsEntry{key: skey, stops: p.Stops}
+	}
 	pr.mu.Unlock()
 	return p
 }

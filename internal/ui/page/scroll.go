@@ -17,8 +17,8 @@ func (el *Element) wheelAcross(x, y float32, ev ui.InputEvent, dx float32, at ti
 	if pl == nil {
 		return false
 	}
-	for i := len(pl.units) - 1; i >= 0; i-- {
-		if u := pl.units[i]; u.kind != nil && u.kind.wheel(el, u, x, y, ev, dx, at) || u.kind == nil && el.wheelCode(u, x, y, ev, dx, at) {
+	for i := len(pl.settleable) - 1; i >= 0; i-- {
+		if u := pl.settleable[i]; u.kind != nil && u.kind.wheel(el, u, x, y, ev, dx, at) || u.kind == nil && el.wheelCode(u, x, y, ev, dx, at) {
 			return true
 		}
 	}
@@ -384,12 +384,9 @@ func (el *Element) scrollToUnit(pl *pageLayout, id doc.ID, now time.Time) bool {
 	}
 	var target float32
 	found := false
-	for _, u := range pl.units {
-		if u.pres.Unit == id {
-			target = u.top
-			found = true
-			break
-		}
+	if u := pl.unitOf(id); u != nil {
+		target = pl.topOf(u.index)
+		found = true
 	}
 	if !found {
 		return false
@@ -421,14 +418,15 @@ func (el *Element) ActiveUnit(n int, at func(int) doc.ID) int {
 		refY += (el.viewport.H-el.Prose.LineHeight())/2 - el.Top
 	}
 	const eps = 2
+	pl := el.Editor.layout
 	active := 0
 	j := 0
 	want := at(0)
-	for _, u := range el.Editor.layout.units {
+	for i, u := range pl.units {
 		if u.pres.Unit != want {
 			continue
 		}
-		if u.top > refY+eps {
+		if pl.topOf(i) > refY+eps {
 			break
 		}
 		active = j

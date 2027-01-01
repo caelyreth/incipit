@@ -85,7 +85,7 @@ func TestAPreeditStandsWhereItsCommitLands(t *testing.T) {
 				for _, u := range el.Editor.layout.units {
 					for _, s := range u.surfaces {
 						if k >= 0 && k < len(s.stops) {
-							at = vocab.Place{Stop: s.stops[k].caret(), Clicks: 1}
+							at = vocab.Place{Stop: s.stopAt(k).caret(), Clicks: 1}
 						}
 						k -= len(s.stops)
 					}
@@ -118,8 +118,8 @@ func TestAPreeditReplacesASelectedInfoString(t *testing.T) {
 	u := el.Editor.layout.units[0]
 	// The fence's stops: its backticks to -3, "go" to -1.
 	var info vocab.Place
-	for _, st := range u.surfaces[0].stops {
-		if c := st.caret(); c.Offset == 0 && c.Stop == -2 {
+	for i := range u.surfaces[0].stops {
+		if c := u.surfaces[0].stopAt(i).caret(); c.Offset == 0 && c.Stop == -2 {
 			info = vocab.Place{Stop: c, Clicks: 2, Over: vocab.Forward}
 		}
 	}

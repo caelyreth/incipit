@@ -38,22 +38,23 @@ func TestEveryStopIsFoundThroughItsUnit(t *testing.T) {
 	}
 	gaps := 0
 	for c, w := range want {
-		if got, ok := pl.lookup(c); !ok || got != w {
+		got, ok := pl.lookup(c)
+		if !ok || got.unit != w.unit || got.surface != w.surface || got.stop == nil || *got.stop != *w.stop {
 			t.Fatalf("%v is at %+v, %v, want %+v", c, got, ok, w)
 		}
 		if w.surface == nil {
 			gaps++
 		}
 	}
-	if gaps < 2 || pl.first != first || pl.last != last {
+	if gaps < 2 || pl.first == nil || pl.last == nil || *pl.first != *first || *pl.last != *last {
 		t.Fatalf("%d gaps, first %v last %v, want at least 2 gaps, first %v last %v", gaps, pl.first, pl.last, first, last)
 	}
 
 	head := pl.units[0]
 	typeText(el, "z")
 	pl = el.Editor.Relayout()
-	if pl.units[0] != head || head.at == nil {
-		t.Fatal("the heading was laid out or indexed again")
+	if pl.units[0] != head {
+		t.Fatal("the heading was laid out again")
 	}
 }
 
@@ -96,7 +97,8 @@ func TestTheStopIndexAgreesWithU16Of(t *testing.T) {
 	checked := 0
 	for _, u := range el.Editor.layout.units {
 		for _, s := range u.surfaces {
-			for _, st := range s.stops {
+			for i := range s.stops {
+				st := s.stopAt(i)
 				ps := st.pres.Stops[st.i]
 				if want := s.u16Of(ps.Offset(), ps.Caret.Stop); st.u != want {
 					t.Fatalf("stop at %d (stop %d) indexed %d, u16Of %d", ps.Offset(), ps.Caret.Stop, st.u, want)

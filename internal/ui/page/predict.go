@@ -141,7 +141,7 @@ func (el *Element) snapshotSuggestion(pl *pageLayout) suggSnap {
 	if pl == nil {
 		return suggSnap{}
 	}
-	for _, u := range pl.units {
+	for _, u := range pl.laid {
 		for _, s := range u.surfaces {
 			if !s.shown || !s.hasSugg {
 				continue

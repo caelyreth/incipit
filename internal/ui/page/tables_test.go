@@ -61,7 +61,7 @@ func moveTo(t *testing.T, el *Element, u *unitLayout, cc profile.CellCoord) {
 	t.Helper()
 	for i, s := range u.surfaces {
 		if u.table.cell(i) == cc {
-			el.Editor.Do(vocab.Place{Stop: s.stops[0].caret()}, time.Unix(5000, 0))
+			el.Editor.Do(vocab.Place{Stop: s.stopAt(0).caret()}, time.Unix(5000, 0))
 			el.relayout()
 			return
 		}

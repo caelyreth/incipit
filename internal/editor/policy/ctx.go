@@ -2,6 +2,7 @@ package policy
 
 import (
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/caelyreth/incipit/internal/editor/doc"
@@ -180,6 +181,16 @@ func (c *Ctx) Inline(ref doc.SlotRef) (*doc.Inline, bool) {
 	return n.Slot(ref.Slot).Content(), true
 }
 
+var unitPool = sync.Pool{New: func() any { return new(Unit) }}
+
+func releaseUnit(u *Unit) {
+	if u == nil {
+		return
+	}
+	*u = Unit{}
+	unitPool.Put(u)
+}
+
 func buildUnit(prog *Program, store *Store, r doc.Reader, view *View, ref doc.SlotRef, policy string) (*Unit, bool) {
 	n, ok := r.Node(ref.Node)
 	if !ok || ref.Slot >= n.NumSlots() || !n.Slot(ref.Slot).IsInline() {
@@ -187,7 +198,8 @@ func buildUnit(prog *Program, store *Store, r doc.Reader, view *View, ref doc.Sl
 	}
 	spec, _ := vocab.SlotSpec(r, ref)
 	content := n.Slot(ref.Slot).Content()
-	u := &Unit{
+	u := unitPool.Get().(*Unit)
+	*u = Unit{
 		Slot:    ref,
 		Owner:   n,
 		Spec:    spec,
@@ -206,11 +218,24 @@ func buildUnit(prog *Program, store *Store, r doc.Reader, view *View, ref doc.Sl
 			u.provStyle = prov.Style
 		}
 	}
-	ids := doc.Ancestors(r, ref.Node)
-	for i := len(ids) - 1; i >= 0; i-- {
-		if a, ok := r.Node(ids[i]); ok {
-			u.Enclosing = append(u.Enclosing, a.Kind())
+	var ancBuf [4]doc.Kind
+	anc := ancBuf[:0]
+	for cur := ref.Node; ; {
+		parent, _, ok := r.Parent(cur)
+		if !ok {
+			break
 		}
+		if a, ok := r.Node(parent); ok {
+			anc = append(anc, a.Kind())
+		}
+		cur = parent
+	}
+	if len(anc) > 0 {
+		enc := u.enclosingBuf[:0]
+		for i := len(anc) - 1; i >= 0; i-- {
+			enc = append(enc, anc[i])
+		}
+		u.Enclosing = enc
 	}
 	if view != nil {
 		u.Annotations = view.Annotations.Owned(policy, ref)

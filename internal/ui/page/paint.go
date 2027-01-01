@@ -98,8 +98,10 @@ func (el *Element) paintAt(p components.VectorPainter, r text.Rect, focused bool
 	for _, l := range el.left {
 		el.paintLeft(p, l, ox, oy, top, bottom)
 	}
-	for _, u := range pl.units {
-		uy := oy + u.y
+	visStart, visEnd := pl.visibleRange(top-oy, bottom-oy)
+	for i := visStart; i < visEnd; i++ {
+		u := pl.units[i]
+		uy := oy + pl.unitY(i)
 		if uy > bottom || uy+u.h < top {
 			continue
 		}
@@ -180,7 +182,7 @@ func (el *Element) paintAt(p components.VectorPainter, r text.Rect, focused bool
 		}
 	}
 	el.paintOutlines(p, ox, oy, now, animate)
-	for _, u := range pl.units {
+	for _, u := range pl.steppers() {
 		if u.kind != nil && u.kind.chrome(el, p, u, ox, oy) {
 			el.animating = true
 		}
@@ -246,7 +248,7 @@ func (el *Element) paintSuggestionHint(p components.VectorPainter, view text.Rec
 	if !focused || spelling.SuggestionOf(ed.deco.Annotations) == nil || el.sugg.alpha <= 0.004 {
 		return
 	}
-	for _, u := range ed.layout.units {
+	for _, u := range ed.layout.laid {
 		for _, s := range u.surfaces {
 			if !s.shown || !s.hasSugg {
 				continue
