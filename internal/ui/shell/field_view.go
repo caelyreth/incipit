@@ -73,7 +73,7 @@ func (s *State) fieldView(c *ui.Ctx, semantic theme.Theme, look stageLook, x, w,
 				targetPillW = openPillW
 				pillAnim = components.Settle(components.MotionPanel)
 			}
-			pillWCh := components.SpringChannelSpec(c, handleAnimKey{view.Key(), "pill-w"}, targetPillW, pillAnim, animate)
+			pillWCh := components.SpringChannelSpec(c, handleKey(view, "pill-w"), targetPillW, pillAnim, animate)
 			pillW := max(0, min(w, pillWCh.Value()))
 			pill := stageSize{W: pillW, H: 40 * k}
 			rl := s.ribbons(c, k, w/2, targetPillW, pill.H, -1)
@@ -295,35 +295,44 @@ func (s *State) fieldView(c *ui.Ctx, semantic theme.Theme, look stageLook, x, w,
 			homingL1 := s.field.homing && !s.field.shiftActive && s.field.changeT < 0
 			l1Moving := s.field.shiftActive || homingL1
 			if s.field.shiftActive {
-				px0, px1 := s.alongRange("poise-x", s.field.poise.X)
-				py0, py1 := s.alongRange("poise-y", s.field.poise.Y)
-				s0, s1 := s.alongRange("scroll", s.field.scroll)
-				over := s.field.axis.Overscroll()
-				if listed {
+				if s.field.now.depth == stageSwap {
 					s.field.shiftOrigin = [2]stagePoint{
-						{X: w/2 + px0, Y: s.field.base - (s0 - over)},
-						{X: w/2 + px1, Y: s.field.base - (s1 - over)},
+						s.field.swapFrom,
+						{X: w/2 + poise.X, Y: s.field.base - (s.field.scroll - s.field.axis.Overscroll())},
 					}
+					p0, p1 := s.alongRange("pill-y", py)
+					s.field.shiftPillY = [2]float32{p0, p1}
 				} else {
-					s.field.shiftOrigin = [2]stagePoint{
-						{X: w/2 + px0, Y: h/2 - py0 - (s0 - over)},
-						{X: w/2 + px1, Y: h/2 - py1 - (s1 - over)},
+					px0, px1 := s.alongRange("poise-x", s.field.poise.X)
+					py0, py1 := s.alongRange("poise-y", s.field.poise.Y)
+					s0, s1 := s.alongRange("scroll", s.field.scroll)
+					over := s.field.axis.Overscroll()
+					if listed {
+						s.field.shiftOrigin = [2]stagePoint{
+							{X: w/2 + px0, Y: s.field.base - (s0 - over)},
+							{X: w/2 + px1, Y: s.field.base - (s1 - over)},
+						}
+					} else {
+						s.field.shiftOrigin = [2]stagePoint{
+							{X: w/2 + px0, Y: h/2 - py0 - (s0 - over)},
+							{X: w/2 + px1, Y: h/2 - py1 - (s1 - over)},
+						}
 					}
-				}
-				p0, p1 := s.alongRange("pill-y", py)
-				s.field.shiftPillY = [2]float32{p0, p1}
-				// When returning from or entering a far-scrolled view where the pill was
-				// clamped to the viewport edge, align entering cards (those without an
-				// explicit enter rect) to the pill's visual horizon rather than the
-				// off-screen scroll origin so they ride smoothly in lockstep with the
-				// pill instead of sweeping across it.
-				if !listed && s.field.shiftEnter.Empty() {
-					enterOriginY0 := s.field.shiftOrigin[1].Y + (p0 - p1)
-					if enterDeltaY := enterOriginY0 - s.field.shiftOrigin[0].Y; abs32(enterDeltaY) > 0.25 {
-						for id, tr := range s.field.shiftTracks {
-							if tr.fadeStart > 0 {
-								tr.startRect.Y += enterDeltaY
-								s.field.shiftTracks[id] = tr
+					p0, p1 := s.alongRange("pill-y", py)
+					s.field.shiftPillY = [2]float32{p0, p1}
+					// When returning from or entering a far-scrolled view where the pill was
+					// clamped to the viewport edge, align entering cards (those without an
+					// explicit enter rect) to the pill's visual horizon rather than the
+					// off-screen scroll origin so they ride smoothly in lockstep with the
+					// pill instead of sweeping across it.
+					if !listed && s.field.shiftEnter.Empty() {
+						enterOriginY0 := s.field.shiftOrigin[1].Y + (p0 - p1)
+						if enterDeltaY := enterOriginY0 - s.field.shiftOrigin[0].Y; abs32(enterDeltaY) > 0.25 {
+							for id, tr := range s.field.shiftTracks {
+								if tr.fadeStart > 0 {
+									tr.startRect.Y += enterDeltaY
+									s.field.shiftTracks[id] = tr
+								}
 							}
 						}
 					}
@@ -492,7 +501,15 @@ func (s *State) fieldView(c *ui.Ctx, semantic theme.Theme, look stageLook, x, w,
 								continue
 							}
 						} else if tr, okT := s.field.shiftTracks[fr.ID]; okT {
-							y0, y1 := s.field.shiftOrigin[0].Y+tr.startRect.Y, s.field.shiftOrigin[1].Y+tr.endRect.Y
+							o0, o1 := s.field.shiftOrigin[0].Y, s.field.shiftOrigin[1].Y
+							if tr.moveEnd > tr.moveStart {
+								if tr.fromSwap {
+									o1 = o0
+								} else {
+									o0 = o1
+								}
+							}
+							y0, y1 := o0+tr.startRect.Y, o1+tr.endRect.Y
 							if min(y0, y1) > h+h/2 || max(y0+tr.startRect.H, y1+tr.endRect.H) < -h/2 {
 								if live[fr.ID] {
 									s.unbuilt(cd, fr.Rect)
@@ -559,7 +576,9 @@ func (s *State) fieldView(c *ui.Ctx, semantic theme.Theme, look stageLook, x, w,
 					wrap := ui.Box(c).Absolute().Fill().PassThrough()
 					if s.field.shiftActive && abs32(s.field.shiftPillY[1]-s.field.shiftPillY[0]) > 0.25 {
 						u := s.field.shiftCh.Clamp(c, 0, 1)
-						if s.field.changeFrom > 0 {
+						if s.field.now.depth == stageSwap {
+							u = u.Smoothstep(c, 0, 1)
+						} else if s.field.changeFrom > 0 {
 							u = s.field.shiftCh.Remap(c, s.field.changeFrom, 1, 0, 1)
 						}
 						wrap.Bind().TranslateY(ui.Lerp(c, s.field.shiftPillY[0]-py, s.field.shiftPillY[1]-py, u))
@@ -576,7 +595,8 @@ func (s *State) fieldView(c *ui.Ctx, semantic theme.Theme, look stageLook, x, w,
 		})
 	}
 	ui.Key(c, "field", func() {
-		components.AttachContextMenu(c, semantic, locales.Field(), s.fieldMenu, renderField, passiveContextMenuOpts())
+		outer := s.bindContextMenu(c, ui.Box(c), locales.Field(), s.fieldMenu)
+		renderField(c, outer)
 	})
 }
 

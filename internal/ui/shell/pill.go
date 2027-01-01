@@ -65,9 +65,25 @@ func (s *State) horizonView(c *ui.Ctx, semantic theme.Theme, r stageRect, pillWC
 	})
 }
 
+type fieldStatsMeasureKey struct {
+	size      float32
+	mode      statMode
+	count     int
+	words     int
+	hasClear  bool
+	unit      string
+	wordUnit  string
+	clearWord string
+}
+
 type fieldStatsState struct {
 	count, words components.RollingNumber
 	lastWords    int
+	mKey         fieldStatsMeasureKey
+	mValid       bool
+	spaceW       float32
+	sepW         float32
+	needed       float32
 }
 
 func (s *State) horizonStats(c *ui.Ctx, semantic theme.Theme, r stageRect, pillWCh ui.Channel, room, w, gap float32, animate bool) {
@@ -78,10 +94,6 @@ func (s *State) horizonStats(c *ui.Ctx, semantic theme.Theme, r stageRect, pillW
 	size := components.SnapFontSize(c, theme.TextXSmall.Size(s.Settings.UIFontSize))
 	lineH := theme.TextXSmall.LineHeight(s.Settings.UIFontSize)
 	ink := semantic.Text.Muted
-	spaceGapW, _ := measureText(c, 0, "0 0", text.Style{Family: theme.UIFontFamily, Size: size})
-	pairW, _ := measureText(c, 0, "00", text.Style{Family: theme.UIFontFamily, Size: size})
-	spaceW := max(size*0.25, spaceGapW-pairW)
-	sepW, _ := measureText(c, 0, "·", text.Style{Family: theme.UIFontFamily, Size: size})
 
 	var unit string
 	switch st.mode {
@@ -95,15 +107,44 @@ func (s *State) horizonStats(c *ui.Ctx, semantic theme.Theme, r stageRect, pillW
 	}
 	wordCount := s.field.stats.lastWords
 	wordUnit := locales.UnitWords(wordCount)
-	measure := func(txt, features string) float32 {
-		tw, _ := measureText(c, 0, txt, text.Style{Family: theme.UIFontFamily, Size: size, Features: features})
-		return tw
+	hasClear := s.queryWritten()
+	var clearWord string
+	if hasClear {
+		clearWord = locales.ClearWord()
 	}
-	needed := measure(components.Thousands(st.count), "tnum") + spaceW + measure(unit, "") +
-		4*spaceW + sepW + measure(components.Thousands(wordCount), "tnum") + spaceW + measure(wordUnit, "")
-	if s.queryWritten() {
-		needed += 4*spaceW + sepW + measure(locales.ClearWord(), "")
+	mk := fieldStatsMeasureKey{
+		size:      size,
+		mode:      st.mode,
+		count:     st.count,
+		words:     wordCount,
+		hasClear:  hasClear,
+		unit:      unit,
+		wordUnit:  wordUnit,
+		clearWord: clearWord,
 	}
+	if !s.field.stats.mValid || s.field.stats.mKey != mk {
+		spaceGapW, _ := measureText(c, 0, "0 0", text.Style{Family: theme.UIFontFamily, Size: size})
+		pairW, _ := measureText(c, 0, "00", text.Style{Family: theme.UIFontFamily, Size: size})
+		spaceW := max(size*0.25, spaceGapW-pairW)
+		sepW, _ := measureText(c, 0, "·", text.Style{Family: theme.UIFontFamily, Size: size})
+		measure := func(txt, features string) float32 {
+			tw, _ := measureText(c, 0, txt, text.Style{Family: theme.UIFontFamily, Size: size, Features: features})
+			return tw
+		}
+		needed := measure(components.Thousands(st.count), "tnum") + spaceW + measure(unit, "") +
+			4*spaceW + sepW + measure(components.Thousands(wordCount), "tnum") + spaceW + measure(wordUnit, "")
+		if hasClear {
+			needed += 4*spaceW + sepW + measure(clearWord, "")
+		}
+		s.field.stats.mKey = mk
+		s.field.stats.mValid = true
+		s.field.stats.spaceW = spaceW
+		s.field.stats.sepW = sepW
+		s.field.stats.needed = needed
+	}
+	spaceW := s.field.stats.spaceW
+	sepW := s.field.stats.sepW
+	needed := s.field.stats.needed
 	lift := components.UIOpticalLift(c, s.Settings.UIFontSize)
 	clipH := components.ClipLineHeight(c, size, lineH)
 	wrap := ui.Box(c).Absolute().

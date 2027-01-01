@@ -79,9 +79,8 @@ func (s *State) comeHome(c *ui.Ctx, el ui.Node, animate bool) {
 	ui.OnSettle(c, ch, func() { s.markDirty() })
 }
 
-type shiftAnimKey struct {
-	node ui.NodeKey
-	gen  uint64
+func shiftAnimKey(node ui.NodeKey, gen uint64) uint64 {
+	return uint64(node) ^ (gen * 0x9e3779b97f4a7c15) ^ 0xbb67ae8584caa73b
 }
 
 type liveShift struct {
@@ -91,21 +90,27 @@ type liveShift struct {
 	valid bool
 }
 
-// peekShift reads the live L1 progress of an active non-swap shift without
+// peekShift reads the live L1 progress of an active field shift or swap without
 // subscribing the enclosing scope to per-frame rebuilds, and syncs s.field.scroll
 // before scroll-range clamping or place transitions inspect it.
 func (s *State) peekShift(c *ui.Ctx, field ui.Node, animate bool) liveShift {
-	if !animate || !s.field.shiftActive || s.field.from == nil || s.field.now.depth == stageSwap {
+	if !animate || !s.field.shiftActive || s.field.from == nil {
 		return liveShift{t: -1}
 	}
-	sp := shiftSpring(components.MotionScene)
 	var ch ui.Channel
 	gen := s.field.shiftGen
-	ui.Key(c, shiftAnimKey{node: field.Key(), gen: gen}, func() {
-		ch = ui.Spring(c, 1, sp, 0)
-	})
+	if s.field.now.depth == stageSwap {
+		ui.Key(c, shiftAnimKey(field.Key(), gen), func() {
+			ch = ui.Tween(c, true, 0, 1, rtmotion.TweenSpec{Duration: components.MotionScene}, gen)
+		})
+	} else {
+		sp := shiftSpring(components.MotionScene)
+		ui.Key(c, shiftAnimKey(field.Key(), gen), func() {
+			ch = ui.Spring(c, 1, sp, 0)
+		})
+	}
 	t := max(0, min(1, ch.Value()))
-	if !ch.Active(c) && t >= 1-float32(sp.SettleEps) {
+	if !ch.Active(c) && t >= 1-1e-3 {
 		t = 1
 	}
 	if st, ok := s.field.starts["scroll"]; ok {
@@ -240,7 +245,6 @@ func (s *State) shift(c *ui.Ctx, field ui.Node, frames []stageFrame, f found, sh
 		s.field.now = s.field.next
 		s.field.next = change{}
 		s.field.rest = frames
-		s.field.swapAt = time.Time{}
 		if s.field.now.depth == stageSwap {
 			// What was drawn goes as it was. A card the new view shows too,
 			// as a group's card that is its divider in the list, goes under
@@ -287,10 +291,6 @@ func (s *State) shift(c *ui.Ctx, field ui.Node, frames []stageFrame, f found, sh
 			s.field.from = nil
 			s.field.shiftActive = false
 			s.field.shiftTracks = nil
-		} else if s.field.now.depth == stageSwap {
-			s.field.hold = true
-			s.field.shiftActive = false
-			s.field.shiftTracks = nil
 		} else {
 			s.field.shiftGen++
 		}
@@ -304,19 +304,29 @@ func (s *State) shift(c *ui.Ctx, field ui.Node, frames []stageFrame, f found, sh
 		s.field.shownShape[cd.id] = shapes[i]
 	}
 	t := float32(1)
+	s.field.swapOfferedCh = ui.Channel{}
 	switch {
-	case animate && s.field.hold:
-		// Its first frame draws where everything was; the swap clock starts on
-		// the next, so the time this one takes is not a leap.
-		t = 0
-	case animate && s.field.now.depth == stageSwap:
-		if s.field.swapAt.IsZero() {
-			s.field.swapAt = s.frameNow(c)
+	case animate && s.field.from != nil && s.field.now.depth == stageSwap:
+		// A swap between field and list views runs on a single L1 tween channel;
+		// cards, horizon, and ribbons bind to it directly with zero L2 rebuilds.
+		var ch, offeredCh ui.Channel
+		if live.valid && s.field.shiftGen == live.gen {
+			ch = live.ch
+		} else {
+			ui.Key(c, shiftAnimKey(field.Key(), s.field.shiftGen), func() {
+				ch = ui.Tween(c, true, 0, 1, rtmotion.TweenSpec{Duration: components.MotionScene}, s.field.shiftGen)
+			})
 		}
-		elapsed := s.frameNow(c).Sub(s.field.swapAt)
-		t = max(0, min(1, float32(elapsed)/float32(components.MotionScene)))
-		if t < 1 {
-			c.RequestFrame()
+		ui.Key(c, shiftAnimKey(field.Key(), s.field.shiftGen^(1<<63)), func() {
+			offeredCh = ui.Tween(c, true, 0, 1, rtmotion.TweenSpec{Duration: components.MotionScene, Curve: swapOffered}, s.field.shiftGen)
+		})
+		s.field.shiftCh = ch
+		s.field.swapOfferedCh = offeredCh
+		t = max(0, min(1, ch.Value()))
+		if !ch.Active(c) && t >= 1-1e-3 {
+			t = 1
+		} else {
+			ui.OnSettle(c, ch, func() { s.markDirty() })
 		}
 	case animate && s.field.from != nil:
 		// A change of the query or group glides on a single L1 spring channel;
@@ -326,7 +336,7 @@ func (s *State) shift(c *ui.Ctx, field ui.Node, frames []stageFrame, f found, sh
 		if live.valid && s.field.shiftGen == live.gen {
 			ch = live.ch
 		} else {
-			ui.Key(c, shiftAnimKey{node: field.Key(), gen: s.field.shiftGen}, func() {
+			ui.Key(c, shiftAnimKey(field.Key(), s.field.shiftGen), func() {
 				ch = ui.Spring(c, 1, sp, 0)
 			})
 		}
@@ -352,12 +362,9 @@ func (s *State) shift(c *ui.Ctx, field ui.Node, frames []stageFrame, f found, sh
 		return frames
 	}
 	s.field.changeT = t
+	s.field.shiftActive = true
 	if s.field.now.depth == stageSwap {
 		s.field.swapT = t
-		s.field.shiftActive = false
-		s.field.shiftTracks = nil
-	} else {
-		s.field.shiftActive = true
 	}
 	var exit stageRect
 	for _, fr := range frames {
@@ -366,7 +373,9 @@ func (s *State) shift(c *ui.Ctx, field ui.Node, frames []stageFrame, f found, sh
 		}
 	}
 	s.field.shiftEnter, s.field.shiftExit = s.field.now.enter, exit
-	if s.field.shiftActive {
+	if s.field.now.depth == stageSwap {
+		s.field.shiftTracks = stageSwapTracks(s.field.from, frames, visTop, visBot)
+	} else {
 		s.field.shiftTracks = stageShiftTracks(s.field.from, frames, s.field.now.enter, exit, s.field.now.depth)
 	}
 	s.field.drawn = stageShift(s.field.from, frames, s.field.now.enter, exit, s.field.now.depth, visTop, visBot, rest(t, s.field.changeFrom))

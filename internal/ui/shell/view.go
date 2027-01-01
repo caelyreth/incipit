@@ -45,28 +45,11 @@ func (s *State) View(c *ui.Ctx) {
 	layout := theme.DefaultLayout
 	rootRef := ui.Use[ui.Ref](c)
 	root := ui.Box(c).Ref(rootRef).Fill().Bg(semantic.Surface.Background).
-		Input(ui.Input{
-			OnCapture: func(ev *ui.InputEvent) {
-				if ev == nil {
-					return
-				}
-				switch ev.Kind {
-				case ui.EventPointerDown, ui.EventPointerUp:
-					s.markDirty()
-				}
-			},
-			OnScroll: func(*ui.InputEvent) {
-				s.markDirty()
-			},
-			OnTextInput: func(*ui.InputEvent) {
-				s.markDirty()
-			},
-		}).
 		OnKeyDown(func(ev *ui.InputEvent) {
-			s.markDirty()
 			if s.OnDesk() {
 				if matchesShortcut(ev, 0, input.KeyEscape) {
 					if s.deskEscape(s.frameNow(c)) {
+						s.markDirty()
 						ev.StopPropagation()
 					}
 				}
@@ -78,21 +61,27 @@ func (s *State) View(c *ui.Ctx) {
 			switch {
 			case matchesShortcut(ev, 0, input.KeyEscape):
 				s.escapeField()
+				s.markDirty()
 				ev.StopPropagation()
 			case !s.InSettings() && matchesShortcut(ev, primaryMod(), input.KeyZ):
 				s.Undo()
+				s.markDirty()
 				ev.StopPropagation()
 			case !s.InSettings() && (matchesShortcut(ev, primaryMod()|input.ModShift, input.KeyZ) || (runtime.GOOS != "darwin" && matchesShortcut(ev, primaryMod(), input.KeyY))):
 				s.Redo()
+				s.markDirty()
 				ev.StopPropagation()
 			case s.field.acting && matchesShortcut(ev, 0, input.KeyUp):
 				s.actionKey(input.KeyUp)
+				s.markDirty()
 				ev.StopPropagation()
 			case s.field.acting && matchesShortcut(ev, 0, input.KeyDown):
 				s.actionKey(input.KeyDown)
+				s.markDirty()
 				ev.StopPropagation()
 			case s.field.acting && matchesShortcut(ev, 0, input.KeyEnter):
 				s.actionKey(input.KeyEnter)
+				s.markDirty()
 				ev.StopPropagation()
 			}
 		})
@@ -107,7 +96,8 @@ func (s *State) View(c *ui.Ctx) {
 	root.Body(func() {
 		overlay.ProvideTooltipGroup(c, focus.HoverDelayOpts{OpenDelay: theme.TooltipDelay}, func() {
 			ui.WithFg(c, semantic.Text.Default, func() {
-				components.Menus(c, semantic, s.Settings.DrawnMenus, func() {
+				components.ProvideHints(c, semantic, func() {
+					components.Menus(c, semantic, s.Settings.DrawnMenus, func() {
 					room := fieldRoom{w - 2*s.laneRoom(), h, s.Settings.UIFontSize}
 					resized := !hidden && (room != s.field.room || s.field.resizing)
 					if resized {
@@ -127,6 +117,44 @@ func (s *State) View(c *ui.Ctx) {
 					} else if !hidden && at > 0.001 {
 						fieldStage = fieldStage.TranslateX(-at * aside.Shift * w)
 					}
+					type fieldLaneMemoKey struct {
+						liveGen    uint64
+						libRev     uint64
+						w, h       float32
+						hidden     bool
+						animate    bool
+						semantic   theme.Theme
+						fontSize   float32
+						titleBar   ui.TitleBar
+						inTrash    bool
+						inSettings bool
+						listed     bool
+						query      string
+						renaming   string
+						dragActive bool
+						railCount  int
+						scroll     float32
+						keptTop    float32
+						a11y       bool
+					}
+					type laneMemoKey struct {
+						liveGen    uint64
+						libRev     uint64
+						heldRev    uint64
+						heldCount  int
+						w, h       float32
+						hidden     bool
+						animate    bool
+						semantic   theme.Theme
+						fontSize   float32
+						dragActive bool
+						preview    stageRect
+						a11y       bool
+					}
+					var libRev uint64
+					if s.Library != nil {
+						libRev = s.Library.Revision()
+					}
 					fieldStage.Body(func() {
 						ui.Key(c, "field-scope", func() {
 							ui.Scope(c, func(c *ui.Ctx) {
@@ -134,13 +162,57 @@ func (s *State) View(c *ui.Ctx) {
 							})
 						})
 						ui.Key(c, "field-lane-scope", func() {
-							ui.Scope(c, func(c *ui.Ctx) {
+							flGen := ui.Use[uint64](c)
+							flKey := fieldLaneMemoKey{
+								libRev:     libRev,
+								w:          w,
+								h:          h,
+								hidden:     hidden,
+								animate:    fieldAnimate,
+								semantic:   semantic,
+								fontSize:   s.Settings.UIFontSize,
+								titleBar:   c.Env().TitleBar,
+								inTrash:    s.inTrash(),
+								inSettings: s.InSettings(),
+								listed:     s.field.listed,
+								query:      s.FieldQuery(),
+								renaming:   s.field.renaming,
+								dragActive: s.field.drag != nil,
+								railCount:  len(s.field.rail),
+								keptTop:    s.field.kept.top,
+								a11y:       c.Env().AccessibilityOn,
+							}
+							if s.field.listed {
+								flKey.scroll = s.field.scroll
+							}
+							for _, r := range s.field.keptRows {
+								if r.leaving {
+									*flGen++
+									flKey.liveGen = *flGen
+									break
+								}
+							}
+							ui.Memo(c, flKey, func(c *ui.Ctx, _ fieldLaneMemoKey) {
 								s.fieldLaneView(c, semantic, fieldLook, w, h, hidden, fieldAnimate)
 							})
 						})
 					})
 					ui.Key(c, "lane-scope", func() {
-						ui.Scope(c, func(c *ui.Ctx) {
+						lnKey := laneMemoKey{
+							libRev:     libRev,
+							heldRev:    s.lane.heldRev,
+							heldCount:  len(s.lane.held),
+							w:          w,
+							h:          h,
+							hidden:     hidden,
+							animate:    fieldAnimate,
+							semantic:   semantic,
+							fontSize:   s.Settings.UIFontSize,
+							dragActive: s.field.drag != nil,
+							preview:    s.lane.preview,
+							a11y:       c.Env().AccessibilityOn,
+						}
+						ui.Memo(c, lnKey, func(c *ui.Ctx, _ laneMemoKey) {
 							s.laneView(c, semantic, w, h, hidden, fieldAnimate)
 						})
 					})
@@ -172,6 +244,8 @@ func (s *State) View(c *ui.Ctx) {
 						}
 					})
 					s.infoView(c, semantic, animate)
+					s.viewContextMenu(c, semantic)
+				})
 				})
 			})
 		})

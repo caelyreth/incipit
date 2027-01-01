@@ -169,16 +169,22 @@ func (s *State) deskFoot(c *ui.Ctx, semantic theme.Theme, gutter float32, animat
 				closedW = springHandle(c, bar, "closed-w", closedW, components.MotionNormal, true).Observe(c)
 			}
 			bar = bar.Size(ui.Px(lerp(closedW, width, grown)), ui.Px(lerp(closedH, openH, grown)))
+			setScrubHover := func(e bool) {
+				if s.desk.scrub.hovered != e {
+					s.desk.scrub.hovered = e
+					s.scrubRevState().Touch()
+				}
+			}
 			if open {
 				s.desk.scrub.dragging = false
 				bar = bar.Access(ui.Access{Role: input.RoleGroup, Label: locales.GoToSheet()}).
-					OnHover(s.hoverSetter(&s.desk.scrub.hovered))
+					OnHover(setScrubHover)
 			} else {
 				bar = bar.OnPan(ui.PanOpts{
 					Slop:       4,
 					Cursor:     input.CursorPointer,
 					DragCursor: input.CursorGrabbing,
-					OnHover:    s.hoverSetter(&s.desk.scrub.hovered),
+					OnHover:    setScrubHover,
 					OnClick: func(ev *ui.InputEvent) {
 						if f > 0 {
 							s.scrubTo((ev.LocalX - components.Rim - pad) / f)

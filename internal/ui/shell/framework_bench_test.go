@@ -23,19 +23,21 @@ func BenchmarkShellFrames(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
 				switch scenario {
+				case "rebuild":
+					tester.Frame()
 				case "hover":
 					row := first
 					if frame%2 != 0 {
 						row = second
 					}
 					tester.Move(row.X+row.W/2, row.Y+row.H/2)
+					tester.tv.StepFrame(16 * time.Millisecond)
 				case "field":
 					if frame%30 == 0 {
 						state.ToggleField()
 					}
-					tester.Advance(16 * time.Millisecond)
+					tester.tv.StepFrame(16 * time.Millisecond)
 				}
-				tester.Frame()
 				frame++
 			}
 		})

@@ -426,17 +426,12 @@ func (sc settingsCard) view(s *State, c *ui.Ctx, semantic theme.Theme, box ui.No
 func (s *State) settingsButton(c *ui.Ctx, semantic theme.Theme, size float32, animate bool) ui.Node {
 	shown := s.InSettings()
 	label := map[bool]string{true: locales.HideSettings(), false: locales.ShowSettings()}[shown]
-	wrap := ui.Box(c).Size(ui.Px(size), ui.Px(size))
+	wrap := s.bindContextMenu(c, ui.Box(c).Size(ui.Px(size), ui.Px(size)), label, func(m *components.Menu) {
+		s.verbItem(m, "app.settings", locales.Settings(), components.IconSettings, true, s.ShowSettings)
+		s.verbItem(m, "app.shortcuts", locales.KeyboardShortcuts(), components.IconKeyboard, true, s.ShowShortcuts)
+	})
 	wrap.Body(func() {
-		components.AttachContextMenu(c, semantic, label, func(m *components.Menu) {
-			s.verbItem(m, "app.settings", locales.Settings(), components.IconSettings, true, s.ShowSettings)
-			s.verbItem(m, "app.shortcuts", locales.KeyboardShortcuts(), components.IconKeyboard, true, s.ShowShortcuts)
-		}, func(c *ui.Ctx, h ui.Node) {
-			btn := laneCircleButton(c, semantic, "settings", components.IconSettings, label, locales.Settings(), s.binding("app.settings"), shown, size, animate, s.ShowSettings)
-			h.Fill().Body(func() {
-				btn.Fill()
-			})
-		}, passiveContextMenuOpts())
+		laneCircleButton(c, semantic, "settings", components.IconSettings, label, locales.Settings(), s.binding("app.settings"), shown, size, animate, s.ShowSettings).Fill()
 	})
 	return wrap
 }

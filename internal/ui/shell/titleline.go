@@ -89,14 +89,10 @@ func (s *State) columnHead(c *ui.Ctx, semantic theme.Theme, key string, lead, tr
 			})
 	}
 	ui.Key(c, key, func() {
+		band := ui.Row(c)
 		if menu != nil {
-			ui.Key(c, "menu", func() {
-				components.AttachContextMenu(c, semantic, locales.HeadColumn(), menu, renderBand, passiveContextMenuOpts())
-			})
-			return
+			s.bindContextMenu(c, band, locales.HeadColumn(), menu)
 		}
-		ui.Key(c, "plain", func() {
-			renderBand(c, ui.Row(c))
-		})
+		renderBand(c, band)
 	})
 }

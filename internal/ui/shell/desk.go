@@ -146,13 +146,31 @@ func (s *State) moveStrip(to float32, animate bool) {
 // columns, its overview, and the statistics of the sheet in front. Seen
 // from the field it stands in its corner, what it holds taking no input
 // (leanDesk).
+type deskContentMemoKey struct {
+	liveGen      uint64
+	deskRev      uint64
+	libRev       uint64
+	openCount    int
+	activePage   string
+	activeColumn string
+	stats        string
+	w, h         float32
+	semantic     theme.Theme
+	fontSize     float32
+	prose        theme.ProseStyle
+	animate      bool
+	a11y         bool
+	focused      bool
+	active       bool
+}
+
 func (s *State) deskView(c *ui.Ctx, semantic theme.Theme, layout theme.Layout, scene stageScene, rest stageRect, viewCh ui.Channel, settled bool, w, h float32, animate bool) {
-	_ = s.deskRevState().Get(c)
+	deskRev := s.deskRevState().Get(c)
 	k := s.Settings.UIFontSize / theme.DefaultUIFontSize
 	gutter := layout.ContentGutter * k
 	on := s.OnDesk()
 	flying := !settled
-	deskHovered := ui.Use[bool](c)
+	deskHovered := ui.UseState(c, false)
 	renderArea := func(c *ui.Ctx, area ui.Node) {
 		area.Absolute().Pos(0, 0).Size(ui.Px(w), ui.Px(h)).Bg(semantic.Surface.Background)
 		frame := s.leanDesk(c, area, semantic, scene.Desk, rest, viewCh, w, h, scene.Upright, flying)
@@ -161,9 +179,9 @@ func (s *State) deskView(c *ui.Ctx, semantic theme.Theme, layout theme.Layout, s
 		} else {
 			s.desk.pointed = false
 			if !on && settled {
-				area.OnHover(s.hoverSetter(deskHovered))
-			} else {
-				*deskHovered = false
+				area.OnHover(deskHovered.Set)
+			} else if deskHovered.Peek() {
+				deskHovered.Set(false)
 			}
 		}
 		area.Body(func() {
@@ -194,27 +212,74 @@ func (s *State) deskView(c *ui.Ctx, semantic theme.Theme, layout theme.Layout, s
 				}
 			}
 			deskAnimate := animate && settled
+			deskMemoGen := ui.Use[uint64](c)
+			var libRev uint64
+			if s.Library != nil {
+				libRev = s.Library.Revision()
+			}
+			dk := deskContentMemoKey{
+				deskRev:      deskRev,
+				libRev:       libRev,
+				openCount:    len(s.Open),
+				activePage:   s.ActivePage,
+				activeColumn: s.ActiveColumn,
+				stats:        s.Statistics,
+				w:            w,
+				h:            h,
+				semantic:     semantic,
+				fontSize:     s.Settings.UIFontSize,
+				prose:        s.Settings.Prose(),
+				animate:      deskAnimate,
+				a11y:         c.Env().AccessibilityOn,
+				focused:      c.Env().Focused,
+				active:       c.Env().Active,
+			}
+			// While active on the desk or in flight, always build live; while
+			// parked disabled in the side lane on the field, memoize the frozen desk.
+			if on || flying || (s.desk.bring != "" && s.columnIndex(s.desk.bring) >= 0) || s.desk.switcher.open || s.desk.scrub.hovered {
+				*deskMemoGen++
+				dk.liveGen = *deskMemoGen
+			}
 			content.Body(func() {
-				held := ui.Col(c).H(ui.Flex(1)).MinH(ui.Px(0)).W(ui.Pct(1))
-				held.Body(func() {
-					// All of it, on the desk or resting in its block, so it never
-					// changes its layout on the way between. Its columns take their
-					// places at once while leaning, the desk's own motion the only
-					// one, so a sheet opened alongside from the field comes up
-					// already in its place.
-					s.deskStrip(c, semantic, on && settled, deskAnimate && on)
-					s.deskFoot(c, semantic, gutter, deskAnimate)
-					s.statistics(c, semantic, layout, gutter, deskAnimate)
-					s.deskEmpty(c, semantic, *deskHovered, w, h, k, deskAnimate)
+				ui.Memo(c, dk, func(c *ui.Ctx, _ deskContentMemoKey) {
+					held := ui.Col(c).H(ui.Flex(1)).MinH(ui.Px(0)).W(ui.Pct(1))
+					held.Body(func() {
+						// All of it, on the desk or resting in its block, so it never
+						// changes its layout on the way between. Its columns take their
+						// places at once while leaning, the desk's own motion the only
+						// one, so a sheet opened alongside from the field comes up
+						// already in its place.
+						s.deskStrip(c, semantic, on && settled, deskAnimate && on)
+						s.deskFoot(c, semantic, gutter, deskAnimate)
+						s.statistics(c, semantic, layout, gutter, deskAnimate)
+						ui.Key(c, "desk-empty", func() {
+							ui.Scope(c, func(c *ui.Ctx) {
+								s.deskEmpty(c, semantic, deskHovered.Get(c), w, h, k, deskAnimate)
+							})
+						})
+					})
 				})
 			})
 			if !on {
 				s.deskDrops(c, semantic, area, scene.Desk.Scale, animate)
 				if len(s.Open) > 0 {
 					ui.Key(c, "desk-ctx", func() {
-						components.AttachContextMenu(c, semantic, locales.GoToDesk(), s.openSheetsMenu, func(c *ui.Ctx, h ui.Node) {
-							h.Absolute().Fill()
-						}, passiveContextMenuOpts())
+						ctxRef := ui.Use[ui.Ref](c)
+						rtl := c != nil && c.EffectiveDir() == ui.DirRTL
+						h := ui.Box(c).Ref(ctxRef).Absolute().Fill().
+							Access(ui.Access{
+								Role:    input.RoleGroup,
+								Label:   locales.GoToDesk(),
+								Actions: input.ActionShowMenu,
+								OnAction: func(kind input.AccessActionKind, _ input.AccessActionEvent) bool {
+									if kind == input.AccessShowMenu {
+										s.openContextMenuAtEdge(ctxRef, rtl, locales.GoToDesk(), s.openSheetsMenu)
+										return true
+									}
+									return false
+								},
+							})
+						s.bindContextMenu(c, h, locales.GoToDesk(), s.openSheetsMenu)
 					})
 				}
 			}
@@ -346,14 +411,17 @@ func (s *State) deskStrip(c *ui.Ctx, semantic theme.Theme, interactive, animate 
 	})
 	s.magnet(c, k, animate)
 	columns := s.deskColumns()
-	shown, settled := s.columnWidth(c, strip, columns, float32(viewport.W), k, animate)
+	widthCh, settled := s.columnWidth(c, strip, columns, float32(viewport.W), k, animate)
+	if widthCh.Active(c) {
+		ui.OnSettle(c, widthCh, func() { s.markDeskDirty() })
+	}
 	strip.Body(func() {
 		// The flow is at least as wide as the desk, its lines between the
 		// columns and the room after them its own (room). A column folding
 		// away takes no room, so as one closes the flow keeps its room a
 		// while, easing back with it, rather than the strip being cut back
 		// under it at once (Settled).
-		natural := float32(len(columns)) * (shown + columnGap)
+		natural := float32(len(columns)) * (settled + columnGap)
 		flow := ui.Row(c).H(ui.Pct(1)).MinW(ui.Px(float32(viewport.W))).Align(ui.AlignStart, ui.AlignStretch)
 		// The columns' places are counted from where the first stands.
 		origin := s.desk.flowOrigin
@@ -371,12 +439,21 @@ func (s *State) deskStrip(c *ui.Ctx, semantic theme.Theme, interactive, animate 
 		for _, page := range s.Open {
 			s.desk.pages[page.Column] = page
 		}
+		s.desk.spans = s.desk.spans[:0]
+		for _, col := range columns {
+			if b, ok := s.desk.colBounds[col.key()]; ok && b.W > 0 {
+				s.desk.spans = append(s.desk.spans, stageSpan{X: float32(b.X) - origin, W: float32(b.W)})
+			}
+		}
 		flow.Body(func() {
-			s.desk.spans = s.desk.spans[:0]
 			s.desk.holding = ""
 			for i, col := range columns {
+				col := col
+				page := s.desk.pages[col.column]
 				ui.Key(c, col.key(), func() {
-					s.openColumn(c, semantic, s.desk.pages[col.column], shown, settled, origin, interactive, animate)
+					ui.Scope(c, func(c *ui.Ctx) {
+						s.openColumn(c, semantic, page, widthCh, settled, origin, interactive, animate)
+					})
 					s.room(c, semantic, "room-"+col.key(), i+1, i == len(columns)-1)
 				})
 			}
@@ -491,30 +568,36 @@ func (s *State) magnet(c *ui.Ctx, k float32, animate bool) {
 // across where they meet, on el, while its sheet is set at once at the
 // width it comes to (settled): its text is set again once, not on every
 // frame of the way, and the column clips it as it opens out or closes up.
-func (s *State) columnWidth(c *ui.Ctx, el ui.Node, columns []deskColumn, inner, k float32, animate bool) (shown, settled float32) {
+func (s *State) columnWidth(c *ui.Ctx, el ui.Node, columns []deskColumn, inner, k float32, animate bool) (widthCh ui.Channel, settled float32) {
 	page := s.Settings.Prose().Column() + 2*sheetPad*k
 	n := float32(stagePerWindow(len(columns), inner, page, columnGap))
 	settled = stageColumnWidth(inner, n, columnGap)
-	// Not moving, it still keeps the count, so it goes on from there.
-	n = components.SpringChannelSpec(c, handleKey(el, "columns-per-window"), n, components.Glide(components.MotionPanel), animate).Observe(c)
-	return stageColumnWidth(inner, n, columnGap), settled
+	// Spring the column width on an L1 channel so deskStrip never runs L2
+	// rebuilds during column-count transitions (zero l2_anim_heavy_scope).
+	widthCh = components.SpringChannelSpec(c, handleKey(el, "columns-per-window"), settled, components.Glide(components.MotionPanel), animate)
+	return widthCh, settled
 }
 
-// column is one of the strip's columns, w wide on the way to settled and
+// column is one of the strip's columns, widthCh wide on the way to settled and
 // as tall as the strip, whether it is in front (desk_front.go), and where
 // across the window it shows, as the strip stands now, as laid out the
 // frame before; its place is counted for the magnet and the scrubber, and
 // it is brought into view where asked (bringInView). origin is where the
 // strip's columns start in the window.
-func (s *State) column(c *ui.Ctx, of deskColumn, w, settled, origin float32, interactive, animate bool) (ui.Node, *ui.Ref, bool, bool, geom.RectF) {
+func (s *State) column(c *ui.Ctx, of deskColumn, widthCh ui.Channel, settled, origin float32, interactive, animate bool) (ui.Node, *ui.Ref, bool, bool, geom.RectF) {
 	key := of.key()
-	colHovered := ui.Use[bool](c)
+	colHoveredSt := ui.UseState(c, false)
+	colHovered := colHoveredSt.Get(c)
 	colRef := ui.Use[ui.Ref](c)
-	col := ui.Col(c).Ref(colRef).W(ui.Px(w)).Shrink(0).H(ui.Pct(1))
+	col := ui.Col(c).Ref(colRef).W(ui.Px(settled)).Shrink(0).H(ui.Pct(1))
+	if widthCh.Active(c) || abs32(widthCh.Value()-settled) > 0.25 {
+		col.Bind().Width(widthCh)
+	}
 	if interactive {
-		col = col.OnHover(s.hoverSetter(colHovered))
-	} else {
-		*colHovered = false
+		col = col.OnHover(colHoveredSt.Set)
+	} else if colHovered {
+		colHovered = false
+		colHoveredSt.Set(false)
 	}
 	colSpring := ui.SpringSpec{Instant: true}
 	if animate {
@@ -533,7 +616,6 @@ func (s *State) column(c *ui.Ctx, of deskColumn, w, settled, origin float32, int
 	var shown geom.RectF
 	if b, ok := s.desk.colBounds[key]; ok && b.W > 0 {
 		sp := stageSpan{X: float32(b.X) - origin, W: float32(b.W)}
-		s.desk.spans = append(s.desk.spans, sp)
 		// The strip goes on between frames, and stretches past its ends.
 		shown = geom.RectF{X: s.desk.viewport.X + float64(sp.X-s.stripX()), W: b.W}
 	}
@@ -555,7 +637,7 @@ func (s *State) column(c *ui.Ctx, of deskColumn, w, settled, origin float32, int
 			c.RequestFrame()
 		}
 	}
-	return col, colRef, *colHovered, s.inFront(c, colRef, *colHovered, of), shown
+	return col, colRef, colHovered, s.inFront(c, colRef, colHovered, of), shown
 }
 
 // bringTo is where the strip goes to bring the column at index into view,

@@ -686,8 +686,12 @@ func (s *State) ribbon(c *ui.Ctx, semantic theme.Theme, key string, p ribbonPlac
 		_ = withMenu
 		b := outer.Bind().
 			TranslateY(ps.Progress.Remap(c, 0, 1, shift, 0)).
-			Scale(ps.Progress.Remap(c, 0, 1, 0.93, 1)).
-			Opacity(ps.Progress.Mul(c, l.shown*s.field.offered))
+			Scale(ps.Progress.Remap(c, 0, 1, 0.93, 1))
+		if s.field.swapT >= 0 && s.field.shiftActive && s.field.now.depth == stageSwap {
+			b.Opacity(s.field.swapOfferedCh.Mul(c, l.shown))
+		} else {
+			b.Opacity(ps.Progress.Mul(c, l.shown*s.field.offered))
+		}
 		if dx != 0 && visible {
 			b.TranslateX(ps.Progress.Remap(c, 0, 1, dx, 0))
 		}
@@ -787,17 +791,13 @@ func (s *State) ribbon(c *ui.Ctx, semantic theme.Theme, key string, p ribbonPlac
 		ui.Presence(c, visible, ribbonPresenceSpec(animate), func(c *ui.Ctx, ps ui.PresenceState) {
 			mounted = true
 			hasCondMenu := p.kind == ribbonCondition && !(s.InSettings() && (conditionKey(p.text) == "settings" || conditionKey(p.text) == "in"))
+			box := ui.Box(c)
 			if hasCondMenu {
-				ui.Key(c, "menu", func() {
-					components.AttachContextMenu(c, semantic, l.label, s.ribbonMenu(p.text), func(c *ui.Ctx, h ui.Node) {
-						drawRibbon(c, h, true, ps)
-					}, passiveContextMenuOpts())
+				s.bindContextMenu(c, box, l.label, func(m *components.Menu) {
+					s.ribbonMenu(p.text)(m)
 				})
-				return
 			}
-			ui.Key(c, "plain", func() {
-				drawRibbon(c, ui.Box(c), false, ps)
-			})
+			drawRibbon(c, box, hasCondMenu, ps)
 		})
 	})
 	return mounted

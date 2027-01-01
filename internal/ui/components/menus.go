@@ -309,6 +309,70 @@ func AttachContextMenu(c *ui.Ctx, semantic theme.Theme, label string, build func
 	})
 }
 
+// PopupContextMenu renders a single controlled context menu overlay anchored
+// at window DIP coordinates (x, y) without wrapping a target node. Callers
+// can hoist one PopupContextMenu per container and open it from any child
+// target's secondary click or Shift+F10/KeyContextMenu handler.
+func PopupContextMenu(c *ui.Ctx, semantic theme.Theme, open *ui.State[bool], label string, x, y float32, target *ui.Ref, build func(*Menu)) {
+	cfg := menuStyleKey.Get(c)
+	scale := UIFontSize(c)
+	slot := ui.Use[menuSlot](c)
+	ui.Scope(c, func(c *ui.Ctx) {
+		slot.rev.Get(c)
+		var onNativeOpen func(px, py float32) bool
+		if cfg.presentation == SystemMenus && c != nil && build != nil {
+			onNativeOpen = func(px, py float32) bool {
+				var m Menu
+				build(&m)
+				if len(m.items) == 0 {
+					return true
+				}
+				return showNativeMenu(c, &m, &slot.rev, float64(px), float64(py))
+			}
+		}
+		closeMenu := func() {
+			if open != nil {
+				open.Set(false)
+			}
+		}
+		controls := theme.DefaultControls.Scaled(scale)
+		inset := theme.Space04.DIPs(scale) + 1
+		animate := !ReducedMotion(c) && MotionEnabled(c, true)
+		overlay.PopupContextMenu(c, overlay.PopupContextMenuOpts{
+			ContextMenuOpts: overlay.ContextMenuOpts{
+				Open:         open,
+				NonFocusable: true,
+				Label:        label,
+				ZOrder:       240,
+				ItemsFunc: func() []overlay.MenuItem {
+					if build == nil {
+						return nil
+					}
+					var m Menu
+					build(&m)
+					return m.overlayItems(&slot.rev)
+				},
+				OnNativeOpen:     onNativeOpen,
+				Transition:       PopoverTransition(scale, animate),
+				Flyout:           true,
+				FlyoutMaterial:   true,
+				FlyoutRadius:     controls.PanelRadius,
+				FlyoutFadeIn:     true,
+				FlyoutSubmenuPad: inset + Rim,
+				RenderContainer: func(c *ui.Ctx, h ui.Node, st overlay.OverlayState) {
+					renderIncipitMenuContainer(c, h, st, semantic, scale)
+				},
+			},
+			X:      x,
+			Y:      y,
+			Target: target,
+			RenderItem: func(c *ui.Ctx, h ui.Node, it overlay.MenuItem, st overlay.MenuRenderItemState) {
+				renderIncipitMenuItem(c, h, it, st, semantic, scale, closeMenu)
+			},
+		})
+	})
+}
+
 // RenderEditContextMenu returns an edit.TextInputOpts.RenderContextMenu callback
 // that presents Cut, Copy, Paste, and Select All with Incipit's localized labels,
 // active theme, and menu presentation (native popup under SystemMenus, raised

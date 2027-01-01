@@ -212,11 +212,13 @@ func (s *State) trayCard(c *ui.Ctx, semantic theme.Theme, sh SheetItem, width fl
 		})
 	}
 	ui.Key(c, sh.ID, func() {
-		components.AttachContextMenu(c, semantic, sheetTitle(sh), func(m *components.Menu) {
+		btn := ui.Box(c)
+		s.bindContextMenu(c, btn, sheetTitle(sh), func(m *components.Menu) {
 			s.sheetMenu(sh.ID, sh.Pinned, false)(m)
 			m.Separator()
 			components.MenuItem(m.Item(locales.PutBack(), func() { s.outOfTray([]string{sh.ID}) }), components.IconUndo)
-		}, renderCard, passiveContextMenuOpts())
+		})
+		renderCard(c, btn)
 	})
 }
 

@@ -143,6 +143,7 @@ type State struct {
 	// looks at the desk, and view how far it has gone there (scene.go).
 	field       fieldState
 	lane        laneState
+	ctxMenu     shellContextMenu
 	onDesk      bool
 	view        float32
 	textFocused bool

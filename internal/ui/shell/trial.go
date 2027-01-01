@@ -72,6 +72,7 @@ func (t *Trial) View(c *ui.Ctx, semantic theme.Theme, settings theme.Settings, w
 	frame.Body(func() {
 		box := ui.Col(c).Size(ui.Px(sh.size.W-2*rim), ui.Px(sh.size.H-2*rim)).Shrink(0).PadAll(m.pad - rim)
 		b.view(s, c, semantic, box, fr, sh, true, m, animate)
+		s.viewContextMenu(c, semantic)
 	})
 	return frame
 }

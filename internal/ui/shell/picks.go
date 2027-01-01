@@ -254,8 +254,10 @@ func (s *State) pickRow(id string, mods input.Modifiers) bool {
 	switch {
 	case mods&primaryMod() != 0:
 		s.pickToggle(id)
+		s.markDirty()
 	case mods&input.ModShift != 0:
 		s.pickTo(id)
+		s.markDirty()
 	default:
 		s.field.picked, s.field.anchor = nil, id
 		return false

@@ -145,11 +145,11 @@ func (s *State) blockHead(c *ui.Ctx, semantic theme.Theme, b block, fr stageFram
 		}
 		if g != nil {
 			id := "group:" + g.ID
-			components.AttachContextMenu(c, semantic, b.name(), s.rowMenu(id, s.groupMenu(semantic, *g, b.trashed)), func(c *ui.Ctx, wrap ui.Node) {
-				wrap.W(ui.Flex(1)).MinW(ui.Px(0)).H(ui.Pct(1)).Body(func() {
-					buildHead(c, ui.Row(c))
-				})
-			}, passiveContextMenuOpts())
+			gVal := *g
+			headRow := s.bindContextMenu(c, ui.Row(c).W(ui.Flex(1)).MinW(ui.Px(0)), b.name(), func(m *components.Menu) {
+				s.rowMenu(id, s.groupMenu(semantic, gVal, b.trashed))(m)
+			})
+			buildHead(c, headRow)
 		} else {
 			buildHead(c, ui.Row(c).W(ui.Flex(1)).MinW(ui.Px(0)))
 		}
@@ -243,54 +243,55 @@ func (s *State) rowFill(c *ui.Ctx, semantic theme.Theme, el ui.Node, id string, 
 func (s *State) groupRow(c *ui.Ctx, semantic theme.Theme, g GroupItem, fr stageFrame, m blockMetrics, animate bool) {
 	id := "group:" + g.ID
 	ui.Key(c, id, func() {
-		components.AttachContextMenu(c, semantic, g.Title(), s.rowMenu(id, s.groupMenu(semantic, g, false)), func(c *ui.Ctx, wrap ui.Node) {
-			rowWrap := wrap.W(ui.Pct(1)).H(ui.Px(m.groupRow))
-			if animate {
-				rowWrap = rowWrap.Animate(ui.Anim{Key: components.FLIPKey("group-" + g.ID), Props: ui.AnimPos, Spring: listSpring(animate)})
-			}
-			rowWrap.Body(func() {
-				btn := ui.Row(c).Fill().PadXY(rowPad(m.scale), 0).
-					Gap(8*m.k).Align(ui.AlignStart, ui.AlignCenter).Radius(theme.DefaultControls.Scaled(m.scale).Radius).
-					PreserveFocus().
-					Access(ui.Access{Role: input.RoleButton, Label: g.Title(), Actions: input.ActionPress})
-				if s.field.renaming != g.ID {
-					btn = btn.Cursor(input.CursorPointer).OnClick(func(ev *ui.InputEvent) {
-						if !s.pickRow(id, ev.Mods) {
-							s.into(g, fr.Rect)
-						}
-					})
-				}
-				s.rowFill(c, semantic, btn, id, animate)
-				// What is dropped on the row is filed in its group, not in the block's,
-				// and held there it goes into it.
-				over := s.dropOn(c, semantic, btn, filing(g), animate, func(dropped shellDrag) {
-					s.fileInto(g, dropped)
-				})
-				s.springLoad(c, id, g, over, fr.Rect)
-				if !g.Inbox && s.field.renaming != g.ID {
-					s.dragFrom(c, btn, groupDrag{id: g.ID})
-				}
-				ink := groupInk(semantic, g, semantic.Icon.Muted)
-				btn.Body(func() {
-					components.Icon(c, groupIcon(g).SVG(), 14*m.k, ink).Shrink(0)
-					if s.field.renaming == g.ID {
-						s.renameInputStyled(c, semantic, g, theme.TextSmall.Size(s.Settings.UIFontSize), semantic.Text.Default)
-						return
-					}
-					components.BaselineRow(c).W(ui.Flex(1)).MinW(ui.Px(0)).Gap(8 * m.k).Body(func() {
-						components.Label(c, g.Title(), theme.TextSmall, semantic.Text.Default).W(ui.Flex(1)).MinW(ui.Px(0)).MaxLines(1)
-						components.TabularLabel(c, thousands(g.Count), theme.TextXSmall, semantic.Text.Muted).MaxLines(1).Shrink(0)
-					})
-					taskRing(c, semantic, g.Tasks, m)
-					if g.Listed {
-						listBadge(c, semantic, m)
-					}
-					if g.Pinned {
-						pinBadge(c, semantic, m)
-					}
-				})
+		rowWrap := ui.Box(c).W(ui.Pct(1)).H(ui.Px(m.groupRow))
+		if animate {
+			rowWrap = rowWrap.Animate(ui.Anim{Key: components.FLIPKey("group-" + g.ID), Props: ui.AnimPos, Spring: listSpring(animate)})
+		}
+		rowWrap.Body(func() {
+			btn := ui.Row(c).Fill().PadXY(rowPad(m.scale), 0).
+				Gap(8*m.k).Align(ui.AlignStart, ui.AlignCenter).Radius(theme.DefaultControls.Scaled(m.scale).Radius).
+				PreserveFocus().
+				Access(ui.Access{Role: input.RoleButton, Label: g.Title(), Actions: input.ActionPress})
+			s.bindContextMenu(c, btn, g.Title(), func(m *components.Menu) {
+				s.rowMenu(id, s.groupMenu(semantic, g, false))(m)
 			})
-		}, passiveContextMenuOpts())
+			if s.field.renaming != g.ID {
+				btn = btn.Cursor(input.CursorPointer).OnClick(func(ev *ui.InputEvent) {
+					if !s.pickRow(id, ev.Mods) {
+						s.into(g, fr.Rect)
+					}
+				})
+			}
+			s.rowFill(c, semantic, btn, id, animate)
+			// What is dropped on the row is filed in its group, not in the block's,
+			// and held there it goes into it.
+			over := s.dropOn(c, semantic, btn, filing(g), animate, func(dropped shellDrag) {
+				s.fileInto(g, dropped)
+			})
+			s.springLoad(c, id, g, over, fr.Rect)
+			if !g.Inbox && s.field.renaming != g.ID {
+				s.dragFrom(c, btn, groupDrag{id: g.ID})
+			}
+			ink := groupInk(semantic, g, semantic.Icon.Muted)
+			btn.Body(func() {
+				components.Icon(c, groupIcon(g).SVG(), 14*m.k, ink).Shrink(0)
+				if s.field.renaming == g.ID {
+					s.renameInputStyled(c, semantic, g, theme.TextSmall.Size(s.Settings.UIFontSize), semantic.Text.Default)
+					return
+				}
+				components.BaselineRow(c).W(ui.Flex(1)).MinW(ui.Px(0)).Gap(8 * m.k).Body(func() {
+					components.Label(c, g.Title(), theme.TextSmall, semantic.Text.Default).W(ui.Flex(1)).MinW(ui.Px(0)).MaxLines(1)
+					components.TabularLabel(c, thousands(g.Count), theme.TextXSmall, semantic.Text.Muted).MaxLines(1).Shrink(0)
+				})
+				taskRing(c, semantic, g.Tasks, m)
+				if g.Listed {
+					listBadge(c, semantic, m)
+				}
+				if g.Pinned {
+					pinBadge(c, semantic, m)
+				}
+			})
+		})
 	})
 }
 
@@ -307,120 +308,121 @@ func (s *State) entryRow(c *ui.Ctx, semantic theme.Theme, e entry, trashed bool,
 		accStates |= input.AccessSelected
 	}
 	ui.Key(c, id, func() {
-		components.AttachContextMenu(c, semantic, sheetTitle(sh), s.rowMenu(id, s.sheetMenu(sh.ID, sh.Pinned, trashed)), func(c *ui.Ctx, wrap ui.Node) {
-			entryWrap := wrap.W(ui.Pct(1)).H(ui.Px(h)).Shrink(0).Align(ui.AlignStart, ui.AlignStart)
-			if animate {
-				entryWrap = entryWrap.Animate(ui.Anim{Key: components.FLIPKey("entry-" + sh.ID), Props: ui.AnimPos, Spring: listSpring(animate)})
+		entryWrap := ui.Box(c).W(ui.Pct(1)).H(ui.Px(h)).Shrink(0).Align(ui.AlignStart, ui.AlignStart)
+		if animate {
+			entryWrap = entryWrap.Animate(ui.Anim{Key: components.FLIPKey("entry-" + sh.ID), Props: ui.AnimPos, Spring: listSpring(animate)})
+		}
+		entryWrap.Body(func() {
+			btn := ui.Row(c).W(ui.Pct(1)).H(ui.Px(h)).Shrink(0).PadAll(pad).
+				Align(ui.AlignStart, ui.AlignStart).Radius(theme.DefaultControls.Scaled(m.scale).Radius).
+				PreserveFocus().Cursor(input.CursorPointer).
+				Access(ui.Access{
+					Role:    input.RoleButton,
+					Label:   sheetTitle(sh),
+					States:  accStates,
+					Actions: input.ActionPress,
+				})
+			s.bindContextMenu(c, btn, sheetTitle(sh), func(m *components.Menu) {
+				s.rowMenu(id, s.sheetMenu(sh.ID, sh.Pinned, trashed))(m)
+			})
+			s.rowFill(c, semantic, btn, id, animate)
+			// Dragged, a sheet that is a card of its own goes as the card, on the
+			// card's ground, what it leaves standing dimmed in its place; a row of
+			// a group's card is a chip of its title alone.
+			dragged := !trashed && s.dragFrom(c, btn, sheetDrag{id: sh.ID})
+			// Selected with the one dragged, it goes too, and dims as it does.
+			if d, ok := s.field.drag.(sheetDrag); ok && !dragged && d.id != sh.ID && slices.Contains(s.carried(d), sh.ID) {
+				btn = btn.Opacity(0.4)
 			}
-			entryWrap.Body(func() {
-				btn := ui.Row(c).W(ui.Pct(1)).H(ui.Px(h)).Shrink(0).PadAll(pad).
-					Align(ui.AlignStart, ui.AlignStart).Radius(theme.DefaultControls.Scaled(m.scale).Radius).
-					PreserveFocus().Cursor(input.CursorPointer).
-					Access(ui.Access{
-						Role:    input.RoleButton,
-						Label:   sheetTitle(sh),
-						States:  accStates,
-						Actions: input.ActionPress,
-					})
-				s.rowFill(c, semantic, btn, id, animate)
-				// Dragged, a sheet that is a card of its own goes as the card, on the
-				// card's ground, what it leaves standing dimmed in its place; a row of
-				// a group's card is a chip of its title alone.
-				dragged := !trashed && s.dragFrom(c, btn, sheetDrag{id: sh.ID})
-				// Selected with the one dragged, it goes too, and dims as it does.
-				if d, ok := s.field.drag.(sheetDrag); ok && !dragged && d.id != sh.ID && slices.Contains(s.carried(d), sh.ID) {
-					btn = btn.Opacity(0.4)
-				}
-				switch {
-				case dragged && single:
-					btn = btn.Bg(semantic.Surface.Page).Border(ui.Border{Width: 1, Color: semantic.Border.Variant}).Radius(12 * m.k)
-				case dragged:
-					// Its title line tall, the rest of its place kept below it, so
-					// nothing around it moves.
-					chip := components.Around(theme.TextSmall.LineHeight(m.scale), pad)
-					btn = btn.H(ui.Px(chip)).Bg(semantic.Surface.Elevated).Border(ui.Border{Width: components.Rim, Color: semantic.Border.Default})
-				}
-				if !confirming {
-					btn = btn.OnClick(func(ev *ui.InputEvent) {
-						if !s.pickRow(id, ev.Mods) {
-							s.activate(id, ev.Mods&input.ModAlt != 0)
-						}
-					}).OnKeyDown(func(ev *ui.InputEvent) {
-						if ev.Key == input.KeyEnter && (ev.Mods&shortcutModMask) == 0 {
-							s.activate(id, false)
-							ev.StopPropagation()
-						}
-					})
-				}
-				lines := 2
-				if single {
-					lines = 4
-				}
-				title := semantic.Text.Default
-				if front || s.isPicked(id) {
-					title = semantic.Text.Heading
-				}
-				btn.Body(func() {
-					if dragged {
-						dragCount(c, semantic, len(s.carried(sheetDrag{id: sh.ID})), m)
+			switch {
+			case dragged && single:
+				btn = btn.Bg(semantic.Surface.Page).Border(ui.Border{Width: 1, Color: semantic.Border.Variant}).Radius(12 * m.k)
+			case dragged:
+				// Its title line tall, the rest of its place kept below it, so
+				// nothing around it moves.
+				chip := components.Around(theme.TextSmall.LineHeight(m.scale), pad)
+				btn = btn.H(ui.Px(chip)).Bg(semantic.Surface.Elevated).Border(ui.Border{Width: components.Rim, Color: semantic.Border.Default})
+			}
+			if !confirming {
+				btn = btn.OnClick(func(ev *ui.InputEvent) {
+					if !s.pickRow(id, ev.Mods) {
+						s.activate(id, ev.Mods&input.ModAlt != 0)
 					}
-					at := s.deskPlace(sh.ID)
-					if at > 0 {
-						openMark(c, semantic, h, m)
+				}).OnKeyDown(func(ev *ui.InputEvent) {
+					if ev.Key == input.KeyEnter && (ev.Mods&shortcutModMask) == 0 {
+						s.activate(id, false)
+						ev.StopPropagation()
 					}
-					if at > 0 || sh.Pinned || sh.Tasks.All() > 0 {
-						ui.Row(c).Absolute().InsetRight(pad).InsetBottom(pad).Gap(4*m.k).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
-							taskRing(c, semantic, sh.Tasks, m)
-							if sh.Pinned {
-								pinBadge(c, semantic, m)
-							}
-							if at > 0 {
-								badge(c, semantic, "open-badge", locales.OpenOnDesk(fmt.Sprint(at)), theme.Halo,
-									components.IconDesk, fmt.Sprint(at), m)
+				})
+			}
+			lines := 2
+			if single {
+				lines = 4
+			}
+			title := semantic.Text.Default
+			if front || s.isPicked(id) {
+				title = semantic.Text.Heading
+			}
+			btn.Body(func() {
+				if dragged {
+					dragCount(c, semantic, len(s.carried(sheetDrag{id: sh.ID})), m)
+				}
+				at := s.deskPlace(sh.ID)
+				if at > 0 {
+					openMark(c, semantic, h, m)
+				}
+				if at > 0 || sh.Pinned || sh.Tasks.All() > 0 {
+					ui.Row(c).Absolute().InsetRight(pad).InsetBottom(pad).Gap(4*m.k).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
+						taskRing(c, semantic, sh.Tasks, m)
+						if sh.Pinned {
+							pinBadge(c, semantic, m)
+						}
+						if at > 0 {
+							badge(c, semantic, "open-badge", locales.OpenOnDesk(fmt.Sprint(at)), theme.Halo,
+								components.IconDesk, fmt.Sprint(at), m)
+						}
+					})
+				}
+				ui.Col(c).W(ui.Flex(1)).MinW(ui.Px(0)).Gap(gap).Body(func() {
+					if confirming {
+						ui.Row(c).W(ui.Pct(1)).Align(ui.AlignStart, ui.AlignCenter).Gap(pad).Body(func() {
+							components.CenteredLabel(c, sheetTitle(sh), theme.TextSmall, title).W(ui.Flex(1)).MinW(ui.Px(0))
+							s.confirmButton(c, semantic, deleteKey(id), "", locales.Delete(), animate, func() { s.Library.DeleteSheet(sh.ID) })
+						})
+					} else {
+						components.BaselineRow(c).W(ui.Pct(1)).Gap(pad).Body(func() {
+							components.Label(c, sheetTitle(sh), theme.TextSmall, title).W(ui.Flex(1)).MinW(ui.Px(0)).MaxLines(1)
+							if !sh.Updated.IsZero() {
+								components.TabularLabel(c, when(sh.Updated, s.frameNow(c)), theme.TextXSmall, semantic.Text.Muted).
+									MaxLines(1).Shrink(0)
 							}
 						})
 					}
-					ui.Col(c).W(ui.Flex(1)).MinW(ui.Px(0)).Gap(gap).Body(func() {
-						if confirming {
-							ui.Row(c).W(ui.Pct(1)).Align(ui.AlignStart, ui.AlignCenter).Gap(pad).Body(func() {
-								components.CenteredLabel(c, sheetTitle(sh), theme.TextSmall, title).W(ui.Flex(1)).MinW(ui.Px(0))
-								s.confirmButton(c, semantic, deleteKey(id), "", locales.Delete(), animate, func() { s.Library.DeleteSheet(sh.ID) })
-							})
-						} else {
-							components.BaselineRow(c).W(ui.Pct(1)).Gap(pad).Body(func() {
-								components.Label(c, sheetTitle(sh), theme.TextSmall, title).W(ui.Flex(1)).MinW(ui.Px(0)).MaxLines(1)
-								if !sh.Updated.IsZero() {
-									components.TabularLabel(c, when(sh.Updated, s.frameNow(c)), theme.TextXSmall, semantic.Text.Muted).
-										MaxLines(1).Shrink(0)
-								}
-							})
-						}
-						// A chip is its title alone; a card goes whole.
-						if dragged && !single {
-							return
-						}
-						if body := entryBody(e); body != "" || sh.Picture != "" {
-							ui.Row(c).W(ui.Pct(1)).Gap(pad).Align(ui.AlignStart, ui.AlignStart).Body(func() {
-								if body != "" {
-									components.Label(c, body, theme.TextXSmall, semantic.Text.Muted).W(ui.Flex(1)).MinW(ui.Px(0)).MaxLines(lines)
-								} else {
-									ui.Box(c).W(ui.Flex(1))
-								}
-								if sh.Picture != "" {
-									s.thumbnail(c, semantic, sh.Picture, thumbSide(m, lines), m)
-								}
-							})
-						}
-						s.rowTags(c, semantic, sh.Tags, m)
-						foot := words(sh.Words)
-						if e.in != "" {
-							foot = e.in + " · " + foot
-						}
-						components.TabularLabel(c, foot, theme.TextXSmall, semantic.Text.Muted.ScaleAlpha(0.7)).MaxLines(1)
-					})
+					// A chip is its title alone; a card goes whole.
+					if dragged && !single {
+						return
+					}
+					if body := entryBody(e); body != "" || sh.Picture != "" {
+						ui.Row(c).W(ui.Pct(1)).Gap(pad).Align(ui.AlignStart, ui.AlignStart).Body(func() {
+							if body != "" {
+								components.Label(c, body, theme.TextXSmall, semantic.Text.Muted).W(ui.Flex(1)).MinW(ui.Px(0)).MaxLines(lines)
+							} else {
+								ui.Box(c).W(ui.Flex(1))
+							}
+							if sh.Picture != "" {
+								s.thumbnail(c, semantic, sh.Picture, thumbSide(m, lines), m)
+							}
+						})
+					}
+					s.rowTags(c, semantic, sh.Tags, m)
+					foot := words(sh.Words)
+					if e.in != "" {
+						foot = e.in + " · " + foot
+					}
+					components.TabularLabel(c, foot, theme.TextXSmall, semantic.Text.Muted.ScaleAlpha(0.7)).MaxLines(1)
 				})
 			})
-		}, passiveContextMenuOpts())
+		})
 	})
 }
 

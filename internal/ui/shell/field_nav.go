@@ -31,6 +31,7 @@ func (s *State) fieldScroll(c *ui.Ctx, ev *ui.InputEvent) {
 		s.field.viewH, s.Settings.UIFontSize, *ev, now)
 	nextOver := s.field.axis.Overscroll()
 	if s.field.scroll != prevScroll || nextOver != prevOver || prevOver != 0 || s.field.axis.Moving() || ev.DX != 0 || ev.DY != 0 {
+		s.markDirty()
 		c.RequestFrame()
 	}
 	ev.StopPropagation()
@@ -83,6 +84,7 @@ func (s *State) goHome() {
 		s.field.next = next
 	}
 	s.homeward()
+	s.markDirty()
 }
 
 // choose moves the keys by by along the rows the field shows.
@@ -107,6 +109,7 @@ func (s *State) activate(id string, alongside bool) {
 	if s.Library == nil {
 		return
 	}
+	defer s.markDirty()
 	kind, key, _ := strings.Cut(id, ":")
 	switch kind {
 	case "suggest":

@@ -88,28 +88,33 @@ func (s *State) drawRail(c *ui.Ctx, semantic theme.Theme, spec railSpec, k float
 		bottom = top + held
 	}
 	ui.Key(c, spec.key, func() {
-		strip := ui.Box(c).Absolute().InsetLeft(0).InsetTop(top).H(ui.Px(bottom - top)).
-			Access(ui.Access{Role: input.RoleGroup, Label: locales.Contents()})
-		if spec.disabled {
-			spec.state.over = false
-		} else {
-			strip.Input(ui.Input{
-				OnPointerHover: func(entered bool, ev *ui.InputEvent) {
-					spec.state.over = entered
-					if entered && ev != nil {
-						spec.state.localY = ev.LocalY
-					}
-					s.markDirty()
-				},
-				OnPointerMove: func(ev *ui.InputEvent) {
-					if ev != nil {
-						spec.state.over = true
-						spec.state.localY = ev.LocalY
-						s.markDirty()
-					}
-				},
-			})
-		}
+		ui.Scope(c, func(c *ui.Ctx) {
+			railRev := ui.Use[ui.State[uint64]](c)
+			_ = railRev.Get(c)
+			strip := ui.Box(c).Absolute().InsetLeft(0).InsetTop(top).H(ui.Px(bottom - top)).
+				Access(ui.Access{Role: input.RoleGroup, Label: locales.Contents()})
+			if spec.disabled {
+				spec.state.over = false
+			} else {
+				strip.Input(ui.Input{
+					OnPointerHover: func(entered bool, ev *ui.InputEvent) {
+						spec.state.over = entered
+						if entered && ev != nil {
+							spec.state.localY = ev.LocalY
+						}
+						railRev.Touch()
+					},
+					OnPointerMove: func(ev *ui.InputEvent) {
+						if ev != nil {
+							if !spec.state.over || abs32(spec.state.localY-ev.LocalY) > 0.25 {
+								spec.state.over = true
+								spec.state.localY = ev.LocalY
+								railRev.Touch()
+							}
+						}
+					},
+				})
+			}
 		if spec.width > 0 {
 			strip.W(ui.Px(spec.width))
 		} else {
@@ -176,7 +181,7 @@ func (s *State) drawRail(c *ui.Ctx, semantic theme.Theme, spec railSpec, k float
 		})
 		if !spec.state.over {
 			if nearCh.Active(c) {
-				ui.OnSettle(c, nearCh, func() { s.markDirty() })
+				ui.OnSettle(c, nearCh, func() { railRev.Touch() })
 			} else if nearCh.Value() < 0.001 {
 				return
 			}
@@ -198,6 +203,7 @@ func (s *State) drawRail(c *ui.Ctx, semantic theme.Theme, spec railSpec, k float
 			Opacity(nearCh).
 			TranslateY(yCh.Add(c, -24*k).Clamp(c, spec.top, max(spec.top, spec.bottom-72*k))).
 			Body(func() { spec.cardBody(shown) })
+		})
 	})
 }
 

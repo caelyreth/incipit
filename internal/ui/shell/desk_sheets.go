@@ -25,10 +25,10 @@ const sheetPad = 16
 // measure in the width settled the column comes to and centered in the
 // column, so as the column opens out or closes up its text moves with it,
 // set once, and its head (sheetHead) over it.
-func (s *State) openColumn(c *ui.Ctx, semantic theme.Theme, page Page, w, settled, origin float32, interactive, animate bool) {
+func (s *State) openColumn(c *ui.Ctx, semantic theme.Theme, page Page, widthCh ui.Channel, settled, origin float32, interactive, animate bool) {
 	size := components.UIFontSize(c)
 	k := size / theme.DefaultUIFontSize
-	col, colRef, colHovered, front, shown := s.column(c, deskColumn{sheet: page.ID, column: page.Column}, w, settled, origin, interactive, animate)
+	col, colRef, colHovered, front, shown := s.column(c, deskColumn{sheet: page.ID, column: page.Column}, widthCh, settled, origin, interactive, animate)
 	col.Access(ui.Access{Role: input.RoleGroup, Label: page.Title}).Clip(ui.ClipRect).Bg(semantic.Surface.Page)
 	if s.deskColumnCulled(c, colRef, page.Column, shown) {
 		return

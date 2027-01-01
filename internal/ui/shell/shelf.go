@@ -80,9 +80,23 @@ type shelfState struct {
 	parentGen   uint64
 }
 
-// laneRadius is the radius of what stands at the field's edges, at the
-// reference type size, as the window shows it: the desk resting in its
-// lane, the tray and the kept box.
+type shelfMemoKey struct {
+	liveGen    uint64
+	libRev     uint64
+	count      int
+	listing    bool
+	right      bool
+	fixed      bool
+	most       float32
+	scale      float32
+	semantic   theme.Theme
+	renaming   string
+	query      string
+	heldCount  int
+	dragActive bool
+	animate    bool
+	a11y       bool
+}
 const laneRadius = 12
 
 // shelfView draws sh, keeping its state in st: list draws what it holds,
@@ -96,14 +110,42 @@ func (s *State) shelfView(c *ui.Ctx, semantic theme.Theme, sh shelf, st *shelfSt
 	}
 	reach := dropReach * k
 	zone, near := s.reachFor(c, sh.key+"-reach", sh.takes, sh.drop)
-	st.parentGen++
-	gen := st.parentGen
+	var libRev uint64
+	if s.Library != nil {
+		libRev = s.Library.Revision()
+	}
+	memoKey := shelfMemoKey{
+		libRev:     libRev,
+		count:      sh.count,
+		listing:    sh.listing,
+		right:      sh.right,
+		fixed:      sh.fixed,
+		most:       max(0, sh.most),
+		scale:      s.Settings.UIFontSize,
+		semantic:   semantic,
+		renaming:   s.field.renaming,
+		query:      s.FieldQuery(),
+		heldCount:  len(s.lane.held),
+		dragActive: s.field.drag != nil,
+		animate:    animate,
+		a11y:       c.Env().AccessibilityOn,
+	}
+	if len(s.field.keptRows) > 0 {
+		for _, r := range s.field.keptRows {
+			if r.leaving {
+				st.parentGen++
+				memoKey.liveGen = st.parentGen
+				break
+			}
+		}
+	}
 
 	renderBox := func(c *ui.Ctx, box ui.Node, heldHSt *ui.State[float32]) {
-		hovered := ui.Use[bool](c)
+		hoveredSt := ui.UseState(c, false)
+		hovered := hoveredSt.Get(c)
 		box.Absolute().W(ui.Px(paper + tail)).Clip(ui.ClipRect).
 			PreserveFocus().
-			OnHover(s.hoverSetter(hovered)).
+			OnHover(hoveredSt.Set).
 			Access(ui.Access{Role: input.RoleGroup, Label: sh.label})
 		if hidden {
 			box.PassThrough().Disabled(true).Opacity(0)
@@ -123,7 +165,7 @@ func (s *State) shelfView(c *ui.Ctx, semantic theme.Theme, sh shelf, st *shelfSt
 			s.dragFrom(c, box, sh.drag)
 		}
 		over := s.dragOn(c, box, sh.takes, sh.drop) || near
-		outTarget := s.shelfOut(c, st, sh, hidden, *hovered, over)
+		outTarget := s.shelfOut(c, st, sh, hidden, hovered, over)
 		litTarget := boolFloat(over)
 		outCh := springHandle(c, box, "out", outTarget, components.MotionPanel, animate)
 		litCh := springHandle(c, box, "lit", litTarget, components.MotionQuick, animate)
@@ -152,7 +194,7 @@ func (s *State) shelfView(c *ui.Ctx, semantic theme.Theme, sh shelf, st *shelfSt
 			ui.Box(c).Absolute().Pos(at, 0).Size(ui.Px(paper), ui.Pct(1)).Radius(radius).PassThrough().
 				Bg(ui.Mix(c, ground, semantic.Accent.Muted, litCh)).
 				Border(ui.Border{Width: 1, Color: ui.Mix(c, rim, semantic.Border.Focused, litCh)})
-			ui.Memo(c, gen, func(c *ui.Ctx, _ uint64) {
+			ui.Memo(c, memoKey, func(c *ui.Ctx, _ shelfMemoKey) {
 				listMaxH := max(0, most-padTop-padFoot)
 				content := ui.Col(c).Absolute().InsetLeft(padLeft).InsetRight(padRight).InsetBottom(padFoot).
 					MaxH(ui.Px(listMaxH)).Gap(6 * k).
@@ -201,17 +243,11 @@ func (s *State) shelfView(c *ui.Ctx, semantic theme.Theme, sh shelf, st *shelfSt
 	ui.Key(c, sh.key, func() {
 		ui.Scope(c, func(c *ui.Ctx) {
 			heldHSt := ui.UseState(c, st.heldH)
+			box := ui.Box(c)
 			if sh.menu != nil {
-				ui.Key(c, "menu", func() {
-					components.AttachContextMenu(c, semantic, sh.label, sh.menu, func(c *ui.Ctx, box ui.Node) {
-						renderBox(c, box, heldHSt)
-					}, passiveContextMenuOpts())
-				})
-			} else {
-				ui.Key(c, "plain", func() {
-					renderBox(c, ui.Box(c), heldHSt)
-				})
+				s.bindContextMenu(c, box, sh.label, sh.menu)
 			}
+			renderBox(c, box, heldHSt)
 			if zone.Key() != 0 {
 				zone.InsetTop(st.top+24*k-reach).Size(ui.Px(s.laneShown()+reach), ui.Px(st.height+2*reach)).
 					TranslateX(sh.offset)

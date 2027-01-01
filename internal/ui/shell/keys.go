@@ -25,10 +25,11 @@ type cardRowPlace struct {
 // cardPlace is where the card being drawn stands in the field, its scale,
 // and its box as laid out, before it is moved there.
 type cardPlace struct {
-	rect  stageRect
-	scale float32
-	box   geom.RectF
-	rows  []cardRowPlace
+	rect    stageRect
+	scale   float32
+	box     geom.RectF
+	rows    []cardRowPlace
+	memoGen uint64
 }
 
 func (s *State) syncRowPlace(card *cardPlace, id string, b geom.RectF) {

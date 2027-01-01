@@ -37,8 +37,9 @@ type SheetInfo struct {
 // infoState is the information shown, read once as it is asked for: what
 // it tells does not change under it.
 type infoState struct {
-	open  bool
-	sheet SheetInfo
+	open    bool
+	mounted bool
+	sheet   SheetInfo
 }
 
 // InfoSubject is the sheet whose information is asked for: the one in
@@ -67,7 +68,8 @@ func (s *State) ShowInfo(id string) {
 		return
 	}
 	if sheet, ok := s.Library.SheetInfo(id); ok {
-		s.info = infoState{open: true, sheet: sheet}
+		s.info = infoState{open: true, mounted: true, sheet: sheet}
+		s.markDirty()
 	}
 }
 
@@ -76,6 +78,7 @@ func (s *State) ShowInfo(id string) {
 func (s *State) ToggleInfo() {
 	if s.InfoShown() {
 		s.info.open = false
+		s.markDirty()
 		return
 	}
 	if id, ok := s.InfoSubject(); ok {
@@ -91,6 +94,15 @@ const (
 )
 
 func (s *State) infoView(c *ui.Ctx, semantic theme.Theme, animate bool) {
+	if !s.info.open && !s.info.mounted {
+		return
+	}
+	ui.Key(c, "info-dialog", func() {
+		s.renderInfoDialog(c, semantic, animate)
+	})
+}
+
+func (s *State) renderInfoDialog(c *ui.Ctx, semantic theme.Theme, animate bool) {
 	openSt := ui.Use[ui.State[bool]](c)
 	if openSt.Peek() != s.info.open {
 		openSt.Set(s.info.open)

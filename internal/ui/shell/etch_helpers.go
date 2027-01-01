@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"ekesti.dev/etch/gfx/geom"
-	"ekesti.dev/etch/gfx/svg"
 	"ekesti.dev/etch/gfx/text"
 	"ekesti.dev/etch/sys/input"
 	"ekesti.dev/etch/ui"
@@ -83,43 +82,34 @@ func matchesShortcut(ev *ui.InputEvent, mods input.Modifiers, key input.Key) boo
 	return ev != nil && ev.Key == key && (ev.Mods&shortcutModMask) == mods
 }
 
-func (s *State) hoverSetter(hovered *bool) func(bool) {
-	return func(e bool) {
-		if *hovered != e {
-			*hovered = e
-			s.markDirty()
-		}
+func handleKey(h ui.Node, name string) uint64 {
+	hash := uint64(h.Key()) ^ 0xcbf29ce484222325
+	for i := 0; i < len(name); i++ {
+		hash ^= uint64(name[i])
+		hash *= 0x100000001b3
 	}
-}
-
-type handleAnimKey struct {
-	node ui.NodeKey
-	name string
-}
-
-func handleKey(h ui.Node, name string) handleAnimKey {
-	return handleAnimKey{node: h.Key(), name: name}
+	return hash
 }
 
 func springHandle(c *ui.Ctx, h ui.Node, name string, target float32, d time.Duration, animate bool) ui.Channel {
 	if c == nil {
 		return ui.ConstChannel(target)
 	}
-	return components.SpringChannel(c, handleAnimKey{node: h.Key(), name: name}, target, d, animate)
+	return components.SpringChannel(c, handleKey(h, name), target, d, animate)
 }
 
 func springHandleSpec(c *ui.Ctx, h ui.Node, name string, target float32, spec ui.SpringSpec, animate bool) ui.Channel {
 	if c == nil {
 		return ui.ConstChannel(target)
 	}
-	return components.SpringChannelSpec(c, handleAnimKey{node: h.Key(), name: name}, target, spec, animate)
+	return components.SpringChannelSpec(c, handleKey(h, name), target, spec, animate)
 }
 
 func springHandleFrom(c *ui.Ctx, h ui.Node, name string, initial, target float32, d time.Duration, animate bool) ui.Channel {
 	if c == nil {
 		return ui.ConstChannel(target)
 	}
-	return components.SpringChannelFrom(c, handleAnimKey{node: h.Key(), name: name}, initial, target, d, animate)
+	return components.SpringChannelFrom(c, handleKey(h, name), initial, target, d, animate)
 }
 
 func hoverHandle(c *ui.Ctx, h ui.Node, hovered, animate bool) ui.Channel {
@@ -135,11 +125,6 @@ func hoverHandle(c *ui.Ctx, h ui.Node, hovered, animate bool) ui.Channel {
 		d = components.HoverIn
 	}
 	return springHandle(c, h, "hover", target, d, true)
-}
-
-func passiveContextMenuOpts() components.ContextMenuOpts {
-	f := false
-	return components.ContextMenuOpts{Focusable: &f}
 }
 
 func viewportSize(c *ui.Ctx) (w, h float32) {
@@ -163,27 +148,4 @@ func boolFloat(b bool) float32 {
 		return 1
 	}
 	return 0
-}
-
-func strokeRoundedRect(p components.VectorPainter, r geom.RectF, radius, width float32, color ui.Color) {
-	if r.W <= 0 || r.H <= 0 || width <= 0 {
-		return
-	}
-	inset := width / 2
-	x0, y0 := float32(r.X)+inset, float32(r.Y)+inset
-	x1, y1 := float32(r.X+r.W)-inset, float32(r.Y+r.H)-inset
-	rad := max(0, min(radius-inset, (x1-x0)/2, (y1-y0)/2))
-	q := rad * (1 - 0.5522848)
-	var pb svg.PathBuilder
-	pb.MoveTo(x0+rad, y0)
-	pb.LineTo(x1-rad, y0)
-	pb.CubicTo(x1-q, y0, x1, y0+q, x1, y0+rad)
-	pb.LineTo(x1, y1-rad)
-	pb.CubicTo(x1, y1-q, x1-q, y1, x1-rad, y1)
-	pb.LineTo(x0+rad, y1)
-	pb.CubicTo(x0+q, y1, x0, y1-q, x0, y1-rad)
-	pb.LineTo(x0, y0+rad)
-	pb.CubicTo(x0, y0+q, x0+q, y0, x0+rad, y0)
-	pb.Close()
-	p.StrokePath(svg.WrapPath(pb.Commands()), svg.StrokeStyle{Width: width}, color)
 }

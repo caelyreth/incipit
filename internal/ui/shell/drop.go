@@ -198,8 +198,8 @@ const dropReach = 16
 // while a drag of it goes on, so the target is found without aiming at
 // it; it is not built otherwise, and stands under the target, which keeps
 // its own hover. It reports whether a drag is over it.
-type dropSlotKey struct {
-	target ui.NodeKey
+func dropSlotKey(target ui.NodeKey) uint64 {
+	return uint64(target) ^ 0x3c6ef372fe94f82b
 }
 
 func (s *State) reachFor(c *ui.Ctx, key string, t takes, onDrop func(shellDrag)) (zone ui.Node, over bool) {
@@ -220,8 +220,11 @@ func (s *State) dragOn(c *ui.Ctx, target ui.Node, t takes, onDrop func(shellDrag
 	if c == nil || target.Key() == 0 {
 		return false
 	}
+	if _, active := c.ActiveDrag(); s.field.drag == nil && !active {
+		return false
+	}
 	var over *bool
-	ui.Key(c, dropSlotKey{target: target.Key()}, func() {
+	ui.Key(c, dropSlotKey(target.Key()), func() {
 		over = ui.Use[bool](c)
 	})
 	target.DropTarget(ui.DropTarget{

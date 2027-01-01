@@ -217,8 +217,8 @@ type fieldState struct {
 	listed bool
 	// swapFrom is where the field's origin stood as the views began to
 	// swap: what goes out stays there while the pill moves on.
-	swapFrom stagePoint
-	swapAt   time.Time
+	swapFrom      stagePoint
+	swapOfferedCh ui.Channel
 	// changeT is how far the change the field is making has gone, on its
 	// one clock, below 0 while it makes none; swapT is the same of a swap
 	// alone; changeFrom is how far it had gone when it was last turned
@@ -314,6 +314,7 @@ func (s *State) setWords(words string) {
 	s.field.words = words
 	s.field.edit = &words
 	s.field.takeNext = true
+	s.markDirty()
 }
 
 type fieldMode uint8
@@ -361,6 +362,7 @@ func (s *State) narrow(cond string, from stageRect) {
 	s.field.conditions, _ = put(s.field.conditions, c)
 	s.field.next = change{depth: stageDown, enter: from}
 	s.field.chosen = ""
+	s.markDirty()
 }
 
 // broaden takes the query's condition at i away, coming back up into the
@@ -381,6 +383,7 @@ func (s *State) broaden(i int) {
 			})
 			s.field.next = next
 			s.field.chosen = ""
+			s.markDirty()
 			return
 		case c.Key.Name == "in" && inSettings:
 			cat, _, _ := strings.Cut(c.Value, "/")
@@ -394,6 +397,7 @@ func (s *State) broaden(i int) {
 	s.field.conditions = slices.Delete(s.field.conditions, i, i+1)
 	s.field.next = next
 	s.field.chosen = ""
+	s.markDirty()
 }
 
 // into narrows the query to a group, or to what a smart folder finds.

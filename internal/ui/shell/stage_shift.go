@@ -111,6 +111,50 @@ type cardShiftTrack struct {
 	startRect, endRect   stageRect
 	startShown, endShown float32
 	fadeStart, fadeEnd   float32
+	moveStart, moveEnd   float32
+	fromSwap             bool
+}
+
+func stageSwapTracks(from, to []stageFrame, visTop, visBot float32) map[string]cardShiftTrack {
+	tracks := make(map[string]cardShiftTrack, len(from)+len(to))
+	for _, f := range from {
+		sink := f.Rect
+		sink.Y += 6
+		tracks[f.ID] = cardShiftTrack{
+			startRect:  f.Rect,
+			endRect:    sink,
+			startShown: f.Shown,
+			endShown:   0,
+			fadeStart:  0,
+			fadeEnd:    swapOut,
+			moveStart:  0,
+			moveEnd:    swapOut,
+			fromSwap:   true,
+		}
+	}
+	rank := 0
+	for _, f := range to {
+		r := 0
+		if f.Rect.Y+f.Rect.H >= visTop && f.Rect.Y <= visBot {
+			r = rank
+			rank++
+		}
+		start := swapIn + swapSpread*float32(min(r, swapStagger))/swapStagger
+		end := min(1, start+swapEach)
+		rise := f.Rect
+		rise.Y += 14
+		tracks[f.ID] = cardShiftTrack{
+			startRect:  rise,
+			endRect:    f.Rect,
+			startShown: 0,
+			endShown:   f.Shown,
+			fadeStart:  start,
+			fadeEnd:    end,
+			moveStart:  start,
+			moveEnd:    end,
+		}
+	}
+	return tracks
 }
 
 func stageShiftTracks(from, to []stageFrame, enter, exit stageRect, d stageDepth) map[string]cardShiftTrack {

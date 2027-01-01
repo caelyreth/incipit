@@ -913,12 +913,20 @@ func (a *AppState) View(c *ui.Ctx) {
 				}
 			})
 		root.Body(func() {
-			a.Shell.View(c)
+			ui.Key(c, "shell-scope", func() {
+				ui.Scope(c, func(c *ui.Ctx) {
+					a.Shell.View(c)
+				})
+			})
 			// The toasts stand above the foot, and over all else.
 			scale := a.Shell.Settings.UIFontSize / theme.DefaultUIFontSize
-			theme.Provide(c, a.Shell.Settings, semantic, func() {
-				components.Menus(c, semantic, a.Shell.Settings.DrawnMenus, func() {
-					a.Notices.View(c, semantic, animate, theme.DefaultLayout.Status*scale)
+			ui.Key(c, "notices-scope", func() {
+				ui.Scope(c, func(c *ui.Ctx) {
+					theme.Provide(c, a.Shell.Settings, semantic, func() {
+						components.Menus(c, semantic, a.Shell.Settings.DrawnMenus, func() {
+							a.Notices.View(c, semantic, animate, theme.DefaultLayout.Status*scale)
+						})
+					})
 				})
 			})
 		})

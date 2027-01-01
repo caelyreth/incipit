@@ -254,14 +254,68 @@ func (s *State) computeFieldStats(text string, cards []card) fieldStats {
 	}
 }
 
+type cardMemoKey struct {
+	liveGen    uint64
+	libRev     uint64
+	look       string
+	fr         stageFrame
+	at         stagePoint
+	size       stageSize
+	current    bool
+	activePage string
+	openCount  int
+	heldCount  int
+	semantic   theme.Theme
+	metrics    blockMetrics
+	animate    bool
+	focused    bool
+	active     bool
+	a11y       bool
+	fontSize   float32
+}
+
 // cardView draws cd shaped sh as fr says, the field's origin at at.
 func (s *State) cardView(c *ui.Ctx, semantic theme.Theme, fr stageFrame, cd card, sh shape, at stagePoint, current bool, m blockMetrics, animate bool) {
 	ui.Key(c, fr.ID, func() {
-		ui.Scope(c, func(c *ui.Ctx) {
-			scale := fr.Rect.W / max(fr.Size.W, 1)
-			place := ui.Use[cardPlace](c)
-			place.rect = fr.Rect
-			place.scale = scale
+		scale := fr.Rect.W / max(fr.Size.W, 1)
+		place := ui.Use[cardPlace](c)
+		place.rect = fr.Rect
+		place.scale = scale
+		var libRev uint64
+		if s.Library != nil {
+			libRev = s.Library.Revision()
+		}
+		canMemo := !s.field.shiftActive &&
+			!cd.kind.drawsLive(s) &&
+			s.field.chosen == "" &&
+			len(s.field.picked) == 0 &&
+			s.field.drag == nil &&
+			s.field.renaming == "" &&
+			s.armedKey == "" &&
+			len(s.field.arrivals) == 0
+		memoKey := cardMemoKey{
+			libRev:     libRev,
+			look:       cd.look,
+			fr:         fr,
+			at:         at,
+			size:       sh.size,
+			current:    current,
+			activePage: s.ActivePage,
+			openCount:  len(s.Open),
+			heldCount:  len(s.lane.held),
+			semantic:   semantic,
+			metrics:    m,
+			animate:    animate,
+			focused:    c.Env().Focused,
+			active:     c.Env().Active,
+			a11y:       c.Env().AccessibilityOn,
+			fontSize:   s.Settings.UIFontSize,
+		}
+		if !canMemo {
+			place.memoGen++
+			memoKey.liveGen = place.memoGen
+		}
+		ui.Memo(c, memoKey, func(c *ui.Ctx, _ cardMemoKey) {
 			place.rows = place.rows[:0]
 			// Its frame stands as tall as the change has it, its contents laid out
 			// at their own height within: a card growing or shrinking shows more
@@ -272,30 +326,48 @@ func (s *State) cardView(c *ui.Ctx, semantic theme.Theme, fr stageFrame, cd card
 			cacheScaled := false
 			if s.field.shiftActive {
 				if tr, ok := s.field.shiftTracks[fr.ID]; ok {
-					s0 := tr.startRect.W / max(fr.Size.W, 1)
-					s1 := tr.endRect.W / max(fr.Size.W, 1)
-					h0 := tr.startRect.H / max(s0, 0.01)
-					h1 := tr.endRect.H / max(s1, 0.01)
-					x0, x1 := s.field.shiftOrigin[0].X+tr.startRect.X, s.field.shiftOrigin[1].X+tr.endRect.X
-					y0, y1 := s.field.shiftOrigin[0].Y+tr.startRect.Y, s.field.shiftOrigin[1].Y+tr.endRect.Y
 					u := s.field.shiftCh.Clamp(c, 0, 1)
 					if s.field.changeFrom > 0 {
 						u = s.field.shiftCh.Remap(c, s.field.changeFrom, 1, 0, 1)
 					}
-					frame = ui.Box(c).Absolute().Pos(0, 0).Size(ui.Px(fr.Size.W), ui.Px(h1)).
-						TransformOrigin(0, 0).Radius(12 * m.k).Clip(ui.ClipRounded).Access(ui.Access{Role: input.RoleGroup})
-					sc := ui.Lerp(c, s0, s1, u)
-					bind := frame.Bind().
-						TranslateX(ui.Lerp(c, x0, x1, u)).
-						TranslateY(ui.Lerp(c, y0, y1, u)).
-						Scale(sc)
-					if tr.startShown != tr.endShown || tr.startShown < 0.999 {
-						bind.Opacity(u.Remap(c, tr.fadeStart, tr.fadeEnd, tr.startShown, tr.endShown))
-					}
-					if abs32(h1-h0) > 0.25 {
-						bind.Height(ui.Div(c, ui.Lerp(c, tr.startRect.H, tr.endRect.H, u), sc))
-					} else if !cd.kind.drawsLive(s) {
-						cacheScaled = true
+					if tr.moveEnd > tr.moveStart {
+						orig := s.field.shiftOrigin[1]
+						if tr.fromSwap {
+							orig = s.field.shiftOrigin[0]
+						}
+						mu := u.Smoothstep(c, tr.moveStart, tr.moveEnd)
+						fu := u.Smoothstep(c, tr.fadeStart, tr.fadeEnd)
+						frame = ui.Box(c).Absolute().Pos(0, 0).Size(ui.Px(fr.Size.W), ui.Px(tr.endRect.H)).
+							TransformOrigin(0, 0).Radius(12 * m.k).Clip(ui.ClipRounded).Access(ui.Access{Role: input.RoleGroup})
+						frame.Bind().
+							TranslateX(ui.Lerp(c, orig.X+tr.startRect.X, orig.X+tr.endRect.X, mu)).
+							TranslateY(ui.Lerp(c, orig.Y+tr.startRect.Y, orig.Y+tr.endRect.Y, mu)).
+							Opacity(ui.Lerp(c, tr.startShown, tr.endShown, fu))
+						if !cd.kind.drawsLive(s) {
+							cacheScaled = true
+						}
+					} else {
+						s0 := tr.startRect.W / max(fr.Size.W, 1)
+						s1 := tr.endRect.W / max(fr.Size.W, 1)
+						h0 := tr.startRect.H / max(s0, 0.01)
+						h1 := tr.endRect.H / max(s1, 0.01)
+						x0, x1 := s.field.shiftOrigin[0].X+tr.startRect.X, s.field.shiftOrigin[1].X+tr.endRect.X
+						y0, y1 := s.field.shiftOrigin[0].Y+tr.startRect.Y, s.field.shiftOrigin[1].Y+tr.endRect.Y
+						frame = ui.Box(c).Absolute().Pos(0, 0).Size(ui.Px(fr.Size.W), ui.Px(h1)).
+							TransformOrigin(0, 0).Radius(12 * m.k).Clip(ui.ClipRounded).Access(ui.Access{Role: input.RoleGroup})
+						sc := ui.Lerp(c, s0, s1, u)
+						bind := frame.Bind().
+							TranslateX(ui.Lerp(c, x0, x1, u)).
+							TranslateY(ui.Lerp(c, y0, y1, u)).
+							Scale(sc)
+						if tr.startShown != tr.endShown || tr.startShown < 0.999 {
+							bind.Opacity(u.Remap(c, tr.fadeStart, tr.fadeEnd, tr.startShown, tr.endShown))
+						}
+						if abs32(h1-h0) > 0.25 {
+							bind.Height(ui.Div(c, ui.Lerp(c, tr.startRect.H, tr.endRect.H, u), sc))
+						} else if !cd.kind.drawsLive(s) {
+							cacheScaled = true
+						}
 					}
 				}
 			}

@@ -174,33 +174,31 @@ func (s *State) trashButton(c *ui.Ctx, semantic theme.Theme, x, y, size, k float
 		label = locales.LeaveTrash()
 	}
 	ui.Key(c, "trash-scope", func() {
-		components.AttachContextMenu(c, semantic, locales.Trash(), func(m *components.Menu) {
+		wrap := s.bindContextMenu(c, ui.Box(c).Absolute().InsetLeft(x).InsetTop(y), locales.Trash(), func(m *components.Menu) {
 			s.verbItem(m, VerbShowTrash, label, components.IconTrash, true, s.toggleTrash)
 			m.Separator()
 			s.verbItem(m, VerbEmptyTrash, locales.EmptyTrashEllipsis(), components.IconTrash, s.Verb(VerbEmptyTrash).Enabled, func() { s.DoVerb(VerbEmptyTrash) })
-		}, func(c *ui.Ctx, wrap ui.Node) {
-			wrap.Absolute().InsetLeft(x).InsetTop(y).Body(func() {
-				btn := laneCircleButton(c, semantic, "trash", components.IconTrash, label, locales.Trash(), s.binding(VerbShowTrash), shown, size, animate, s.toggleTrash)
-				over := s.dragOn(c, btn, t, s.trashDropped)
-				s.dropHighlight(c, semantic, btn, s.field.drag != nil && t.of(s.field.drag), over || near, animate)
-			})
-		}, passiveContextMenuOpts())
+		})
+		wrap.Body(func() {
+			btn := laneCircleButton(c, semantic, "trash", components.IconTrash, label, locales.Trash(), s.binding(VerbShowTrash), shown, size, animate, s.toggleTrash)
+			over := s.dragOn(c, btn, t, s.trashDropped)
+			s.dropHighlight(c, semantic, btn, s.field.drag != nil && t.of(s.field.drag), over || near, animate)
+		})
 	})
 }
 
 func (s *State) homeButton(c *ui.Ctx, semantic theme.Theme, x, y, size float32, animate bool) {
 	home := !s.inTrash() && !s.InSettings()
 	ui.Key(c, "home-scope", func() {
-		components.AttachContextMenu(c, semantic, locales.Home(), func(m *components.Menu) {
+		wrap := s.bindContextMenu(c, ui.Box(c).Absolute().InsetLeft(x).InsetTop(y), locales.Home(), func(m *components.Menu) {
 			s.verbItem(m, VerbHome, locales.Home(), components.IconHome, true, s.goHome)
 			m.Separator()
 			s.verbItem(m, VerbBack, locales.Back(), components.IconBack, s.canGo(-1), func() { s.goPlace(-1) })
 			s.verbItem(m, VerbForward, locales.Forward(), components.IconChevronRight, s.canGo(1), func() { s.goPlace(1) })
-		}, func(c *ui.Ctx, wrap ui.Node) {
-			wrap.Absolute().InsetLeft(x).InsetTop(y).Body(func() {
-				laneCircleButton(c, semantic, "home", components.IconHome, locales.Home(), locales.Home(), s.binding(VerbHome), home, size, animate, s.goHome)
-			})
-		}, passiveContextMenuOpts())
+		})
+		wrap.Body(func() {
+			laneCircleButton(c, semantic, "home", components.IconHome, locales.Home(), locales.Home(), s.binding(VerbHome), home, size, animate, s.goHome)
+		})
 	})
 }
 
@@ -308,125 +306,120 @@ func (s *State) bookmark(c *ui.Ctx, semantic theme.Theme, r keptRow, current boo
 	g, tail := r.g, shelfTail*k
 	var leavingDone bool
 
-	renderBm := func(c *ui.Ctx, wrap ui.Node) {
-		hovered := ui.Use[bool](c)
-		wrap.W(ui.Pct(1))
-		wrap.Body(func() {
-			ui.Scope(c, func(c *ui.Ctx) {
-				btn := ui.Row(c).W(ui.Pct(1)).
-					Pad(ui.Edge{Top: 7 * k, Right: tail + 14*k, Bottom: 7 * k, Left: 10 * k}).Gap(8*k).
-					Align(ui.AlignStart, ui.AlignCenter).Cursor(input.CursorPointer).
-					OnHover(s.hoverSetter(hovered)).
-					Access(ui.Access{Role: input.RoleButton, Label: g.Name, Actions: input.ActionPress})
-				place := 0
-				stayingCh := springHandle(c, btn, "staying", boolFloat(!r.leaving), components.MotionPanel, animate)
-				if r.leaving {
-					staying := stayingCh.Observe(c)
-					if stayingCh.Active(c) {
-						ui.OnSettle(c, stayingCh, func() { s.markDirty() })
-					}
-					h := s.field.keptH[g.ID]
-					btn.H(ui.Px(h * staying)).Pad(ui.Edge{Top: 7*k*staying - 6*k*(1-staying), Right: tail + 14*k, Bottom: 7 * k * staying, Left: 10 * k}).
-						Clip(ui.ClipRect).PassThrough().Disabled(true).Opacity(staying)
-					if staying < 0.01 {
-						leavingDone = true
-						return
-					}
-				} else {
-					btn.OnLayout(func(b, _ geom.RectF) {
-						if b.H > 0 {
-							if s.field.keptH == nil {
-								s.field.keptH = map[string]float32{}
-							}
-							s.field.keptH[g.ID] = float32(b.H)
+	ui.Key(c, g.ID, func() {
+		ui.Scope(c, func(c *ui.Ctx) {
+			hoveredSt := ui.UseState(c, false)
+			hovered := hoveredSt.Get(c)
+			btn := ui.Row(c).W(ui.Pct(1)).
+				Pad(ui.Edge{Top: 7 * k, Right: tail + 14*k, Bottom: 7 * k, Left: 10 * k}).Gap(8*k).
+				Align(ui.AlignStart, ui.AlignCenter).Cursor(input.CursorPointer).
+				OnHover(hoveredSt.Set).
+				Access(ui.Access{Role: input.RoleButton, Label: g.Name, Actions: input.ActionPress})
+			s.bindContextMenu(c, btn, g.Name, func(m *components.Menu) {
+				components.MenuItem(m.Item(locales.RenameEllipsis(), func() { s.startRename(g.ID) }), components.IconPen)
+				m.Separator()
+				components.MenuItem(m.Item(locales.Delete(), func() { s.deleteBookmark(g.ID) }), components.IconTrash)
+			})
+			place := 0
+			stayingCh := springHandle(c, btn, "staying", boolFloat(!r.leaving), components.MotionPanel, animate)
+			if r.leaving {
+				staying := stayingCh.Observe(c)
+				if stayingCh.Active(c) {
+					ui.OnSettle(c, stayingCh, func() { s.markDirty() })
+				}
+				h := s.field.keptH[g.ID]
+				btn.H(ui.Px(h * staying)).Pad(ui.Edge{Top: 7*k*staying - 6*k*(1-staying), Right: tail + 14*k, Bottom: 7 * k * staying, Left: 10 * k}).
+					Clip(ui.ClipRect).PassThrough().Disabled(true).Opacity(staying)
+				if staying < 0.01 {
+					leavingDone = true
+					return
+				}
+			} else {
+				btn.OnLayout(func(b, _ geom.RectF) {
+					if b.H > 0 {
+						if s.field.keptH == nil {
+							s.field.keptH = map[string]float32{}
 						}
-					})
-				}
-				hoverCh := hoverHandle(c, btn, *hovered, animate)
-				f := s.tintFamily(semantic, g.Color)
-				pulledCh := springHandle(c, btn, "pulled", boolFloat(current), components.MotionPanel, animate)
-				mark := semantic.Accent.Foreground
-				if !r.leaving && s.field.renaming != g.ID {
-					s.dragFrom(c, btn, groupDrag{id: g.ID})
-				}
-				if s.field.renaming != g.ID {
-					btn.OnClick(func(*ui.InputEvent) {
-						s.SetFieldQuery(g.Query)
-						s.field.next = change{depth: stageDown}
-						s.field.focus = true
-					})
-				}
-				btn.Body(func() {
-					ui.Key(c, "bm-bg", func() {
-						ui.Scope(c, func(c *ui.Ctx) {
-							hover := hoverCh.Observe(c)
-							pulled := pulledCh.Observe(c)
-							fill := components.Blend(f.Foreground, f.Emphasis, 0.25*hover)
-							ui.Box(c).Absolute().Fill().PassThrough().Draw(func(p *ui.Canvas, r geom.RectF) {
-								r.W -= float64(keptPull * k * (1 - pulled))
-								var ribbon svg.PathBuilder
-								bookmarkOutline(&ribbon, r, 5*k, keptNotch*k)
-								p.FillPath(svg.WrapPath(ribbon.Commands()), svg.FillNonZero, fill)
-								if place != 0 {
-									y := float32(r.Y)
-									if place > 0 {
-										y = float32(r.Y+r.H) - 2*k
-									}
-									p.FillRoundedRect(geom.RectF{X: r.X, Y: float64(y), W: r.W, H: float64(2 * k)}, [4]float32{k, k, k, k}, mark)
+						s.field.keptH[g.ID] = float32(b.H)
+					}
+				})
+			}
+			hoverCh := hoverHandle(c, btn, hovered, animate)
+			f := s.tintFamily(semantic, g.Color)
+			pulledCh := springHandle(c, btn, "pulled", boolFloat(current), components.MotionPanel, animate)
+			mark := semantic.Accent.Foreground
+			if !r.leaving && s.field.renaming != g.ID {
+				s.dragFrom(c, btn, groupDrag{id: g.ID})
+			}
+			if s.field.renaming != g.ID {
+				btn.OnClick(func(*ui.InputEvent) {
+					s.SetFieldQuery(g.Query)
+					s.field.next = change{depth: stageDown}
+					s.field.focus = true
+				})
+			}
+			btn.Body(func() {
+				ui.Key(c, "bm-bg", func() {
+					ui.Scope(c, func(c *ui.Ctx) {
+						hover := hoverCh.Observe(c)
+						pulled := pulledCh.Observe(c)
+						fill := components.Blend(f.Foreground, f.Emphasis, 0.25*hover)
+						ui.Box(c).Absolute().Fill().PassThrough().Draw(func(p *ui.Canvas, r geom.RectF) {
+							r.W -= float64(keptPull * k * (1 - pulled))
+							var ribbon svg.PathBuilder
+							bookmarkOutline(&ribbon, r, 5*k, keptNotch*k)
+							p.FillPath(svg.WrapPath(ribbon.Commands()), svg.FillNonZero, fill)
+							if place != 0 {
+								y := float32(r.Y)
+								if place > 0 {
+									y = float32(r.Y+r.H) - 2*k
 								}
-							})
+								p.FillRoundedRect(geom.RectF{X: r.X, Y: float64(y), W: r.W, H: float64(2 * k)}, [4]float32{k, k, k, k}, mark)
+							}
 						})
 					})
-					if d, ok := s.field.drag.(groupDrag); ok && d.id != g.ID && !r.leaving && s.isBookmark(d.id) {
-						for _, above := range []bool{true, false} {
-							ui.Key(c, above, func() {
-								zone := ui.Box(c).
-									Absolute().InsetLeft(0).InsetRight(0).H(ui.Pct(0.5))
-								if above {
-									zone.InsetTop(0)
-								} else {
-									zone.InsetBottom(0)
-								}
-								above := above
-								over := s.dragOn(c, zone, takes{groups: true}, func(dropped shellDrag) {
-									s.placeBookmark(dropped.(groupDrag).id, g.ID, above)
-								})
-								if over {
-									place = map[bool]int{true: -1, false: 1}[above]
-								}
+				})
+				if d, ok := s.field.drag.(groupDrag); ok && d.id != g.ID && !r.leaving && s.isBookmark(d.id) {
+					for _, above := range []bool{true, false} {
+						ui.Key(c, above, func() {
+							zone := ui.Box(c).
+								Absolute().InsetLeft(0).InsetRight(0).H(ui.Pct(0.5))
+							if above {
+								zone.InsetTop(0)
+							} else {
+								zone.InsetBottom(0)
+							}
+							above := above
+							over := s.dragOn(c, zone, takes{groups: true}, func(dropped shellDrag) {
+								s.placeBookmark(dropped.(groupDrag).id, g.ID, above)
 							})
-						}
+							if over {
+								place = map[bool]int{true: -1, false: 1}[above]
+							}
+						})
 					}
-					if s.field.renaming == g.ID {
-						s.renameInput(c, semantic, g)
-						return
+				}
+				if s.field.renaming == g.ID {
+					s.renameInput(c, semantic, g)
+					return
+				}
+				lbl := components.Label(c, g.Name, theme.TextXSmall, semantic.Surface.Page).MaxLines(2).W(ui.Flex(1)).MinW(ui.Px(0))
+				lbl.Bind().Opacity(outCh)
+				components.Lift(lbl, components.UIOpticalLift(c, s.Settings.UIFontSize))
+				ui.Box(c).Shrink(0).Align(ui.AlignCenter, ui.AlignCenter).Justify(ui.AlignCenter).
+					Bind().Opacity(outCh).Body(func() {
+					cnt := components.TabularCenteredLabel(c, thousands(g.Count), theme.TextXSmall, semantic.Surface.Page)
+					cnt.Bind().Opacity(ui.Lerp(c, 1, 0, hoverCh))
+					cb := s.miniCloseButton(c, semantic, locales.DeleteNamed(g.Name), locales.Delete(), 18*k, 11*k,
+						semantic.Surface.Page, semantic.Surface.Page.ScaleAlpha(0.25), animate,
+						func() { s.deleteBookmark(g.ID) }).Absolute()
+					cb.Bind().Opacity(hoverCh)
+					if !hovered {
+						cb.PassThrough().Disabled(true)
 					}
-					lbl := components.Label(c, g.Name, theme.TextXSmall, semantic.Surface.Page).MaxLines(2).W(ui.Flex(1)).MinW(ui.Px(0))
-					lbl.Bind().Opacity(outCh)
-					components.Lift(lbl, components.UIOpticalLift(c, s.Settings.UIFontSize))
-					ui.Box(c).Shrink(0).Align(ui.AlignCenter, ui.AlignCenter).Justify(ui.AlignCenter).
-						Bind().Opacity(outCh).Body(func() {
-						cnt := components.TabularCenteredLabel(c, thousands(g.Count), theme.TextXSmall, semantic.Surface.Page)
-						cnt.Bind().Opacity(ui.Lerp(c, 1, 0, hoverCh))
-						cb := s.miniCloseButton(c, semantic, locales.DeleteNamed(g.Name), locales.Delete(), 18*k, 11*k,
-							semantic.Surface.Page, semantic.Surface.Page.ScaleAlpha(0.25), animate,
-							func() { s.deleteBookmark(g.ID) }).Absolute()
-						cb.Bind().Opacity(hoverCh)
-						if !*hovered {
-							cb.PassThrough().Disabled(true)
-						}
-					})
 				})
 			})
 		})
-	}
-
-	ui.Key(c, g.ID, func() {
-		components.AttachContextMenu(c, semantic, g.Name, func(m *components.Menu) {
-			components.MenuItem(m.Item(locales.RenameEllipsis(), func() { s.startRename(g.ID) }), components.IconPen)
-			m.Separator()
-			components.MenuItem(m.Item(locales.Delete(), func() { s.deleteBookmark(g.ID) }), components.IconTrash)
-		}, renderBm, passiveContextMenuOpts())
 	})
 	return leavingDone
 }
@@ -478,12 +471,13 @@ func (s *State) draftBookmark(c *ui.Ctx, semantic theme.Theme, visible bool, txt
 	}
 	ui.Key(c, "keep-draft", func() {
 		ui.Presence(c, visible, spec, func(c *ui.Ctx, _ ui.PresenceState) {
-			hovered := ui.Use[bool](c)
+			hoveredSt := ui.UseState(c, false)
+			hovered := hoveredSt.Get(c)
 			btn := ui.Row(c).W(ui.Pct(1)).
 				Pad(ui.Edge{Top: 7 * k, Right: tail + 14*k, Bottom: 7 * k, Left: 10 * k}).Gap(6*k).
 				Align(ui.AlignStart, ui.AlignCenter).Cursor(input.CursorPointer).
 				TransformOrigin(0.5, 0.5).
-				OnHover(s.hoverSetter(hovered)).
+				OnHover(hoveredSt.Set).
 				Access(ui.Access{Role: input.RoleButton, Label: locales.KeepThisSearch(), Actions: input.ActionPress})
 			if !visible {
 				btn.PassThrough().Disabled(true)
@@ -491,7 +485,7 @@ func (s *State) draftBookmark(c *ui.Ctx, semantic theme.Theme, visible bool, txt
 				btn.OnClick(func(*ui.InputEvent) { s.saveQuery(last.txt) })
 			}
 			components.Hint(c, semantic, btn, locales.KeepThisSearch(), "", components.HintAfter)
-			hoverCh := hoverHandle(c, btn, *hovered, animate)
+			hoverCh := hoverHandle(c, btn, hovered, animate)
 			f := last.f
 			btn.Body(func() {
 				ui.Key(c, "draft-bg", func() {

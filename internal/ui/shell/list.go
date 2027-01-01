@@ -161,7 +161,10 @@ func (s *State) toggleList() {
 		s.field.lists = map[string]bool{}
 	}
 	// What listed found stands no more once the places' views change.
-	defer func() { s.field.listsRev++ }()
+	defer func() {
+		s.field.listsRev++
+		s.markDirty()
+	}()
 	if !s.listed() {
 		s.field.lists[s.place()] = true
 		s.field.conditions = slices.DeleteFunc(s.field.conditions, func(text string) bool { return conditionKey(text) == "bands" })

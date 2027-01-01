@@ -36,6 +36,7 @@ func (s *State) ShowDesk() {
 	s.desk.claim = s.ActiveColumn
 	s.actionDock.settle = components.ToolSettle{}
 	s.leaveSettings()
+	s.markDirty()
 }
 
 // ShowField has the window go to the field, its pill taking the keyboard.
@@ -44,6 +45,7 @@ func (s *State) ShowField() {
 	s.field.focus = true
 	s.desk.wroteAt = time.Time{}
 	s.actionDock.settle = components.ToolSettle{}
+	s.markDirty()
 }
 
 // SearchCommands has the window go to the field, the pill set to name the
@@ -85,6 +87,7 @@ func (s *State) returnToField() {
 	s.field.quiet = true
 	s.desk.wroteAt = time.Time{}
 	s.actionDock.settle = components.ToolSettle{}
+	s.markDirty()
 }
 
 // ToggleField goes to the field from the desk, and back: arriving at the
@@ -114,7 +117,7 @@ func (s *State) viewSpring(c *ui.Ctx, root ui.Node, w float32, animate bool) (ui
 	}
 	var ch ui.Channel
 	var settled bool
-	ui.Key(c, handleAnimKey{node: root.Key(), name: "view"}, func() {
+	ui.Key(c, handleKey(root, "view"), func() {
 		ch = ui.Spring(c, target, spec)
 		settled = !animate || (!ch.Active(c) && abs32(ch.Value()-target) <= float32(eps))
 		if !settled {

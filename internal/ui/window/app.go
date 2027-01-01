@@ -365,11 +365,6 @@ func (a *AppState) flushForQuit() bool {
 func (a *AppState) redraw() {
 	a.bump()
 	a.bumpExport()
-	for _, w := range []*etch.Window{a.mainWindow, a.exportWindow} {
-		if w != nil && !w.IsDestroyed() {
-			w.Invalidate()
-		}
-	}
 }
 
 func (a *AppState) wake() {
