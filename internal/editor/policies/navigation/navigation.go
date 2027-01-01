@@ -87,7 +87,7 @@ func matchPair(c *policy.Ctx, _ MatchPair, _ policy.At[doc.SlotRef]) policy.Resu
 // leave exits the scope, past its end.
 func leave(_ *policy.Ctx, _ vocab.Leave, at policy.At[vocab.Leavable]) policy.Result {
 	res := policy.Select(doc.Collapsed(at.Data.Exit()))
-	res.Effects = []policy.Effect{{Kind: policy.EffectReveal}}
+	res.Effects = []policy.Effect{policy.EffectReveal.Emit()}
 	return res
 }
 
@@ -95,6 +95,6 @@ func leave(_ *policy.Ctx, _ vocab.Leave, at policy.At[vocab.Leavable]) policy.Re
 // would have left it from: its entry.
 func enter(_ *policy.Ctx, _ vocab.Return, at policy.At[vocab.Leavable]) policy.Result {
 	res := policy.Select(doc.Collapsed(at.Data.Entry()))
-	res.Effects = []policy.Effect{{Kind: policy.EffectReveal}}
+	res.Effects = []policy.Effect{policy.EffectReveal.Emit()}
 	return res
 }

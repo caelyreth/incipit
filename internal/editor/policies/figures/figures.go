@@ -16,6 +16,9 @@ import (
 // ID is the policy's id.
 const ID = "figures"
 
+// EffectMedia asks the host to pick or act on a figure's media.
+var EffectMedia = policy.NewEffectKind[profile.PictureAsk]("figures.media")
+
 // Policy is the figures policy.
 var Policy = policy.Define(ID, func(p *policy.P) {
 	p.Command("figures.insert", "commands.insertPicture", profile.PickPictures{}, policy.Offer(profile.InsertOffers, 0, ""))
@@ -54,7 +57,7 @@ var Policy = policy.Define(ID, func(p *policy.P) {
 
 // pick asks the host for pictures; it answers with PlaceFigures.
 func pick(*policy.Ctx, profile.PickPictures, policy.At[doc.SlotRef]) policy.Result {
-	return policy.Result{Effects: []policy.Effect{{Kind: policy.EffectMedia, Data: profile.PictureAsk{Use: profile.PictureInsert}}}}
+	return policy.Result{Effects: []policy.Effect{EffectMedia.Make(profile.PictureAsk{Use: profile.PictureInsert})}}
 }
 
 // place puts pictures on the page as figures, in order, replacing what
@@ -100,7 +103,7 @@ func place(c *policy.Ctx, in profile.PlaceFigures, _ policy.At[doc.SlotRef]) pol
 	res.Then = func(doc.Reader) doc.Selection {
 		return doc.Collapsed(doc.CaretAt(doc.Pos{Node: last}))
 	}
-	res.Effects = []policy.Effect{{Kind: policy.EffectReveal}}
+	res.Effects = []policy.Effect{policy.EffectReveal.Emit()}
 	return res
 }
 
@@ -136,7 +139,7 @@ func use(_ *policy.Ctx, in profile.UsePicture, at policy.At[*doc.Node]) policy.R
 		return policy.Swallow
 	}
 	ask := profile.PictureAsk{Use: in.Use, Figure: at.Data.ID(), Media: media}
-	return policy.Result{Effects: []policy.Effect{{Kind: policy.EffectMedia, Data: ask}}}
+	return policy.Result{Effects: []policy.Effect{EffectMedia.Make(ask)}}
 }
 
 // replace shows another picture in a figure.

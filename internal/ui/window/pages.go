@@ -7,6 +7,8 @@ import (
 	"github.com/caelyreth/incipit/internal/app/workspace"
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/engine"
+	"github.com/caelyreth/incipit/internal/editor/policies/figures"
+	"github.com/caelyreth/incipit/internal/editor/policies/spelling"
 	"github.com/caelyreth/incipit/internal/editor/policy"
 	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/ui/page"
@@ -109,15 +111,13 @@ func (a *AppState) openEditor(session *sheetSession, col workspace.ColumnID) *pa
 	a.nextView++
 	ed := page.NewEditor(session.engine, a.nextView)
 	ed.Effect = func(fx policy.Effect) {
-		switch fx.Kind {
-		case policy.EffectBeep:
+		switch {
+		case policy.EffectBeep.Is(fx):
 			sysshell.Beep()
-		case policy.EffectMedia:
-			if ask, ok := fx.Data.(profile.PictureAsk); ok {
+		default:
+			if ask, ok := figures.EffectMedia.Read(fx); ok {
 				a.pictureAsked(ed, ask)
-			}
-		case policy.EffectLearnWord:
-			if ask, ok := fx.Data.(profile.LearnWord); ok {
+			} else if ask, ok := spelling.EffectLearnWord.Read(fx); ok {
 				sysspelling.LearnWord(ask.Word)
 			}
 		}

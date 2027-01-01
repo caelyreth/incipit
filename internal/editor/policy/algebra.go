@@ -66,10 +66,6 @@ func (a AnnotationKind) ID() uint32     { return a.id }
 func (a AnnotationKind) Scoped() bool   { return a.scoped }
 func (a AnnotationKind) String() string { return handleName(handleAnnotation, a.id) }
 
-// Armed is the core annotation kind any policy may create: a structure
-// the first delete armed.
-var Armed = NewAnnotationKind("armed", true)
-
 // ScopeClass is the class of a scope key.
 type ScopeClass uint8
 
@@ -86,8 +82,6 @@ const (
 	ScopeAnnotation
 	// ScopeCrossing is whatever a caret crosses toward its next stop.
 	ScopeCrossing
-	// ScopeSuggestion is an active inline prediction at the caret.
-	ScopeSuggestion
 )
 
 // Scope is a scope key: what a stack level answers to. Key is set for a
@@ -104,9 +98,8 @@ func roleScope(r vocab.RoleID) Scope         { return Scope{Class: ScopeRole, ID
 func annotationScope(a AnnotationKind) Scope { return Scope{Class: ScopeAnnotation, ID: a.id} }
 
 var (
-	slotScope       = Scope{Class: ScopeSlot}
-	crossScope      = Scope{Class: ScopeCrossing}
-	suggestionScope = Scope{Class: ScopeSuggestion}
+	slotScope  = Scope{Class: ScopeSlot}
+	crossScope = Scope{Class: ScopeCrossing}
 )
 
 func (s Scope) String() string {
@@ -126,8 +119,6 @@ func (s Scope) String() string {
 		return "annotation:" + handleName(handleAnnotation, s.ID)
 	case ScopeCrossing:
 		return "crossing"
-	case ScopeSuggestion:
-		return "suggestion"
 	}
 	return "scope?"
 }
@@ -242,8 +233,13 @@ func (s Subject[T]) Facts() Subject[T] { s.class = LevelFact; return s }
 // Slot is the caret's slot.
 var Slot = Subject[doc.SlotRef]{scope: slotScope, bind: func(_ *Ctx, l *Level) (doc.SlotRef, bool) { return l.Slot, true }}
 
-// Suggested is an active inline prediction standing at the caret.
-var Suggested = Subject[doc.Pos]{scope: suggestionScope, bind: func(_ *Ctx, l *Level) (doc.Pos, bool) { return l.Start.Pos, l.Start.Pos.Node != 0 }}
+// Annotated is a scoped annotation of kind k containing the caret.
+func Annotated(k AnnotationKind) Subject[*Annotation] {
+	return Subject[*Annotation]{
+		scope: annotationScope(k),
+		bind:  func(_ *Ctx, l *Level) (*Annotation, bool) { return l.Annotation, l.Annotation != nil },
+	}
+}
 
 // Node is a node of kind k.
 func Node(k doc.Kind) Subject[*doc.Node] {

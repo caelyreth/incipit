@@ -130,6 +130,33 @@ var TypingWord = policy.NewAnnotationKind("spelling.typing", false)
 // there until its deadline; more typing moves the deadline on.
 var PredictDue = policy.NewAnnotationKind("spelling.predictDue", false)
 
+// Suggestion is an active inline prediction: ghost text shown ahead of
+// the caret, carried in a SuggestionKind annotation.
+type Suggestion struct {
+	At   doc.Pos
+	Text string
+}
+
+// SuggestionKind is the scoped view annotation holding an active inline
+// prediction at the caret.
+var SuggestionKind = policy.NewAnnotationKind("spelling.suggestion", true)
+
+// SuggestionOf returns the active inline prediction in anns, or nil.
+func SuggestionOf(anns policy.Annotations) *Suggestion {
+	for _, a := range anns.Of(SuggestionKind) {
+		if s, ok := a.Data.(Suggestion); ok {
+			return &s
+		}
+	}
+	return nil
+}
+
+// View effects emitted by the spelling policy.
+var (
+	EffectLearnWord = policy.NewEffectKind[profile.LearnWord]("spelling.learnWord")
+	EffectPredict   = policy.NewEffectKind[profile.PredictAsk]("spelling.predict")
+)
+
 // issue is a spelling fact's data.
 type issue struct{}
 
@@ -160,6 +187,8 @@ var Policy = policy.Define(ID, func(p *policy.P) {
 	p.Decorate(Corrected, profile.GroupCorrected)
 	p.Annotation(TypingWord, validTypingWord)
 	p.Annotation(PredictDue, validPoint)
+	p.Annotation(SuggestionKind, nil)
+	p.SuppressGuides(SuggestionKind)
 
 	if c != nil && correctOn {
 		p.Rewrite("autocorrect", policy.PhaseCharacters).
@@ -167,6 +196,7 @@ var Policy = policy.Define(ID, func(p *policy.P) {
 			Extent(policy.ChangedRanges).
 			Spares(vocab.RoleSyntax).
 			Produces(doc.RecordTextInserted, doc.RecordTextDeleted).
+			Undo(policy.SeparateUndo).
 			Do(autocorrect(c))
 	}
 	if c != nil {
@@ -185,7 +215,7 @@ var Policy = policy.Define(ID, func(p *policy.P) {
 	policy.On(p, "learn", policy.Intent[profile.LearnSpelling](), misspelled.Inside(), func(c *policy.Ctx, _ profile.LearnSpelling, at policy.At[issue]) policy.Result {
 		word := wordOf(c, at)
 		res := ignore(c, word)
-		res.Effects = []policy.Effect{{Kind: policy.EffectLearnWord, Data: profile.LearnWord{Word: word}}}
+		res.Effects = []policy.Effect{EffectLearnWord.Make(profile.LearnWord{Word: word})}
 		return res
 	}).Caret()
 	policy.On(p, "ignore", policy.Intent[profile.IgnoreSpelling](), misspelled.Inside(), func(c *policy.Ctx, _ profile.IgnoreSpelling, at policy.At[issue]) policy.Result {
@@ -194,8 +224,8 @@ var Policy = policy.Define(ID, func(p *policy.P) {
 	policy.On(p, "correct", policy.Intent[profile.CorrectSpelling](), misspelled.Inside(), correct).Caret()
 	policy.On(p, "revert-correction", policy.Intent[profile.RevertCorrection](), policy.Slot.Inside(), revertCorrection).Any()
 	policy.On(p, "set-suggestion", policy.Intent[profile.SetSuggestion](), policy.Slot.Inside(), setSuggestion).Any()
-	policy.On(p, "accept-suggestion", policy.Intent[vocab.Leave](), policy.Suggested.Inside(), acceptSuggestion).Caret()
-	policy.On(p, "dismiss-suggestion", policy.Intent[vocab.Dismiss](), policy.Suggested.Inside(), dismissSuggestion).Caret()
+	policy.On(p, "accept-suggestion", policy.Intent[vocab.Leave](), policy.Annotated(SuggestionKind).Inside(), acceptSuggestion).Caret()
+	policy.On(p, "dismiss-suggestion", policy.Intent[vocab.Dismiss](), policy.Annotated(SuggestionKind).Inside(), dismissSuggestion).Caret()
 }, policy.Label("policies.spelling"), policy.Description("policies.spelling.description"))
 
 // ignored are the words a view no longer marks, the policy's mode: sorted,
@@ -338,7 +368,6 @@ func autocorrect(c Checker) policy.RewriteFunc {
 		}
 		until := ctx.Now().Add(correctedDuration)
 		res := policy.Do(vocab.Ops(doc.EditText{At: site.Slot, From: w.From, To: w.To, Items: []doc.Item{doc.TextItem(corr, marks)}}))
-		res.SeparateUndo = true
 		res.DropKinds = []policy.AnnotationKind{TypingWord}
 		res.Annotate = []policy.Annotate{{
 			Kind:     Corrected,
@@ -463,17 +492,38 @@ func isProseForPrediction(ctx *policy.Ctx, pos doc.Pos) bool {
 	return true
 }
 
+func suggestionLifetime(at doc.Pos) policy.Lifetime {
+	return policy.UntilCond(func(st policy.Settlement) bool {
+		if !st.Fresh {
+			if _, timer := st.Intent.(vocab.Timer); !timer {
+				return true
+			}
+		}
+		return st.Composing || st.Selection.Kind != doc.SelectText || !st.Selection.IsCollapsed() || st.Selection.Head.Pos != at
+	})
+}
+
+func annotateSuggestion(s Suggestion) policy.Annotate {
+	return policy.Annotate{
+		Kind:     SuggestionKind,
+		Anchor:   policy.PointAnchor(s.At),
+		Data:     s,
+		Lifetime: suggestionLifetime(s.At),
+	}
+}
+
 // observePredict keeps a suggestion the typing follows, and otherwise
 // sets a prediction due where typing that could be completed rests, a
 // pause on (askPrediction); typing that could not lets it go.
 func observePredict(nextWord bool) policy.ObserverFunc {
 	return func(ctx *policy.Ctx, _ []doc.Record) policy.Result {
 		drop := policy.Result{DropKinds: []policy.AnnotationKind{PredictDue}}
-		if s := ctx.Suggestion(); s != nil {
+		if s := SuggestionOf(ctx.Annotations()); s != nil {
 			// Typing what the suggestion said keeps the rest of it; any
-			// other typing lets it go, as the engine does by itself.
+			// other typing lets it go via its predicate lifetime.
 			if rest, ok := typedAhead(ctx, *s); ok {
-				drop.Suggestion = &rest
+				drop.DropKinds = append(drop.DropKinds, SuggestionKind)
+				drop.Annotate = []policy.Annotate{annotateSuggestion(rest)}
 				return drop
 			}
 		}
@@ -493,7 +543,7 @@ func observePredict(nextWord bool) policy.ObserverFunc {
 func askPrediction(nextWord bool) func(*policy.Ctx, vocab.Timer, policy.At[doc.SlotRef]) policy.Result {
 	return func(ctx *policy.Ctx, _ vocab.Timer, _ policy.At[doc.SlotRef]) policy.Result {
 		due := ctx.Annotations().At(PredictDue, ctx.Head())
-		if len(due) == 0 || ctx.Now().Before(due[0].Lifetime.At) || ctx.Suggestion() != nil {
+		if len(due) == 0 || ctx.Now().Before(due[0].Lifetime.At) || SuggestionOf(ctx.Annotations()) != nil {
 			return policy.Pass
 		}
 		prefix, ok := predictPrefix(ctx, nextWord)
@@ -502,7 +552,7 @@ func askPrediction(nextWord bool) func(*policy.Ctx, vocab.Timer, policy.At[doc.S
 		}
 		return policy.Result{
 			Drop:    []policy.AnnotationID{due[0].ID},
-			Effects: []policy.Effect{{Kind: policy.EffectPredict, Data: profile.PredictAsk{At: ctx.Head().Pos, Text: prefix}}},
+			Effects: []policy.Effect{EffectPredict.Make(profile.PredictAsk{At: ctx.Head().Pos, Text: prefix})},
 		}
 	}
 }
@@ -555,38 +605,40 @@ func predictPrefix(ctx *policy.Ctx, nextWord bool) (string, bool) {
 // typedAhead is what is left of s once the caret, collapsed in its slot,
 // has typed the start of it: none where what stands between s's place and
 // the caret is not how s begins, or nothing of it is left.
-func typedAhead(ctx *policy.Ctx, s policy.Suggestion) (policy.Suggestion, bool) {
+func typedAhead(ctx *policy.Ctx, s Suggestion) (Suggestion, bool) {
 	sel := ctx.Selection()
 	head := sel.Head.Pos
 	if sel.Kind != doc.SelectText || !sel.IsCollapsed() || head.Ref() != s.At.Ref() || head.Offset <= s.At.Offset {
-		return policy.Suggestion{}, false
+		return Suggestion{}, false
 	}
 	in, ok := ctx.Inline(head.Ref())
 	if !ok || head.Offset > in.Len() {
-		return policy.Suggestion{}, false
+		return Suggestion{}, false
 	}
 	typed := in.FlatRange(s.At.Offset, head.Offset)
 	rest, ok := strings.CutPrefix(s.Text, typed)
 	if !ok || rest == "" {
-		return policy.Suggestion{}, false
+		return Suggestion{}, false
 	}
-	return policy.Suggestion{At: head, Text: rest}, true
+	return Suggestion{At: head, Text: rest}, true
 }
 
 func setSuggestion(ctx *policy.Ctx, in profile.SetSuggestion, _ policy.At[doc.SlotRef]) policy.Result {
+	drop := policy.Result{DropKinds: []policy.AnnotationKind{SuggestionKind}}
 	if in.Text == "" || strings.ContainsAny(in.Text, "\r\n"+string(doc.NodeByte)) || ctx.Composition() != nil {
-		return policy.Result{EndSuggestion: true}
+		return drop
 	}
 	sel := ctx.Selection()
 	if sel.Kind != doc.SelectText || !sel.IsCollapsed() || sel.Head.Pos != in.At || !isProseForPrediction(ctx, in.At) {
-		return policy.Result{EndSuggestion: true}
+		return drop
 	}
-	return policy.Result{Suggestion: &policy.Suggestion{At: in.At, Text: in.Text}}
+	drop.Annotate = []policy.Annotate{annotateSuggestion(Suggestion{At: in.At, Text: in.Text})}
+	return drop
 }
 
-func acceptSuggestion(ctx *policy.Ctx, _ vocab.Leave, _ policy.At[doc.Pos]) policy.Result {
-	s := ctx.Suggestion()
-	if s == nil || s.Text == "" || ctx.Composition() != nil || ctx.Head().Pos != s.At {
+func acceptSuggestion(ctx *policy.Ctx, _ vocab.Leave, at policy.At[*policy.Annotation]) policy.Result {
+	s, ok := at.Data.Data.(Suggestion)
+	if !ok || s.Text == "" || ctx.Composition() != nil || ctx.Head().Pos != s.At {
 		return policy.Pass
 	}
 	inSlot, ok := ctx.Inline(s.At.Ref())
@@ -605,16 +657,16 @@ func acceptSuggestion(ctx *policy.Ctx, _ vocab.Leave, _ policy.At[doc.Pos]) poli
 	}
 	end := s.At.Offset + len(s.Text)
 	res := policy.Do(vocab.Ops(doc.EditText{At: s.At.Ref(), From: s.At.Offset, To: s.At.Offset, Items: []doc.Item{doc.TextItem(s.Text, marks)}}))
-	res.EndSuggestion = true
+	res.DropKinds = []policy.AnnotationKind{SuggestionKind}
 	res.Then = func(doc.Reader) doc.Selection { return doc.Collapsed(doc.CaretAt(doc.At(s.At.Ref(), end))) }
 	return res
 }
 
-func dismissSuggestion(ctx *policy.Ctx, _ vocab.Dismiss, _ policy.At[doc.Pos]) policy.Result {
-	if ctx.Suggestion() == nil {
+func dismissSuggestion(ctx *policy.Ctx, _ vocab.Dismiss, _ policy.At[*policy.Annotation]) policy.Result {
+	if SuggestionOf(ctx.Annotations()) == nil {
 		return policy.Pass
 	}
-	return policy.Result{EndSuggestion: true}
+	return policy.Result{DropKinds: []policy.AnnotationKind{SuggestionKind}}
 }
 
 // wordOf is the text of the misspelled word at.

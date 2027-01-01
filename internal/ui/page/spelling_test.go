@@ -254,12 +254,12 @@ func TestInlinePredictionGhostTextAndTabAccept(t *testing.T) {
 	// goroutine, as the system's does.
 	tester.Advance(400 * time.Millisecond)
 	deadline := time.Now().Add(2 * time.Second)
-	for ed.deco.Suggestion == nil && time.Now().Before(deadline) {
+	for spelling.SuggestionOf(ed.deco.Annotations) == nil && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 		tester.Frame()
 	}
-	if ed.deco.Suggestion == nil || ed.deco.Suggestion.Text != "romising" {
-		t.Fatalf("expected suggestion \"romising\", got %+v", ed.deco.Suggestion)
+	if sugg := spelling.SuggestionOf(ed.deco.Annotations); sugg == nil || sugg.Text != "romising" {
+		t.Fatalf("expected suggestion \"romising\", got %+v", sugg)
 	}
 	if got := ed.Selection().Head.Pos.Offset; got != len("it is uncomp") {
 		t.Fatalf("caret offset moved to %d, want %d before ghost text", got, len("it is uncomp"))
@@ -273,8 +273,8 @@ func TestInlinePredictionGhostTextAndTabAccept(t *testing.T) {
 		t.Fatal("expected Tab to accept inline prediction")
 	}
 	tester.Frame()
-	if ed.deco.Suggestion != nil {
-		t.Fatalf("expected Suggestion cleared after Tab accept, got %+v", ed.deco.Suggestion)
+	if sugg := spelling.SuggestionOf(ed.deco.Annotations); sugg != nil {
+		t.Fatalf("expected Suggestion cleared after Tab accept, got %+v", sugg)
 	}
 	ref, _ := vocab.FirstTextSlot(ed.Engine.Snapshot().Root())
 	n, _ := ed.Engine.Snapshot().Node(ref.Node)

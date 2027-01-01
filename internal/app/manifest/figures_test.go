@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/caelyreth/incipit/internal/editor/doc"
-	"github.com/caelyreth/incipit/internal/editor/policy"
+	"github.com/caelyreth/incipit/internal/editor/policies/figures"
 	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 )
@@ -269,7 +269,7 @@ func TestAFiguresPictureIsUsedAndReplacedInPlace(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := profile.PictureAsk{Use: profile.PictureSave, Figure: id, Media: tide.Media}
-	if len(out.Effects) != 1 || out.Effects[0].Kind != policy.EffectMedia || out.Effects[0].Data != want {
+	if len(out.Effects) != 1 || !figures.EffectMedia.Is(out.Effects[0]) || out.Effects[0].Data != want {
 		t.Fatalf("effects %+v, want %+v", out.Effects, want)
 	}
 	shore := profile.Picture{Media: "shore", Width: 300, Height: 200}

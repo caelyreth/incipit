@@ -7,6 +7,7 @@ import (
 	"github.com/caelyreth/incipit/internal/app/keymap"
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/policy"
+	"github.com/caelyreth/incipit/internal/editor/policies/spelling"
 	"github.com/caelyreth/incipit/internal/editor/present"
 	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
@@ -533,7 +534,7 @@ func (el *Element) View(c *ui.Ctx) {
 				}
 				if !focused && el.wasFocused {
 					ed.cancelPredict()
-					if ed.deco.Suggestion != nil {
+					if spelling.SuggestionOf(ed.deco.Annotations) != nil {
 						ed.Glance(vocab.Input{Intent: profile.SetSuggestion{}, At: time.Unix(0, 0).Add(innerC.Now())})
 						pl = el.relayout()
 					}

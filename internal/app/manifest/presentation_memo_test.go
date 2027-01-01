@@ -7,6 +7,7 @@ import (
 
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/engine"
+	"github.com/caelyreth/incipit/internal/editor/policies/deletion"
 	"github.com/caelyreth/incipit/internal/editor/policies/tags"
 	"github.com/caelyreth/incipit/internal/editor/policy"
 	"github.com/caelyreth/incipit/internal/editor/present"
@@ -98,7 +99,7 @@ func TestAnAnnotationInAUnitPresentsItAgain(t *testing.T) {
 	view, _ := p.e.View(1)
 	plain := pr.Present(prog, store, snap, &view, []doc.ID{unit})[0]
 	ref, _ := vocab.FirstTextSlot(mustNode(t, snap, unit))
-	view.Annotations, _ = view.Annotations.Add(policy.Annotation{Kind: policy.Armed, Owner: tags.ID,
+	view.Annotations, _ = view.Annotations.Add(policy.Annotation{Kind: deletion.Armed, Owner: tags.ID,
 		Anchor: policy.Between(doc.At(ref, 0), doc.At(ref, 3)), Lifetime: policy.WithView})
 	noted := pr.Present(prog, store, snap, &view, []doc.ID{unit})[0]
 	fresh := present.NewPresenter(prog.Profile()).Present(prog, store, snap, &view, []doc.ID{unit})[0]
@@ -235,7 +236,7 @@ func TestKeptFactsAreFreshOnes(t *testing.T) {
 	same("after a join", view())
 	v := view()
 	ref, _ := vocab.FirstTextSlot(mustNode(t, p.e.Snapshot(), p.e.Units(1)[0].ID))
-	v.Annotations, _ = v.Annotations.Add(policy.Annotation{Kind: policy.Armed, Owner: tags.ID,
+	v.Annotations, _ = v.Annotations.Add(policy.Annotation{Kind: deletion.Armed, Owner: tags.ID,
 		Anchor: policy.Between(doc.At(ref, 0), doc.At(ref, 2)), Lifetime: policy.WithView})
 	same("with an annotation", v)
 	same("without it again", view())

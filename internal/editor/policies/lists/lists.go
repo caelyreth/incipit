@@ -64,7 +64,7 @@ func leave(c *policy.Ctx, _ vocab.Break, at policy.At[*doc.Node]) policy.Result 
 	if !ok {
 		return policy.Swallow
 	}
-	return policy.Result{Edits: []vocab.Edit{l.Step(vocab.Backward)}, Effects: []policy.Effect{{Kind: policy.EffectReveal}}}
+	return policy.Result{Edits: []vocab.Edit{l.Step(vocab.Backward)}, Effects: []policy.Effect{policy.EffectReveal.Emit()}}
 }
 
 // itemNextAttrs returns the attributes for a new item continuing b: a task
@@ -102,7 +102,7 @@ func splitItem(c *policy.Ctx, _ vocab.Break, _ policy.At[*doc.Node]) policy.Resu
 			Parent: parent, Slot: slot, Index: index,
 			Nodes: []*doc.Node{vocab.NewBlock(r.Schema(), profile.Item, itemNextAttrs(block))},
 		}))
-		res.Effects = []policy.Effect{{Kind: policy.EffectReveal}}
+		res.Effects = []policy.Effect{policy.EffectReveal.Emit()}
 		return res
 	}
 	var split doc.ID
@@ -131,7 +131,7 @@ func splitItem(c *policy.Ctx, _ vocab.Break, _ policy.At[*doc.Node]) policy.Resu
 		}
 		return doc.Collapsed(doc.CaretAt(doc.Pos{Node: r.Root().ID()}))
 	}
-	res.Effects = []policy.Effect{{Kind: policy.EffectReveal}}
+	res.Effects = []policy.Effect{policy.EffectReveal.Emit()}
 	return res
 }
 
@@ -197,7 +197,7 @@ func pasteLines(c *policy.Ctx, in vocab.Paste, _ policy.At[*doc.Node]) policy.Re
 		}
 		return nil
 	})
-	res := policy.Result{Edits: edits, Effects: []policy.Effect{{Kind: policy.EffectReveal}}}
+	res := policy.Result{Edits: edits, Effects: []policy.Effect{policy.EffectReveal.Emit()}}
 	res.Then = func(r doc.Reader) doc.Selection {
 		if end == nil {
 			at := pos

@@ -72,7 +72,7 @@ func TestSeekShowsEveryMatchAndSelectsTheNextFromTheSelection(t *testing.T) {
 	if p.selected() != [2]int{0, 6} {
 		t.Fatalf("selected %v", p.selected())
 	}
-	if len(pub.Effects) == 0 || pub.Effects[0].Kind != policy.EffectReveal {
+	if len(pub.Effects) == 0 || !policy.EffectReveal.Is(pub.Effects[0]) {
 		t.Fatalf("the match is not shown: %+v", pub.Effects)
 	}
 	if len(p.view().Annotations.Of(find.Flash)) != 1 {

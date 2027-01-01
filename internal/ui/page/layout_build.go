@@ -8,6 +8,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/caelyreth/incipit/internal/editor/doc"
+	"github.com/caelyreth/incipit/internal/editor/policies/spelling"
 	"github.com/caelyreth/incipit/internal/editor/policy"
 	"github.com/caelyreth/incipit/internal/editor/present"
 	"github.com/caelyreth/incipit/internal/editor/profile"
@@ -39,7 +40,8 @@ const sweepSketches = 64
 // hint, when given, is the layout before, unit for unit: a sketch standing
 // where it stood there is taken from it rather than looked up.
 func (lc *layoutCache) build(pres []*present.Presentation, hint []*unitLayout, deco present.Decorations, th present.Theme, m Metrics, ins map[doc.ID]objectIn) *pageLayout {
-	lc.sugg = deco.Suggestion
+	sugg := spelling.SuggestionOf(deco.Annotations)
+	lc.sugg = sugg
 	defer func() { lc.sugg = nil }()
 	pl := &pageLayout{slots: map[doc.SlotRef]*unitLayout{}, gaps: map[doc.Caret]place{}}
 	lc.gen++
@@ -88,7 +90,7 @@ func (lc *layoutCache) build(pres []*present.Presentation, hint []*unitLayout, d
 		if c := deco.Composition; c != nil && holdsSlot(p, c.At.Ref()) {
 			key.comp = fmt.Sprintf("%v|%s|%v", c.At, c.Text, c.Selected)
 		}
-		if s := deco.Suggestion; s != nil && deco.Composition == nil && holdsSlot(p, s.At.Ref()) {
+		if s := sugg; s != nil && deco.Composition == nil && holdsSlot(p, s.At.Ref()) {
 			key.sugg = fmt.Sprintf("%v|%s", s.At, s.Text)
 		}
 		size := float32(0)

@@ -88,7 +88,7 @@ func TestAnIgnoredWordStopsWavingAndALearnedOneAsksTheHost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(pub.Effects, policy.Effect{Kind: policy.EffectLearnWord, Data: profile.LearnWord{Word: "teh"}}) {
+	if !slices.Contains(pub.Effects, spelling.EffectLearnWord.Make(profile.LearnWord{Word: "teh"})) {
 		t.Fatalf("effects %+v", pub.Effects)
 	}
 	if got := p.misspelled(); len(got) != 0 {
@@ -293,7 +293,7 @@ func TestALoneTypedWordWavesOnAMoveButNotOnASuggestion(t *testing.T) {
 func (p *page) asksAfter(s string) bool {
 	p.t.Helper()
 	asks := func(pub *engine.Published) bool {
-		return slices.ContainsFunc(pub.Effects, func(fx policy.Effect) bool { return fx.Kind == policy.EffectPredict })
+		return slices.ContainsFunc(pub.Effects, spelling.EffectPredict.Is)
 	}
 	var last *engine.Published
 	for _, r := range s {
@@ -346,7 +346,7 @@ func TestInlinePredictionDefaultsOffAndSkipsNonProse(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, fx := range pub.Effects {
-		if fx.Kind == policy.EffectPredict {
+		if spelling.EffectPredict.Is(fx) {
 			t.Fatalf("did not expect EffectPredict when spelling.predict defaults off")
 		}
 	}
@@ -393,11 +393,11 @@ func TestInlinePredictionLifecyclePrefixTrimTabAcceptAndDismiss(t *testing.T) {
 	v, _ := p.e.View(1)
 	caret := v.Selection.Head.Pos
 
-	// Setting a suggestion populates Decorations.Suggestion and hides competing guides.
+	// Setting a suggestion populates the spelling suggestion annotation and hides competing guides.
 	p.do(profile.SetSuggestion{At: caret, Text: "romising"})
 	deco := p.e.Decorations(1)
-	if deco.Suggestion == nil || deco.Suggestion.Text != "romising" || deco.Suggestion.At != caret {
-		t.Fatalf("Decorations.Suggestion = %+v, want %q at %+v", deco.Suggestion, "romising", caret)
+	if sugg := spelling.SuggestionOf(deco.Annotations); sugg == nil || sugg.Text != "romising" || sugg.At != caret {
+		t.Fatalf("Suggestion = %+v, want %q at %+v", sugg, "romising", caret)
 	}
 	if len(deco.Guides) != 0 {
 		t.Fatalf("expected Guides hidden while Suggestion is shown, got %+v", deco.Guides)
@@ -410,18 +410,18 @@ func TestInlinePredictionLifecyclePrefixTrimTabAcceptAndDismiss(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, fx := range pub.Effects {
-		if fx.Kind == policy.EffectPredict {
+		if spelling.EffectPredict.Is(fx) {
 			t.Fatalf("did not expect EffectPredict while prefix-trimming an active Suggestion")
 		}
 	}
 	deco = p.e.Decorations(1)
-	if deco.Suggestion == nil || deco.Suggestion.Text != "omising" {
-		t.Fatalf("after typing 'r', Suggestion = %+v, want \"omising\"", deco.Suggestion)
+	if sugg := spelling.SuggestionOf(deco.Annotations); sugg == nil || sugg.Text != "omising" {
+		t.Fatalf("after typing 'r', Suggestion = %+v, want \"omising\"", sugg)
 	}
 
 	// Dismiss (Escape) clears Suggestion without leaving/selecting the enclosing pair.
 	p.do(vocab.Dismiss{})
-	if p.e.Decorations(1).Suggestion != nil {
+	if spelling.SuggestionOf(p.e.Decorations(1).Annotations) != nil {
 		t.Fatalf("expected Suggestion cleared on Dismiss")
 	}
 	v, _ = p.e.View(1)
@@ -432,7 +432,7 @@ func TestInlinePredictionLifecyclePrefixTrimTabAcceptAndDismiss(t *testing.T) {
 	// Re-arm Suggestion inside a pair: Tab (Leave) accepts it as the innermost rule in one undo step.
 	p.do(profile.SetSuggestion{At: v.Selection.Head.Pos, Text: "omising"})
 	p.do(vocab.Leave{})
-	if p.e.Decorations(1).Suggestion != nil {
+	if spelling.SuggestionOf(p.e.Decorations(1).Annotations) != nil {
 		t.Fatalf("expected Suggestion cleared after Tab accept")
 	}
 	p.want("page(paragraph([it is uncompromising]))")
@@ -443,7 +443,7 @@ func TestInlinePredictionLifecyclePrefixTrimTabAcceptAndDismiss(t *testing.T) {
 	v, _ = p.e.View(1)
 	p.do(profile.SetSuggestion{At: v.Selection.Head.Pos, Text: "omising"})
 	p.do(vocab.Move{Unit: vocab.ByGrapheme, Dir: vocab.Backward})
-	if p.e.Decorations(1).Suggestion != nil {
+	if spelling.SuggestionOf(p.e.Decorations(1).Annotations) != nil {
 		t.Fatalf("expected Suggestion cleared on Move")
 	}
 }

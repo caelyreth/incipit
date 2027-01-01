@@ -14,7 +14,7 @@ func TestHostEffectsReachTheHost(t *testing.T) {
 	var got []policy.EffectKind
 	el.Editor.Effect = func(fx policy.Effect) { got = append(got, fx.Kind) }
 	el.Editor.Do(vocab.Undo{}, time.Unix(700, 0))
-	if len(got) != 1 || got[0] != policy.EffectBeep {
+	if len(got) != 1 || got[0] != policy.EffectBeep.Kind {
 		t.Fatalf("effects = %v, want one beep", got)
 	}
 }

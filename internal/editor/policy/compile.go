@@ -47,6 +47,9 @@ type Manifest struct {
 	Strict bool
 	// Profile is the document profile the program edits.
 	Profile vocab.Profile
+	// Caps are the format capabilities enabled for this compile. Zero
+	// defaults to vocab.CapsAll.
+	Caps vocab.CapabilitySet
 }
 
 // OptionInfo is an option in the catalog.
@@ -130,6 +133,7 @@ type Program struct {
 	version  uint64
 	strict   bool
 	profile  vocab.Profile
+	caps     vocab.CapabilitySet
 	policies []*P
 	rank     map[string]int
 	orders   []Order
@@ -152,10 +156,11 @@ type Program struct {
 	offered    []OfferedGroup
 	states     []stateDecl
 
-	paints      []Paint
-	projecting  []FactID
-	styling     []Styling
-	decorations []Decoration
+	paints         []Paint
+	projecting     []FactID
+	styling        []Styling
+	decorations    []Decoration
+	suppressGuides map[AnnotationKind]bool
 
 	stackMu sync.Mutex
 	stacks  map[stackKey]*Stack
@@ -175,6 +180,9 @@ func (p *Program) Version() uint64 { return p.version }
 
 // Profile is the document profile the program edits; nil when none.
 func (p *Program) Profile() vocab.Profile { return p.profile }
+
+// Caps are the format capabilities enabled for this program.
+func (p *Program) Caps() vocab.CapabilitySet { return p.caps }
 
 // Report is the compile report.
 func (p *Program) Report() *Report { return p.report }
@@ -225,14 +233,24 @@ func (p *Program) Guides() []Guide           { return p.guides }
 func (p *Program) Strict() bool              { return p.strict }
 
 // HasAnnotationKind reports whether annotations of k survive in this
-// program: core kinds always do, others while their owner is enabled.
+// program: only while a policy declaring k is enabled.
 func (p *Program) HasAnnotationKind(k AnnotationKind) bool {
-	switch k {
-	case Armed:
-		return true
-	}
 	for key := range p.annotation {
 		if key.kind == k {
+			return true
+		}
+	}
+	return false
+}
+
+// SuppressesGuides reports whether any active annotation in anns suppresses
+// competing key guides.
+func (p *Program) SuppressesGuides(anns Annotations) bool {
+	if len(p.suppressGuides) == 0 || anns.Len() == 0 {
+		return false
+	}
+	for _, a := range anns.All() {
+		if p.suppressGuides[a.Kind] {
 			return true
 		}
 	}
@@ -251,17 +269,23 @@ func (p *Program) CheckAnnotation(r doc.Reader, a Annotation) bool {
 // Compile builds every enabled policy with its option values, resolves,
 // lowers and checks, and emits a program.
 func Compile(m Manifest, values Values) (*Program, error) {
+	caps := m.Caps
+	if caps == 0 {
+		caps = vocab.CapsAll
+	}
 	prog := &Program{
-		version:    programVersion.Add(1),
-		strict:     m.Strict,
-		profile:    m.Profile,
-		rank:       map[string]int{},
-		orders:     m.Resolve,
-		table:      map[tableKey][]*rule{},
-		phases:     map[doc.Phase][]*rewrite{},
-		analyzerOf: map[FactID]*analyzer{},
-		factDecls:  map[FactID]*factDecl{},
-		annotation: map[annotationKey]AnnotationCheck{},
+		version:        programVersion.Add(1),
+		strict:         m.Strict,
+		profile:        m.Profile,
+		caps:           caps,
+		rank:           map[string]int{},
+		orders:         m.Resolve,
+		table:          map[tableKey][]*rule{},
+		phases:         map[doc.Phase][]*rewrite{},
+		analyzerOf:     map[FactID]*analyzer{},
+		factDecls:      map[FactID]*factDecl{},
+		annotation:     map[annotationKey]AnnotationCheck{},
+		suppressGuides: map[AnnotationKind]bool{},
 		commands:   map[vocab.CommandID]Command{},
 		stacks:     map[stackKey]*Stack{},
 		cands:      map[candidateKey][]*rule{},
@@ -282,7 +306,7 @@ func Compile(m Manifest, values Values) (*Program, error) {
 		if v, ok := values[EnabledKey(pol.id)].(bool); ok && pol.id != CoreID {
 			enabled = v
 		}
-		p := &P{policy: pol, values: values}
+		p := &P{policy: pol, values: values, caps: caps}
 		pol.build(p)
 		info := PolicyInfo{ID: pol.id, Enabled: enabled, Label: pol.meta.label, Description: pol.meta.description, Showcase: p.showcase, Unlisted: p.unlisted}
 		info.Options = append(info.Options, OptionInfo{Key: EnabledKey(pol.id), Kind: OptionBool, Default: true, Label: "settings." + pol.id + ".enabled"})
@@ -337,6 +361,9 @@ func Compile(m Manifest, values Values) (*Program, error) {
 				continue
 			}
 			prog.annotation[key] = d.check
+		}
+		for _, k := range p.suppressGuides {
+			prog.suppressGuides[k] = true
 		}
 		for _, c := range p.commands {
 			if _, ok := prog.commands[c.ID]; ok {
@@ -432,11 +459,6 @@ func Compile(m Manifest, values Values) (*Program, error) {
 			if r.fn == nil {
 				rep.errorf("rewrite %s has no function", r.id())
 				continue
-			}
-			for _, k := range r.demands {
-				if !produced(k) {
-					rep.Dropped = append(rep.Dropped, fmt.Sprintf("%s: nothing produces %s", r.id(), k))
-				}
 			}
 			prog.phases[r.phase] = append(prog.phases[r.phase], r)
 		}

@@ -57,6 +57,8 @@ const (
 	Transaction
 	// ForView: as long as the view.
 	ForView
+	// Predicate: dropped when Cond(Settlement) returns true.
+	Predicate
 )
 
 // Lifetime is an annotation's lifetime.
@@ -66,6 +68,8 @@ type Lifetime struct {
 	Span *Anchor
 	// At is the Deadline time.
 	At time.Time
+	// Cond is the Predicate drop condition.
+	Cond func(Settlement) bool
 }
 
 // Lifetimes.
@@ -78,6 +82,9 @@ var (
 
 // Until lives until t.
 func Until(t time.Time) Lifetime { return Lifetime{Kind: Deadline, At: t} }
+
+// UntilCond drops the annotation once drop returns true at settlement.
+func UntilCond(drop func(Settlement) bool) Lifetime { return Lifetime{Kind: Predicate, Cond: drop} }
 
 // Annotation is state a rule created that content alone can't reveal. It
 // belongs to a view, is mapped through every transaction, and is dropped
@@ -239,10 +246,18 @@ type Settlement struct {
 	Edited bool
 	// Head is the selection head after it.
 	Head doc.Caret
+	// Selection is the settled selection.
+	Selection doc.Selection
+	// Composing reports whether an IME composition is active.
+	Composing bool
+	// Intent is the intent that ran the transaction, or nil.
+	Intent vocab.Intent
 	// Now is the intent's time.
 	Now time.Time
 	// Kinds are the annotation kinds the program still has.
 	Kinds func(AnnotationKind) bool
+	// Fresh is set per annotation during Settle when a.Origin == Tx.
+	Fresh bool
 }
 
 // Settle ends the lifetimes a finished transaction ends. Annotations the
@@ -269,6 +284,13 @@ func (s Annotations) Settle(st Settlement) Annotations {
 			return !span.Touches(st.Head)
 		case Deadline:
 			return !st.Now.Before(a.Lifetime.At)
+		case Predicate:
+			if a.Lifetime.Cond == nil {
+				return false
+			}
+			cur := st
+			cur.Fresh = fresh
+			return a.Lifetime.Cond(cur)
 		}
 		return false
 	})
@@ -306,6 +328,12 @@ func (p *P) Annotation(kind AnnotationKind, check AnnotationCheck) {
 // group, such as the armed highlight.
 func (p *P) Decorate(kind AnnotationKind, group vocab.Group) {
 	p.decorations = append(p.decorations, Decoration{Kind: kind, Group: group, Owner: p.policy.id})
+}
+
+// SuppressGuides hides competing key guides while an annotation of kind is
+// active in the view.
+func (p *P) SuppressGuides(kind AnnotationKind) {
+	p.suppressGuides = append(p.suppressGuides, kind)
 }
 
 // Decoration is a presentation contribution over annotations.

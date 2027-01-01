@@ -20,8 +20,6 @@ const (
 	LevelAnnotation
 	// LevelBoundary is the boundary between two blocks a caret crosses.
 	LevelBoundary
-	// LevelSuggestion is the view's inline prediction, at the caret.
-	LevelSuggestion
 )
 
 // Level is one entry of the scope stack.
@@ -75,8 +73,6 @@ func (l *Level) String() string {
 		return fmt.Sprintf("slot:%s", l.Slot)
 	case LevelFact:
 		return fmt.Sprintf("fact:%s[%d,%d]", l.Fact.Kind, l.Fact.Outer.From.At, l.Fact.Outer.To.At)
-	case LevelSuggestion:
-		return "suggestion"
 	case LevelAnnotation:
 		return "annotation:" + l.Annotation.Kind.String()
 	case LevelBoundary:
@@ -105,14 +101,13 @@ func (s *Stack) String() string {
 }
 
 type stackKey struct {
-	root    *doc.Node
-	slot    doc.SlotRef
-	segment int
-	gap     int
-	ann     AnnotationID
-	nann    int
-	sugg    bool
-	suggAt  doc.Pos
+	root      *doc.Node
+	slot      doc.SlotRef
+	segment   int
+	gap       int
+	ann       AnnotationID
+	nann      int
+	scopedOff int
 	// stop places the caret among glyphs, which are levels while
 	// the caret is inside them.
 	stop int
@@ -129,11 +124,14 @@ func (p *Program) stackAt(store *Store, r doc.Reader, view *View, caret doc.Care
 		pos = doc.Pos{Node: owner.ID()}
 		ref = pos.Ref()
 	}
-	key := stackKey{root: r.Root(), slot: ref, gap: -1, stop: caret.Stop}
+	key := stackKey{root: r.Root(), slot: ref, gap: -1, scopedOff: -1, stop: caret.Stop}
 	if view != nil {
 		key.ann, key.nann = view.Annotations.next, view.Annotations.Len()
-		if view.Suggestion != nil {
-			key.sugg, key.suggAt = true, view.Suggestion.At
+		for _, a := range view.Annotations.All() {
+			if a.Kind.Scoped() && a.Anchor.From.Pos.Ref() == ref {
+				key.scopedOff = pos.Offset
+				break
+			}
 		}
 	}
 	inline := ref.Slot < owner.NumSlots() && owner.Slot(ref.Slot).IsInline()
@@ -194,14 +192,6 @@ func (p *Program) stackAt(store *Store, r doc.Reader, view *View, caret doc.Care
 				Class: LevelAnnotation, Node: owner, Slot: ref, Annotation: &a,
 				Start: a.Anchor.From, End: a.Anchor.To,
 				keys: []Scope{annotationScope(a.Kind)}, prog: p,
-			})
-		}
-		if view.Suggestion != nil && view.Suggestion.At == pos {
-			s.Levels = append(s.Levels, &Level{
-				Class: LevelSuggestion, Node: owner, Slot: ref,
-				Start: doc.Caret{Pos: pos, Stop: doc.StopFirst},
-				End:   doc.Caret{Pos: pos, Stop: doc.StopLast},
-				keys:  []Scope{suggestionScope}, prog: p,
 			})
 		}
 	}

@@ -16,6 +16,9 @@ const ID = "deletion"
 // GroupArmed is the highlight group for a structure armed for the next delete.
 var GroupArmed = vocab.NewGroup("armed", 0)
 
+// Armed is the view annotation marking a structure armed for the next delete.
+var Armed = policy.NewAnnotationKind("deletion.armed", true)
+
 // held is what the next delete takes: the first and last pieces of the
 // whole's extent, which tell one whole from another.
 type held struct{ first, last vocab.Edge }
@@ -24,8 +27,8 @@ func heldOf(extent []vocab.Edge) held { return held{extent[0], extent[len(extent
 
 // Policy is the deletion policy.
 var Policy = policy.Define(ID, func(p *policy.P) {
-	p.Annotation(policy.Armed, nil)
-	p.Decorate(policy.Armed, GroupArmed)
+	p.Annotation(Armed, nil)
+	p.Decorate(Armed, GroupArmed)
 	wholes := policy.Role(vocab.RoleStructure)
 	// A whole's inner edges are left, never deleted across, when it is a
 	// scope one leaves: deleting out of it is deleting toward it.
@@ -55,7 +58,7 @@ func hold(c *policy.Ctx, extent []vocab.Edge, remove vocab.Edit) policy.Result {
 	if len(extent) == 0 {
 		return policy.Swallow
 	}
-	res := policy.Result{DropKinds: []policy.AnnotationKind{policy.Armed}}
+	res := policy.Result{DropKinds: []policy.AnnotationKind{Armed}}
 	key := heldOf(extent)
 	if isHeld(c, key) {
 		res.Edits = []vocab.Edit{remove}
@@ -63,14 +66,14 @@ func hold(c *policy.Ctx, extent []vocab.Edge, remove vocab.Edit) policy.Result {
 	}
 	for _, e := range extent {
 		res.Annotate = append(res.Annotate, policy.Annotate{
-			Kind: policy.Armed, Anchor: policy.Anchor{From: e.From, To: e.To}, Data: key, Lifetime: policy.UntilNextIntent,
+			Kind: Armed, Anchor: policy.Anchor{From: e.From, To: e.To}, Data: key, Lifetime: policy.UntilNextIntent,
 		})
 	}
 	return res
 }
 
 func isHeld(c *policy.Ctx, key held) bool {
-	for _, a := range c.Annotations().Of(policy.Armed) {
+	for _, a := range c.Annotations().Of(Armed) {
 		if a.Owner == ID && a.Data == key {
 			return true
 		}

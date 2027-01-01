@@ -81,7 +81,7 @@ func (p *page) count(kind doc.Kind) int {
 func (p *page) armed() int {
 	v, _ := p.e.View(1)
 	n := 0
-	for _, a := range v.Annotations.Of(policy.Armed) {
+	for _, a := range v.Annotations.Of(Armed) {
 		if a.Owner == ID {
 			n++
 		}

@@ -209,13 +209,14 @@ func TestCompileChecks(t *testing.T) {
 	}
 }
 
-// Every owner keeps its own re-check for a shared core annotation kind.
+// Every owner keeps its own re-check for a shared annotation kind.
 func TestAnnotationChecksStayWithTheirOwner(t *testing.T) {
+	shared := NewAnnotationKind("test.shared", true)
 	always := Define("always", func(p *P) {
-		p.Annotation(Armed, func(doc.Reader, Annotation) bool { return true })
+		p.Annotation(shared, func(doc.Reader, Annotation) bool { return true })
 	})
 	never := Define("never", func(p *P) {
-		p.Annotation(Armed, func(doc.Reader, Annotation) bool { return false })
+		p.Annotation(shared, func(doc.Reader, Annotation) bool { return false })
 	})
 	prog, err := Compile(Manifest{Enabled: []*Policy{testCore, always, never}}, nil)
 	if err != nil {
@@ -230,7 +231,7 @@ func TestAnnotationChecksStayWithTheirOwner(t *testing.T) {
 		{"never", false},
 		{"gone", true},
 	} {
-		got := prog.CheckAnnotation(snap, Annotation{Kind: Armed, Owner: tc.owner})
+		got := prog.CheckAnnotation(snap, Annotation{Kind: shared, Owner: tc.owner})
 		if got != tc.want {
 			t.Errorf("owner %s: check = %v, want %v", tc.owner, got, tc.want)
 		}
@@ -238,14 +239,74 @@ func TestAnnotationChecksStayWithTheirOwner(t *testing.T) {
 }
 
 func TestADuplicateAnnotationDeclarationFailsCompile(t *testing.T) {
+	dupKind := NewAnnotationKind("test.dup", true)
 	dup := Define("dup", func(p *P) {
-		p.Annotation(Armed, nil)
-		p.Annotation(Armed, nil)
+		p.Annotation(dupKind, nil)
+		p.Annotation(dupKind, nil)
 	})
 	_, err := Compile(Manifest{Enabled: []*Policy{testCore, dup}}, nil)
 	var ce *CompileError
-	if !errors.As(err, &ce) || !strings.Contains(ce.Error(), "declares annotation armed twice") {
+	if !errors.As(err, &ce) || !strings.Contains(ce.Error(), "declares annotation test.dup twice") {
 		t.Fatalf("duplicate declaration not reported: %v", err)
+	}
+}
+
+func TestOpenEffectsPredicateLifetimeAndCapabilities(t *testing.T) {
+	// Open generic EffectDef[T] round-trips typed payloads and re-interns by name.
+	ef := NewEffectKind[string]("test.openEffect")
+	ef2 := NewEffectKind[string]("test.openEffect")
+	if ef.Kind != ef2.Kind {
+		t.Fatalf("same effect name got different kinds: %v vs %v", ef.Kind, ef2.Kind)
+	}
+	fx := ef.Make("hello")
+	if !ef.Is(fx) || EffectReveal.Is(fx) {
+		t.Fatalf("Is mismatch for %v", fx)
+	}
+	if got, ok := ef.Read(fx); !ok || got != "hello" {
+		t.Fatalf("Read = (%q, %v), want (\"hello\", true)", got, ok)
+	}
+
+	// Predicate lifetime UntilCond receives Fresh and Settlement context.
+	kind := NewAnnotationKind("test.pred", true)
+	var anns Annotations
+	anns, _ = anns.Add(Annotation{
+		Kind:   kind,
+		Owner:  "test",
+		Origin: 1,
+		Lifetime: UntilCond(func(st Settlement) bool {
+			return !st.Fresh && st.Composing
+		}),
+	})
+	anns = anns.Settle(Settlement{Tx: 1, Composing: true})
+	if anns.Len() != 1 {
+		t.Fatalf("fresh annotation dropped unexpectedly")
+	}
+	anns = anns.Settle(Settlement{Tx: 2, Composing: false})
+	if anns.Len() != 1 {
+		t.Fatalf("annotation dropped when predicate false")
+	}
+	anns = anns.Settle(Settlement{Tx: 3, Composing: true})
+	if anns.Len() != 0 {
+		t.Fatalf("annotation survived when predicate true")
+	}
+
+	// Manifest.Caps threads into P.Has(cap), defaulting to vocab.CapsAll.
+	var sawIn, sawMD bool
+	probe := Define("probe", func(p *P) {
+		sawIn = p.Has(vocab.CapMeta)
+		sawMD = p.Has(vocab.CapOpaqueHTML)
+	})
+	if _, err := Compile(Manifest{Enabled: []*Policy{testCore, probe}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !sawIn || !sawMD {
+		t.Fatalf("default caps = (in:%v md:%v), want (true, true)", sawIn, sawMD)
+	}
+	if _, err := Compile(Manifest{Enabled: []*Policy{testCore, probe}, Caps: vocab.CapsIn}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !sawIn || sawMD {
+		t.Fatalf("CapsIn = (in:%v md:%v), want (true, false)", sawIn, sawMD)
 	}
 }
 

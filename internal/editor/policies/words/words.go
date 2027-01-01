@@ -19,6 +19,9 @@ import (
 // ID is the policy's id.
 const ID = "words"
 
+// EffectLookUp asks the host to show a dictionary/definition popup for text.
+var EffectLookUp = policy.NewEffectKind[profile.LookUpAsk]("words.lookup")
+
 var NearbyContent = policy.Bool("nearbyContent", false, policy.Label("settings.words.nearbyContent"), policy.Description("settings.words.nearbyContent.description"))
 
 // Policy is the words policy. It answers a caret's units; core owns what
@@ -110,8 +113,7 @@ func lookUp(c *policy.Ctx, in profile.LookUp, _ policy.At[doc.SlotRef]) policy.R
 	if text == "" {
 		return policy.Pass
 	}
-	return policy.Result{Effects: []policy.Effect{{Kind: policy.EffectLookUp,
-		Data: profile.LookUpAsk{Slot: ref, From: from, To: to, Text: text}}}}
+	return policy.Result{Effects: []policy.Effect{EffectLookUp.Make(profile.LookUpAsk{Slot: ref, From: from, To: to, Text: text})}}
 }
 
 // wordOver is the word holding the grapheme on the over side of off,

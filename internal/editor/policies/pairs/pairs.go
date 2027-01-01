@@ -311,7 +311,7 @@ func openPair(k kind) func(*policy.Ctx, vocab.Type, policy.At[doc.SlotRef]) poli
 		}
 		res := policy.Do(replaceMarks(vocab.Span{Slot: at.Ref(), From: at.Offset, To: at.Offset}, k.open+k.close, marks, inherit))
 		res = res.With(doc.Collapsed(doc.CaretAt(inner)))
-		res.Effects = []policy.Effect{{Kind: policy.EffectReveal}}
+		res.Effects = []policy.Effect{policy.EffectReveal.Emit()}
 		return res
 	}
 }

@@ -209,7 +209,7 @@ func typeText(c *policy.Ctx, in vocab.Type, _ policy.At[doc.SlotRef]) policy.Res
 	if spec, ok := vocab.SlotSpec(c.Doc(), pos.Ref()); ok && spec.Blocks {
 		res.Then = o.caret
 	}
-	res.Effects = []policy.Effect{{Kind: policy.EffectReveal}}
+	res.Effects = []policy.Effect{policy.EffectReveal.Emit()}
 	return res
 }
 
@@ -459,7 +459,7 @@ func breakBlock(c *policy.Ctx, _ vocab.Break, _ policy.At[doc.SlotRef]) policy.R
 	}
 	if clear == nil && vocab.HoldsNothing(block) && vocab.CanLift(r, block.ID()) {
 		res := policy.Do(vocab.Lift(block.ID()))
-		res.Effects = []policy.Effect{{Kind: policy.EffectReveal}}
+		res.Effects = []policy.Effect{policy.EffectReveal.Emit()}
 		return res
 	}
 	if clear == nil && pos.Offset == 0 && pos.Slot == 0 && block.Slot(0).Len() > 0 {
@@ -474,7 +474,7 @@ func breakBlock(c *policy.Ctx, _ vocab.Break, _ policy.At[doc.SlotRef]) policy.R
 			return policy.Swallow
 		}
 		res := policy.Do(vocab.Ops(doc.Insert{Parent: parent, Slot: slot, Index: index, Nodes: []*doc.Node{vocab.NewBlock(r.Schema(), kind, attrs)}}))
-		res.Effects = []policy.Effect{{Kind: policy.EffectReveal}}
+		res.Effects = []policy.Effect{policy.EffectReveal.Emit()}
 		return res
 	}
 	// The block split is the one the caret stands in once the selection is
@@ -495,7 +495,7 @@ func breakBlock(c *policy.Ctx, _ vocab.Break, _ policy.At[doc.SlotRef]) policy.R
 		return vocab.Split(at, kind, attrs)(tx)
 	})...)
 	res.Then = func(r doc.Reader) doc.Selection { return startOfNext(split)(r) }
-	res.Effects = []policy.Effect{{Kind: policy.EffectReveal}}
+	res.Effects = []policy.Effect{policy.EffectReveal.Emit()}
 	return res
 }
 
@@ -590,7 +590,7 @@ func paste(c *policy.Ctx, in vocab.Paste, _ policy.At[doc.SlotRef]) policy.Resul
 		}
 		return nil
 	})
-	res := policy.Result{Edits: edits, Effects: []policy.Effect{{Kind: policy.EffectReveal}}}
+	res := policy.Result{Edits: edits, Effects: []policy.Effect{policy.EffectReveal.Emit()}}
 	res.Then = func(r doc.Reader) doc.Selection {
 		if end == nil {
 			// Content ending in no text, as a figure: the caret after it.

@@ -321,10 +321,6 @@ func (e *Engine) process(viewID uint64, in vocab.Input, commit bool) (result pro
 	tx := e.snap.Begin(doc.Origin{Class: class, Phase: doc.PhaseHandler})
 	tx.SetPolicy(out.Policy)
 	before := view.Selection
-	// A suggestion lasts one input: whatever the input's rule, a rewrite or
-	// an observer does not set again goes (settleSuggestion), so an observer
-	// still reads the one the writer saw.
-	suggested := view.Suggestion
 	held := e.note(viewID, e.snap, &view)
 	var effects []policy.Effect
 	var deadlines []time.Time
@@ -346,7 +342,7 @@ func (e *Engine) process(viewID uint64, in vocab.Input, commit bool) (result pro
 		if perr != nil {
 			// A plan refused, or carried part way, leaves the page as it was.
 			trace.Notes = append(trace.Notes, perr.Error())
-			effects = append(effects, policy.Effect{Kind: policy.EffectBeep})
+			effects = append(effects, policy.EffectBeep.Emit())
 			plan = nil
 			tx = e.snap.Begin(doc.Origin{Class: class, Phase: doc.PhaseHandler})
 			tx.SetPolicy(out.Policy)
@@ -418,7 +414,7 @@ func (e *Engine) process(viewID uint64, in vocab.Input, commit bool) (result pro
 					trace.Rewrites = append(trace.Rewrites, policy.RewriteTrace{Rule: rw.ID(), Phase: phase, Site: site, Records: len(recs)})
 				}
 				st := doc.Steps(tx.Steps()[stepStart:])
-				if rres.SeparateUndo && len(st) > 0 && splitStep < 0 {
+				if rw.Undo() == policy.SeparateUndo && len(st) > 0 && splitStep < 0 {
 					splitStep = stepStart
 					splitSel = preSel
 				}
@@ -447,7 +443,6 @@ func (e *Engine) process(viewID uint64, in vocab.Input, commit bool) (result pro
 	view.Selection = e.settleSelection(viewID, next, &view)
 	view.Pending = view.Pending.Settle(seq, headCaret(next, view.Selection))
 	if !commit {
-		settleSuggestion(&view, suggested, in.Intent)
 		return processed{preview: Outcome{
 			Available: out.Available() && (changed || view.Selection != before || plan != nil || res.History == nil),
 			Rule:      out.Rule, Selection: view.Selection, Steps: allSteps,
@@ -476,15 +471,17 @@ func (e *Engine) process(viewID uint64, in vocab.Input, commit bool) (result pro
 		trace.Observers = append(trace.Observers, o.ID())
 	}
 
-	settleSuggestion(&view, suggested, in.Intent)
-
 	// Lifetimes and owners' checks.
 	head := headCaret(next, view.Selection)
-	settle := policy.Settlement{Tx: seq, Edited: changed, Head: head, Now: in.At, Kinds: prog.HasAnnotationKind}
+	settle := policy.Settlement{
+		Tx: seq, Edited: changed, Head: head, Selection: view.Selection,
+		Composing: view.Composition != nil, Intent: in.Intent, Now: in.At,
+		Kinds: prog.HasAnnotationKind,
+	}
 	view.Annotations = view.Annotations.Settle(settle)
 	view.Pending = view.Pending.Settle(seq, head)
 	view.Annotations = view.Annotations.Drop(func(a policy.Annotation) bool { return !prog.CheckAnnotation(next, a) })
-	if !isVertical(in.Intent) && !res.KeepGoal && res.GoalX == nil {
+	if !isVertical(in.Intent) && res.GoalX == nil {
 		view.GoalX = -1
 	}
 
@@ -539,9 +536,12 @@ func (e *Engine) process(viewID uint64, in vocab.Input, commit bool) (result pro
 			v.Selection = doc.MapSelection(doc.Steps(allSteps), v.Selection, carry)
 			v.Selection = e.settleSelection(id, next, v)
 			mapComposition(v, doc.Steps(allSteps))
-			v.Suggestion = nil
 		}
-		v.Annotations = v.Annotations.Settle(policy.Settlement{Tx: seq, Edited: changed, Head: headCaret(next, v.Selection), Now: in.At, Kinds: prog.HasAnnotationKind})
+		v.Annotations = v.Annotations.Settle(policy.Settlement{
+			Tx: seq, Edited: changed, Head: headCaret(next, v.Selection), Selection: v.Selection,
+			Composing: v.Composition != nil, Intent: in.Intent, Now: in.At,
+			Kinds: prog.HasAnnotationKind,
+		})
 		v.Pending = v.Pending.Settle(seq, headCaret(next, v.Selection))
 	}
 
@@ -600,22 +600,6 @@ func (e *Engine) syncViewObservers(viewID uint64, r *doc.Snapshot, v *policy.Vie
 	}
 }
 
-// settleSuggestion ends the suggestion a transaction left: the one it
-// started with, unless the input was a timer, and any that no longer
-// stands at a collapsed caret with nothing composing.
-func settleSuggestion(v *policy.View, started *policy.Suggestion, in vocab.Intent) {
-	if v.Suggestion == nil {
-		return
-	}
-	if _, timer := in.(vocab.Timer); v.Suggestion == started && !timer {
-		v.Suggestion = nil
-		return
-	}
-	if sel := v.Selection; v.Composition != nil || sel.Kind != doc.SelectText || !sel.IsCollapsed() || sel.Head.Pos != v.Suggestion.At {
-		v.Suggestion = nil
-	}
-}
-
 // applyView applies a result's view changes: composition, pending marks,
 // modes, annotations.
 // mapComposition carries v's composition over steps, as the document
@@ -659,13 +643,6 @@ func (e *Engine) applyView(v *policy.View, res policy.Result, owner string, seq 
 	if res.Composition != nil {
 		c := *res.Composition
 		v.Composition = &c
-	}
-	if res.EndSuggestion {
-		v.Suggestion = nil
-	}
-	if res.Suggestion != nil {
-		s := *res.Suggestion
-		v.Suggestion = &s
 	}
 	if len(res.Drop) > 0 {
 		v.Annotations = v.Annotations.Drop(func(a policy.Annotation) bool { return slices.Contains(res.Drop, a.ID) })

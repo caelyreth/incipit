@@ -7,7 +7,7 @@ import (
 
 	"github.com/caelyreth/incipit/internal/app/keymap"
 	"github.com/caelyreth/incipit/internal/editor/doc"
-	"github.com/caelyreth/incipit/internal/editor/policy"
+	"github.com/caelyreth/incipit/internal/editor/policies/spelling"
 	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 	"github.com/caelyreth/incipit/internal/ui/components"
@@ -41,7 +41,7 @@ type leavingSugg struct {
 }
 
 type suggMotion struct {
-	active  *policy.Suggestion
+	active  *spelling.Suggestion
 	start   time.Time
 	alpha   float32
 	last    suggSnap
@@ -51,9 +51,9 @@ type suggMotion struct {
 func (el *Element) stepSuggestion(pl *pageLayout, focused bool, now time.Time, animate bool) bool {
 	ed := el.Editor
 	m := &el.sugg
-	var cur *policy.Suggestion
+	var cur *spelling.Suggestion
 	if focused && ed != nil {
-		cur = ed.deco.Suggestion
+		cur = spelling.SuggestionOf(ed.deco.Annotations)
 	}
 	same := cur != nil && m.active != nil && *cur == *m.active
 	trimmed := cur != nil && m.active != nil &&
@@ -124,7 +124,7 @@ func (el *Element) stepSuggestion(pl *pageLayout, focused bool, now time.Time, a
 	return (cur != nil && animate && m.alpha < 1) || m.leaving != nil
 }
 
-func suggestionAccepted(snap *doc.Snapshot, prev policy.Suggestion) bool {
+func suggestionAccepted(snap *doc.Snapshot, prev spelling.Suggestion) bool {
 	if snap == nil || prev.Text == "" {
 		return false
 	}

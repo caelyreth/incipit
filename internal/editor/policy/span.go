@@ -141,21 +141,6 @@ func RegionWhere[R doc.Region](pred func(R) bool) Cond {
 	}}
 }
 
-// EveryBlockIn holds where the span touches text blocks, each of them
-// of kind k or inside a node of kind k: every one of the items selected,
-// say, in a list.
-func EveryBlockIn(k doc.Kind) Cond {
-	return Cond{test: func(c *Ctx) bool {
-		blocks := c.Span().Blocks
-		for _, b := range blocks {
-			if _, ok := Within(c.Doc(), b, k); !ok {
-				return false
-			}
-		}
-		return len(blocks) > 0
-	}}
-}
-
 // Within is the nearest node of kind k holding n, n itself included.
 func Within(r doc.Reader, n *doc.Node, k doc.Kind) (*doc.Node, bool) {
 	for id := n.ID(); ; {

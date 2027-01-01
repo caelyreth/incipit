@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/caelyreth/incipit/internal/editor/doc"
-	"github.com/caelyreth/incipit/internal/editor/policy"
+	"github.com/caelyreth/incipit/internal/editor/policies/spelling"
 	"github.com/caelyreth/incipit/internal/editor/present"
 	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
@@ -392,7 +392,7 @@ type layoutCache struct {
 	resized map[doc.ID]resize
 	// good is each formula's last source that set soundly.
 	good       map[lastGood]string
-	sugg       *policy.Suggestion
+	sugg       *spelling.Suggestion
 	themeID    uintptr
 	pictures   *Pictures
 	print      *printing

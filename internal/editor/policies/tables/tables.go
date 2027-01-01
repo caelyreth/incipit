@@ -162,7 +162,7 @@ func landIn(table doc.ID, at profile.CellCoord) func(doc.Reader) doc.Selection {
 func land(table doc.ID, at profile.CellCoord, edits ...vocab.Edit) policy.Result {
 	res := policy.Do(edits...)
 	res.Then = landIn(table, at)
-	res.Effects = []policy.Effect{{Kind: policy.EffectReveal}}
+	res.Effects = []policy.Effect{policy.EffectReveal.Emit()}
 	return res
 }
 
@@ -190,7 +190,7 @@ func insert(c *policy.Ctx, in profile.InsertTable, _ policy.At[doc.SlotRef]) pol
 		return nil
 	})
 	res.Then = func(r doc.Reader) doc.Selection { return landIn(table, profile.CellCoord{})(r) }
-	res.Effects = []policy.Effect{{Kind: policy.EffectReveal}}
+	res.Effects = []policy.Effect{policy.EffectReveal.Emit()}
 	return res
 }
 
@@ -582,6 +582,6 @@ func cellBelow(c *policy.Ctx, _ vocab.Break, at policy.At[*doc.Node]) policy.Res
 		at, _ := vocab.BlockCaret(r, gap, vocab.Backward)
 		return doc.Collapsed(at)
 	}
-	res.Effects = []policy.Effect{{Kind: policy.EffectReveal}}
+	res.Effects = []policy.Effect{policy.EffectReveal.Emit()}
 	return res
 }

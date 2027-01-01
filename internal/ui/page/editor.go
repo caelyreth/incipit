@@ -9,6 +9,8 @@ import (
 	"github.com/caelyreth/incipit/internal/app/storage"
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/engine"
+	"github.com/caelyreth/incipit/internal/editor/policies/spelling"
+	"github.com/caelyreth/incipit/internal/editor/policies/words"
 	"github.com/caelyreth/incipit/internal/editor/policy"
 	"github.com/caelyreth/incipit/internal/editor/present"
 	"github.com/caelyreth/incipit/internal/editor/profile"
@@ -246,15 +248,15 @@ func (ed *Editor) DoInput(in vocab.Input) bool {
 		ed.typed = false
 	}
 	for _, fx := range pub.Effects {
-		if fx.Kind == policy.EffectReveal {
+		if policy.EffectReveal.Is(fx) {
 			ed.reveal = true
 			continue
 		}
-		if ask, ok := fx.Data.(profile.LookUpAsk); ok && fx.Kind == policy.EffectLookUp {
+		if ask, ok := words.EffectLookUp.Read(fx); ok {
 			ed.lookUp = &ask
 			continue
 		}
-		if ask, ok := fx.Data.(profile.PredictAsk); ok && fx.Kind == policy.EffectPredict {
+		if ask, ok := spelling.EffectPredict.Read(fx); ok {
 			ed.predict(ask, ed.Engine.Version())
 			continue
 		}

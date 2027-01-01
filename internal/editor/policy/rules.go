@@ -3,6 +3,7 @@ package policy
 import (
 	"fmt"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/caelyreth/incipit/internal/editor/doc"
@@ -17,13 +18,6 @@ type Composition struct {
 	At       doc.Caret
 	Text     string
 	Selected [2]int
-}
-
-// Suggestion is an active inline prediction: ghost text shown ahead of
-// the caret, which is view state, not document content.
-type Suggestion struct {
-	At   doc.Pos
-	Text string
 }
 
 // Pending is the marks text typed at a caret takes instead of the marks
@@ -108,7 +102,6 @@ type View struct {
 	ID          uint64
 	Selection   doc.Selection
 	Composition *Composition
-	Suggestion  *Suggestion
 	// Pending is the marks typing at the caret takes, or nil.
 	Pending     *Pending
 	Annotations Annotations
@@ -132,26 +125,69 @@ type HistoryRequest struct {
 	TopLayer bool
 }
 
-// EffectKind is a view effect a result asks the renderer for.
-type EffectKind uint8
+// EffectKind identifies a view effect kind registered with NewEffectKind.
+type EffectKind uint16
 
-const (
+var effectKinds = struct {
+	mu    sync.Mutex
+	names []string
+	of    map[string]EffectKind
+}{of: map[string]EffectKind{}}
+
+// EffectDef is a typed view effect declaration: Make constructs an Effect
+// with payload T, and Read extracts it.
+type EffectDef[T any] struct {
+	Kind EffectKind
+	name string
+}
+
+// NewEffectKind registers a named view effect kind with payload type T.
+// Re-registering the same name returns the same EffectKind.
+func NewEffectKind[T any](name string) EffectDef[T] {
+	effectKinds.mu.Lock()
+	defer effectKinds.mu.Unlock()
+	if k, ok := effectKinds.of[name]; ok {
+		return EffectDef[T]{Kind: k, name: name}
+	}
+	effectKinds.names = append(effectKinds.names, name)
+	k := EffectKind(len(effectKinds.names))
+	effectKinds.of[name] = k
+	return EffectDef[T]{Kind: k, name: name}
+}
+
+func (k EffectKind) String() string {
+	effectKinds.mu.Lock()
+	defer effectKinds.mu.Unlock()
+	if k == 0 || int(k) > len(effectKinds.names) {
+		return fmt.Sprintf("effect(%d)", k)
+	}
+	return effectKinds.names[k-1]
+}
+
+// Make constructs an Effect carrying data.
+func (d EffectDef[T]) Make(data T) Effect { return Effect{Kind: d.Kind, Data: data} }
+
+// Emit constructs an Effect with no payload.
+func (d EffectDef[T]) Emit() Effect { return Effect{Kind: d.Kind} }
+
+// Is reports whether fx is of this effect kind.
+func (d EffectDef[T]) Is(fx Effect) bool { return fx.Kind == d.Kind }
+
+// Read extracts the typed payload when fx is of this effect kind.
+func (d EffectDef[T]) Read(fx Effect) (T, bool) {
+	if fx.Kind != d.Kind {
+		var zero T
+		return zero, false
+	}
+	v, ok := fx.Data.(T)
+	return v, ok
+}
+
+var (
 	// EffectReveal scrolls the selection head into view.
-	EffectReveal EffectKind = iota + 1
+	EffectReveal = NewEffectKind[struct{}]("reveal")
 	// EffectBeep signals a refused intent.
-	EffectBeep
-	// EffectMedia asks the host for media, or to use it: Data says what,
-	// as the profile has it. The host answers with an intent, if any.
-	EffectMedia
-	// EffectLookUp asks the host to show what text means: Data says
-	// which, as the profile has it.
-	EffectLookUp
-	// EffectLearnWord asks the host to add a word to the user's
-	// dictionary: Data says which, as the profile has it.
-	EffectLearnWord
-	// EffectPredict asks the host for an inline text prediction at a
-	// caret position: Data says where and what precedes it.
-	EffectPredict
+	EffectBeep = NewEffectKind[struct{}]("beep")
 )
 
 // Effect is a view effect.
@@ -188,9 +224,6 @@ type Result struct {
 	// Composition sets the composition; EndComposition clears it.
 	Composition    *Composition
 	EndComposition bool
-	// Suggestion sets the inline prediction; EndSuggestion clears it.
-	Suggestion    *Suggestion
-	EndSuggestion bool
 	// Pending sets the marks text typed at the resulting caret takes;
 	// DropPending clears them.
 	Pending     *doc.MarkSet
@@ -205,14 +238,9 @@ type Result struct {
 	Deadlines []time.Time
 	Effects   []Effect
 	History   *HistoryRequest
-	// SeparateUndo requests that edits produced by this rewrite land in their
-	// own undo step outside the active typing group.
-	SeparateUndo bool
 	// GoalX, when set, is the new remembered horizontal position; motion
 	// that is not vertical clears it.
 	GoalX *float64
-	// KeepGoal keeps the remembered horizontal position.
-	KeepGoal bool
 	// Makes, when set, is what the edits make of the text they replace,
 	// which a guide to the result's command names over that text.
 	Makes *Making
@@ -230,7 +258,6 @@ type Making struct {
 // Empty reports whether the result does nothing.
 func (r Result) Empty() bool {
 	return len(r.Edits) == 0 && r.Selection == nil && r.Then == nil && r.Composition == nil && !r.EndComposition &&
-		r.Suggestion == nil && !r.EndSuggestion &&
 		r.Pending == nil && !r.DropPending && r.Mode == nil && !r.DropMode &&
 		len(r.Annotate) == 0 && len(r.Drop) == 0 && len(r.DropKinds) == 0 && len(r.Deadlines) == 0 &&
 		len(r.Effects) == 0 && r.History == nil && r.GoalX == nil
@@ -262,13 +289,13 @@ func Compose(c *Ctx, in vocab.Compose, at doc.Caret) Result {
 		}
 	}
 	res.Composition = &Composition{At: at, Text: in.Preedit, Selected: in.Selected}
-	res.Effects = []Effect{{Kind: EffectReveal}}
+	res.Effects = []Effect{EffectReveal.Emit()}
 	return res
 }
 
 // Reveal sets the selection and scrolls it into view.
 func Reveal(s doc.Selection) Result {
-	return Result{Selection: &s, Effects: []Effect{{Kind: EffectReveal}}}
+	return Result{Selection: &s, Effects: []Effect{EffectReveal.Emit()}}
 }
 
 // With returns r with the selection set.
@@ -462,15 +489,24 @@ type Site struct {
 // output converges; it runs at most once per site per transaction.
 type RewriteFunc func(c *Ctx, s Site) Result
 
+// UndoMode controls how a rewrite's edits land in undo history.
+type UndoMode uint8
+
+const (
+	// SeparateUndo places edits produced by this rewrite in their own undo
+	// step outside the active typing group.
+	SeparateUndo UndoMode = 1
+)
+
 type rewrite struct {
 	policy   string
 	name     string
 	phase    doc.Phase
 	trigger  Trigger
 	extent   Extent
-	demands  []FactID
 	spares   []vocab.RoleID
 	produces []doc.RecordKind
+	undo     UndoMode
 	fn       RewriteFunc
 	order    int
 }
@@ -510,6 +546,9 @@ func (b *RewriteRule) Produces(kinds ...doc.RecordKind) *RewriteRule {
 	return b
 }
 
+// Undo configures how edits produced by this rewrite group in undo history.
+func (b *RewriteRule) Undo(mode UndoMode) *RewriteRule { b.r.undo = mode; return b }
+
 // Do sets the rewrite function.
 func (b *RewriteRule) Do(fn RewriteFunc) *RewriteRule { b.r.fn = fn; return b }
 
@@ -538,6 +577,7 @@ func (w Rewriter) ID() string                 { return w.r.id() }
 func (w Rewriter) Policy() string             { return w.r.policy }
 func (w Rewriter) Phase() doc.Phase           { return w.r.phase }
 func (w Rewriter) Trigger() Trigger           { return w.r.trigger }
+func (w Rewriter) Undo() UndoMode             { return w.r.undo }
 func (w Rewriter) Extent() Extent             { return w.r.extent }
 func (w Rewriter) Produces() []doc.RecordKind { return w.r.produces }
 

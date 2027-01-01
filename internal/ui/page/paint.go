@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/caelyreth/incipit/internal/editor/doc"
+	"github.com/caelyreth/incipit/internal/editor/policies/spelling"
 	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/ui/components"
 	"github.com/caelyreth/incipit/internal/ui/motion"
@@ -242,7 +243,7 @@ func (el *Element) paintSuggestionHint(p components.VectorPainter, view text.Rec
 		paintText(p, lv.shaped, ox+lv.textX, oy+lv.textY, ink.ScaleAlpha(lv.alpha))
 		paintCap(ox+lv.tabX, oy+lv.tabMidY-style.Height/2, lv.alpha)
 	}
-	if !focused || ed.deco.Suggestion == nil || el.sugg.alpha <= 0.004 {
+	if !focused || spelling.SuggestionOf(ed.deco.Annotations) == nil || el.sugg.alpha <= 0.004 {
 		return
 	}
 	for _, u := range ed.layout.units {

@@ -254,7 +254,7 @@ func step(c *policy.Ctx, in Step, _ policy.At[doc.SlotRef]) policy.Result {
 		at = previous(c.Doc(), all, from)
 	}
 	if at < 0 {
-		return policy.Result{Effects: []policy.Effect{{Kind: policy.EffectBeep}}}
+		return policy.Result{Effects: []policy.Effect{policy.EffectBeep.Emit()}}
 	}
 	return goTo(c, policy.Result{}, all[at])
 }
@@ -263,7 +263,7 @@ func step(c *policy.Ctx, in Step, _ policy.At[doc.SlotRef]) policy.Result {
 func goTo(c *policy.Ctx, res policy.Result, s Spot) policy.Result {
 	sel := doc.TextRange(doc.CaretAt(doc.At(s.Slot, s.From)), doc.CaretAt(doc.At(s.Slot, s.To)))
 	res.Selection = &sel
-	res.Effects = append(res.Effects, policy.Effect{Kind: policy.EffectReveal})
+	res.Effects = append(res.Effects, policy.EffectReveal.Emit())
 	res.DropKinds = append(res.DropKinds, Flash)
 	res.Annotate = append(res.Annotate, policy.Annotate{
 		Kind: Flash, Anchor: policy.Between(doc.At(s.Slot, s.From), doc.At(s.Slot, s.To)),

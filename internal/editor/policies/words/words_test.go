@@ -288,7 +288,7 @@ func TestARangeActsAloneWhateverTheUnit(t *testing.T) {
 // lookedUp is what the last intent asked the host to look up, if any.
 func lookedUp(pub *engine.Published) (profile.LookUpAsk, bool) {
 	for _, fx := range pub.Effects {
-		if ask, ok := fx.Data.(profile.LookUpAsk); ok && fx.Kind == policy.EffectLookUp {
+		if ask, ok := EffectLookUp.Read(fx); ok {
 			return ask, true
 		}
 	}

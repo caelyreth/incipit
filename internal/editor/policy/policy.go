@@ -41,28 +41,33 @@ func (p *Policy) ID() string { return p.id }
 // P is a policy being built. Each declaration it receives exists in the
 // compiled program only because the build made it.
 type P struct {
-	policy      *Policy
-	values      Values
-	options     []optionInfo
-	facts       []*factDecl
-	analyzers   []*analyzer
-	annotations []annotationDecl
-	decorations []Decoration
-	rules       []*rule
-	rewrites    []*rewrite
-	observers   []*observer
-	commands    []Command
-	showcase    *Showcase
-	unlisted    bool
-	paints      []Paint
-	guides      []Guide
-	states      []stateDecl
-	grouping    func(prev, next *doc.Entry) bool
-	errs        []error
+	policy         *Policy
+	values         Values
+	caps           vocab.CapabilitySet
+	options        []optionInfo
+	facts          []*factDecl
+	analyzers      []*analyzer
+	annotations    []annotationDecl
+	decorations    []Decoration
+	suppressGuides []AnnotationKind
+	rules          []*rule
+	rewrites       []*rewrite
+	observers      []*observer
+	commands       []Command
+	showcase       *Showcase
+	unlisted       bool
+	paints         []Paint
+	guides         []Guide
+	states         []stateDecl
+	grouping       func(prev, next *doc.Entry) bool
+	errs           []error
 }
 
 // ID is the id of the policy being built.
 func (p *P) ID() string { return p.policy.id }
+
+// Has reports whether every capability bit in cap is enabled for this compile.
+func (p *P) Has(cap vocab.CapabilitySet) bool { return p.caps.Has(cap) }
 
 func (p *P) fail(format string, args ...any) {
 	p.errs = append(p.errs, fmt.Errorf("policy %s: %s", p.policy.id, fmt.Sprintf(format, args...)))
