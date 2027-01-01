@@ -12,7 +12,7 @@ import (
 var catalogLanguages = []string{"en", "ja", "zh-Hans", "zh-Hant"}
 
 func init() {
-	i18n.RegisterCatalog("locales", "en", catalogLanguages, 1043)
+	i18n.RegisterCatalog("locales", "en", catalogLanguages, 1056)
 }
 
 // Languages returns the catalog's supported languages in priority order.
@@ -903,6 +903,18 @@ var msgTblExternalConflictKeepMine = [4]string{"Keep Mine", "自分の変更を�
 var msgTblOpenLink = [4]string{"Open Link", "リンクを開く", "打开链接", "開啟連結"}
 var msgTblCopyLink = [4]string{"Copy Link", "リンクをコピー", "复制链接", "複製連結"}
 var msgTblCouldntOpenLink = [4]string{"Couldn’t open link", "リンクを開けませんでした", "无法打开链接", "無法開啟連結"}
+var msgTblBlockMeta = [4]string{"Metadata", "メタデータ", "元数据", "中繼資料"}
+var msgTblBlockOpaqueHTML = [4]string{"HTML", "HTML", "HTML", "HTML"}
+var msgTblBlockOpaqueFrontmatter = [4]string{"Frontmatter", "フロントマター", "前置元数据", "前置中繼資料"}
+var msgTblBlockOpaqueReference = [4]string{"Reference", "参照定義", "引用定义", "參照定義"}
+var msgTblBlockOpaqueFootnote = [4]string{"Footnote", "脚注", "脚注", "腳註"}
+var msgTblBlockOpaqueRaw = [4]string{"Raw", "生データ", "原始块", "原始區塊"}
+var msgTblBlockCommentNote = [4]string{"Note", "メモ", "批注", "備註"}
+var msgTblBlockCommentScratch = [4]string{"Scratch", "下書き", "草稿", "草稿"}
+var msgTblRoleNote = [4]string{"Note", "メモ", "批注", "備註"}
+var msgTblRoleRegion = [4]string{"Block", "ブロック", "区块", "區塊"}
+var msgTblDescribeNote = [4]string{"writing note", "執筆メモ", "写作批注", "寫作備註"}
+var msgTblDescribeRegion = [4]string{"raw block", "生ブロック", "原始区块", "原始區塊"}
 
 // Untitled returns "Untitled".
 // A sheet's title while it has no heading.
@@ -15223,6 +15235,141 @@ func CouldntOpenLinkText() i18n.Text {
 	return i18n.Dynamic(func(_loc string) string { return In(_loc).CouldntOpenLink() })
 }
 
+// BlockMeta returns "Metadata".
+func BlockMeta() string                 { return In(i18n.Locale()).BlockMeta() }
+func (msgs Messages) BlockMeta() string { return catalogStatic(msgs.locale, &msgTblBlockMeta) }
+func BlockMetaText() i18n.Text {
+	return i18n.Dynamic(func(_loc string) string { return In(_loc).BlockMeta() })
+}
+
+// MetaEntriesCount returns "{count, plural, one {# field} other {# fields}}".
+func MetaEntriesCount(count int) string { return In(i18n.Locale()).MetaEntriesCount(count) }
+func MetaEntriesCountText(count int) i18n.Text {
+	return i18n.Dynamic(func(_loc string) string { return In(_loc).MetaEntriesCount(count) })
+}
+func (msgs Messages) MetaEntriesCount(count int) string {
+	_pseudo := i18n.IsPseudo(msgs.locale)
+	_idx := i18n.ResolveIndex(msgs.locale, catalogLanguages)
+	var _b strings.Builder
+	switch _idx {
+	default:
+		switch i18n.PluralCategoryInt(msgs.locale, count) {
+		case i18n.PluralOne:
+			_b.WriteString(i18n.FormatInt(msgs.locale, int64(count)))
+			_b.WriteString(" field")
+		default:
+			_b.WriteString(i18n.FormatInt(msgs.locale, int64(count)))
+			_b.WriteString(" fields")
+		}
+	case 1:
+		_b.WriteString(i18n.FormatInt(msgs.locale, int64(count)))
+		_b.WriteString(" 件の項目")
+	case 2:
+		_b.WriteString(i18n.FormatInt(msgs.locale, int64(count)))
+		_b.WriteString(" 个字段")
+	case 3:
+		_b.WriteString(i18n.FormatInt(msgs.locale, int64(count)))
+		_b.WriteString(" 個欄位")
+	}
+	if _pseudo {
+		return i18n.Pseudo(msgs.locale, _b.String())
+	}
+	return _b.String()
+}
+
+// BlockOpaqueHTML returns "HTML".
+func BlockOpaqueHTML() string { return In(i18n.Locale()).BlockOpaqueHTML() }
+func (msgs Messages) BlockOpaqueHTML() string {
+	return catalogStatic(msgs.locale, &msgTblBlockOpaqueHTML)
+}
+func BlockOpaqueHTMLText() i18n.Text {
+	return i18n.Dynamic(func(_loc string) string { return In(_loc).BlockOpaqueHTML() })
+}
+
+// BlockOpaqueFrontmatter returns "Frontmatter".
+func BlockOpaqueFrontmatter() string { return In(i18n.Locale()).BlockOpaqueFrontmatter() }
+func (msgs Messages) BlockOpaqueFrontmatter() string {
+	return catalogStatic(msgs.locale, &msgTblBlockOpaqueFrontmatter)
+}
+func BlockOpaqueFrontmatterText() i18n.Text {
+	return i18n.Dynamic(func(_loc string) string { return In(_loc).BlockOpaqueFrontmatter() })
+}
+
+// BlockOpaqueReference returns "Reference".
+func BlockOpaqueReference() string { return In(i18n.Locale()).BlockOpaqueReference() }
+func (msgs Messages) BlockOpaqueReference() string {
+	return catalogStatic(msgs.locale, &msgTblBlockOpaqueReference)
+}
+func BlockOpaqueReferenceText() i18n.Text {
+	return i18n.Dynamic(func(_loc string) string { return In(_loc).BlockOpaqueReference() })
+}
+
+// BlockOpaqueFootnote returns "Footnote".
+func BlockOpaqueFootnote() string { return In(i18n.Locale()).BlockOpaqueFootnote() }
+func (msgs Messages) BlockOpaqueFootnote() string {
+	return catalogStatic(msgs.locale, &msgTblBlockOpaqueFootnote)
+}
+func BlockOpaqueFootnoteText() i18n.Text {
+	return i18n.Dynamic(func(_loc string) string { return In(_loc).BlockOpaqueFootnote() })
+}
+
+// BlockOpaqueRaw returns "Raw".
+func BlockOpaqueRaw() string { return In(i18n.Locale()).BlockOpaqueRaw() }
+func (msgs Messages) BlockOpaqueRaw() string {
+	return catalogStatic(msgs.locale, &msgTblBlockOpaqueRaw)
+}
+func BlockOpaqueRawText() i18n.Text {
+	return i18n.Dynamic(func(_loc string) string { return In(_loc).BlockOpaqueRaw() })
+}
+
+// BlockCommentNote returns "Note".
+func BlockCommentNote() string { return In(i18n.Locale()).BlockCommentNote() }
+func (msgs Messages) BlockCommentNote() string {
+	return catalogStatic(msgs.locale, &msgTblBlockCommentNote)
+}
+func BlockCommentNoteText() i18n.Text {
+	return i18n.Dynamic(func(_loc string) string { return In(_loc).BlockCommentNote() })
+}
+
+// BlockCommentScratch returns "Scratch".
+func BlockCommentScratch() string { return In(i18n.Locale()).BlockCommentScratch() }
+func (msgs Messages) BlockCommentScratch() string {
+	return catalogStatic(msgs.locale, &msgTblBlockCommentScratch)
+}
+func BlockCommentScratchText() i18n.Text {
+	return i18n.Dynamic(func(_loc string) string { return In(_loc).BlockCommentScratch() })
+}
+
+// RoleNote returns "Note".
+func RoleNote() string                 { return In(i18n.Locale()).RoleNote() }
+func (msgs Messages) RoleNote() string { return catalogStatic(msgs.locale, &msgTblRoleNote) }
+func RoleNoteText() i18n.Text {
+	return i18n.Dynamic(func(_loc string) string { return In(_loc).RoleNote() })
+}
+
+// RoleRegion returns "Block".
+func RoleRegion() string                 { return In(i18n.Locale()).RoleRegion() }
+func (msgs Messages) RoleRegion() string { return catalogStatic(msgs.locale, &msgTblRoleRegion) }
+func RoleRegionText() i18n.Text {
+	return i18n.Dynamic(func(_loc string) string { return In(_loc).RoleRegion() })
+}
+
+// DescribeNote returns "writing note".
+func DescribeNote() string                 { return In(i18n.Locale()).DescribeNote() }
+func (msgs Messages) DescribeNote() string { return catalogStatic(msgs.locale, &msgTblDescribeNote) }
+func DescribeNoteText() i18n.Text {
+	return i18n.Dynamic(func(_loc string) string { return In(_loc).DescribeNote() })
+}
+
+// DescribeRegion returns "raw block".
+func DescribeRegion() string { return In(i18n.Locale()).DescribeRegion() }
+func (msgs Messages) DescribeRegion() string {
+	return catalogStatic(msgs.locale, &msgTblDescribeRegion)
+}
+func DescribeRegionText() i18n.Text {
+	return i18n.Dynamic(func(_loc string) string { return In(_loc).DescribeRegion() })
+}
+
 var staticKeyTables = map[string]*[4]string{
 	"untitled":                               &msgTblUntitled,
 	"notebook":                               &msgTblNotebook,
@@ -16096,6 +16243,18 @@ var staticKeyTables = map[string]*[4]string{
 	"openLink":                                   &msgTblOpenLink,
 	"copyLink":                                   &msgTblCopyLink,
 	"couldntOpenLink":                            &msgTblCouldntOpenLink,
+	"blockMeta":                                  &msgTblBlockMeta,
+	"blockOpaqueHTML":                            &msgTblBlockOpaqueHTML,
+	"blockOpaqueFrontmatter":                     &msgTblBlockOpaqueFrontmatter,
+	"blockOpaqueReference":                       &msgTblBlockOpaqueReference,
+	"blockOpaqueFootnote":                        &msgTblBlockOpaqueFootnote,
+	"blockOpaqueRaw":                             &msgTblBlockOpaqueRaw,
+	"blockCommentNote":                           &msgTblBlockCommentNote,
+	"blockCommentScratch":                        &msgTblBlockCommentScratch,
+	"roleNote":                                   &msgTblRoleNote,
+	"roleRegion":                                 &msgTblRoleRegion,
+	"describeNote":                               &msgTblDescribeNote,
+	"describeRegion":                             &msgTblDescribeRegion,
 }
 
 var messageArgsTable = map[string][]string{
@@ -16270,6 +16429,7 @@ var messageArgsTable = map[string][]string{
 	"exportLossyHint":               {"count"},
 	"exportLossySummary":            {"count", "kinds"},
 	"externalConflictDescription":   {"title"},
+	"metaEntriesCount":              {"count"},
 }
 
 // Has reports whether key exists in the compiled catalog.
@@ -19381,6 +19541,21 @@ func FormatWith(locale, key string, resolve func(arg string) string) (string, bo
 			_b.WriteString("你有未儲存的變更時，「")
 			_b.WriteString(resolve("title"))
 			_b.WriteString("」已被外部程式修改。")
+		}
+	case "metaEntriesCount":
+		switch _idx {
+		default:
+			_b.WriteByte('#')
+			_b.WriteString(" fields")
+		case 1:
+			_b.WriteByte('#')
+			_b.WriteString(" 件の項目")
+		case 2:
+			_b.WriteByte('#')
+			_b.WriteString(" 个字段")
+		case 3:
+			_b.WriteByte('#')
+			_b.WriteString(" 個欄位")
 		}
 	default:
 		return "", false

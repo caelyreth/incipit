@@ -110,8 +110,11 @@ func (el *Element) paintAt(p components.VectorPainter, r text.Rect, focused bool
 			el.paintMarker(p, u, ux, uy)
 			el.paintQuotes(p, u, ox, uy)
 		}
-		// Quote bars, one per quote level.
+		// Quote bars, one per quote level, and writing-only comment chrome.
 		ctx := profile.ContainerOf(u.pres.Context)
+		if ctx.Comments > 0 && el.print == nil {
+			el.paintCommentChrome(p, pl, i, u, ctx, ox, uy)
+		}
 		for q := 0; q < ctx.Quotes && el.print == nil; q++ {
 			bx := ox + listIndent(ctx.Indent, m) + float32(q)*m.Indent + m.Indent*0.3
 			fillRect(p, text.Rect{X: bx, Y: uy - m.Gap/2, W: 2, H: u.h + m.Gap}, t.Prose.Subtle, 1)

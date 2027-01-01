@@ -219,6 +219,9 @@ func (lc *layoutCache) build(snap *doc.Snapshot, units []present.UnitRef, sketch
 		if p == nil {
 			continue
 		}
+		if lc.print != nil && printExcluded(p) {
+			continue
+		}
 		idx := len(ht.units)
 		if p.Sketch && i < len(hint) && hint[i].sketch && hint[i].pres == p && lc.sketchedGen == hint[i].placedGen {
 			// A sketch as it was: only its place is new.
@@ -572,10 +575,10 @@ func listIndent(levels int, m Metrics) float32 {
 }
 
 // indentOf is how far a unit in c stands in from the column: its lists'
-// indentation and a step for each quote.
+// indentation and a step for each quote or comment container.
 func indentOf(c present.Context, m Metrics) float32 {
 	ctx := profile.ContainerOf(c)
-	return listIndent(ctx.Indent, m) + float32(ctx.Quotes)*m.Indent
+	return listIndent(ctx.Indent, m) + float32(ctx.Quotes+ctx.Comments)*m.Indent
 }
 
 // layUnit shapes a unit's surfaces, an object's as in asks.

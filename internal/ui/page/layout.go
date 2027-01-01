@@ -82,6 +82,7 @@ type segFace struct {
 	hint   string
 	face   text.Style
 	shaped *textLayout
+	ext    *extChip
 	// lines are a ghost's further lines, where its spelling breaks the
 	// line, as a code block's fence stands on its own.
 	lines []ghostLine
@@ -278,6 +279,7 @@ type unitLayout struct {
 	drawn  text.Rect
 	frame  float32
 	math   *mathLayout
+	meta   *metaLayout
 	figure *profile.Shape
 	crop   float32
 	table  *tableLayout
@@ -331,9 +333,10 @@ type layoutKey struct {
 // width its border's drag sets, a text's size on its way to its own.
 type objectIn struct {
 	// span is a figure's span, or -1.
-	span       int
-	picW, picH int
-	table      tableIn
+	span          int
+	picW, picH    int
+	table         tableIn
+	metaCollapsed bool
 	// size is the size a text unit is laid out at, over the body, and gap
 	// the room above it, in gaps, as its text resizes; 0 where it stands at
 	// its own (sizes.go).

@@ -1042,5 +1042,18 @@
   "externalConflictKeepMine": "保留我的更改",
   "openLink": "打开链接",
   "copyLink": "复制链接",
-  "couldntOpenLink": "无法打开链接"
+  "couldntOpenLink": "无法打开链接",
+  "blockMeta": "元数据",
+  "metaEntriesCount": "{count, plural, other {# 个字段}}",
+  "blockOpaqueHTML": "HTML",
+  "blockOpaqueFrontmatter": "前置元数据",
+  "blockOpaqueReference": "引用定义",
+  "blockOpaqueFootnote": "脚注",
+  "blockOpaqueRaw": "原始块",
+  "blockCommentNote": "批注",
+  "blockCommentScratch": "草稿",
+  "roleNote": "批注",
+  "roleRegion": "区块",
+  "describeNote": "写作批注",
+  "describeRegion": "原始区块"
 }

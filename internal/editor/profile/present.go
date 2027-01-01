@@ -6,13 +6,16 @@ import (
 )
 
 // Container is a flat, comparable value describing a unit's enclosing
-// product containers (quotes, lists, item marker, indentation).
+// product containers (quotes, comments, lists, item marker, indentation).
 type Container struct {
-	Quotes    int
-	Depth     int
-	Indent    int
-	HasMarker bool
-	Marker    ItemMarker
+	Quotes        int
+	Comments      int
+	CommentAuthor string
+	CommentFlavor string
+	Depth         int
+	Indent        int
+	HasMarker     bool
+	Marker        ItemMarker
 }
 
 // ItemMarker is a list item's marker: the item id and its comparable Marker.
@@ -103,6 +106,18 @@ func (p product) Contain(r doc.Reader, n *doc.Node, outer vocab.Container) vocab
 		inner.HasMarker = false
 		inner.Marker = ItemMarker{}
 		return vocab.Contained{Open: true, Inner: inner}
+	case Comment:
+		inner := out
+		inner.Comments++
+		if v, ok := n.Attrs().Get(FieldAuthor); ok && v.Text() != "" {
+			inner.CommentAuthor = v.Text()
+		}
+		if v, ok := n.Attrs().Get(FieldFlavor); ok && v.Text() != "" {
+			inner.CommentFlavor = v.Text()
+		}
+		inner.HasMarker = false
+		inner.Marker = ItemMarker{}
+		return vocab.Contained{Open: true, Inner: inner}
 	case List:
 		inner := out
 		inner.Depth++
@@ -150,7 +165,7 @@ func (product) Style(r doc.Reader, n *doc.Node, ctx vocab.Container) vocab.Style
 	case ExtInline:
 		s.Group, s.Role = vocab.GroupText, "group"
 	case Comment:
-		s.Group, s.Role = GroupQuote, "note"
+		s.Group, s.Role = GroupComment, "note"
 	case Math:
 		s.Group, s.Role = GroupFormulaSource, "math"
 	case Formula:
@@ -168,7 +183,15 @@ func (product) Style(r doc.Reader, n *doc.Node, ctx vocab.Container) vocab.Style
 			s.Group, s.Role = GroupCellHeader, "columnheader"
 		}
 	}
-	if ContainerOf(ctx).Quotes > 0 && s.Group == vocab.GroupText {
+	c := ContainerOf(ctx)
+	if c.Comments > 0 {
+		if s.Group == vocab.GroupText {
+			s.Group = GroupComment
+		}
+		if s.Role == "paragraph" {
+			s.Role = "note"
+		}
+	} else if c.Quotes > 0 && s.Group == vocab.GroupText {
 		s.Group = GroupQuote
 	}
 	return s

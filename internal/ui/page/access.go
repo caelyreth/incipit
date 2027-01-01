@@ -81,6 +81,10 @@ func accessName(p *present.Presentation) string {
 		return locales.RoleCell()
 	case "columnheader":
 		return locales.RoleColumnHeader()
+	case "note":
+		return locales.RoleNote()
+	case "region":
+		return locales.RoleRegion()
 	}
 	return locales.RoleParagraph()
 }
@@ -105,6 +109,10 @@ func accessRole(p *present.Presentation) (input.AccessRole, string) {
 		return input.RoleTable, ""
 	case "cell":
 		return input.RoleCell, ""
+	case "note":
+		return input.RoleText, locales.DescribeNote()
+	case "region":
+		return input.RoleGroup, locales.DescribeRegion()
 	default:
 		return input.RoleText, ""
 	}

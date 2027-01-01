@@ -56,6 +56,7 @@ func ThemeWith(t theme.Theme, opts ThemeOpts) present.Theme {
 		profile.GroupCode:          {Set: present.SetFont | present.SetSize | present.SetPanel, Font: present.FontMono, Size: 0.9, Panel: true},
 		profile.GroupFormulaSource: {Set: present.SetFont | present.SetColor, Font: present.FontMono, Color: pack(t.Accent.Foreground)},
 		profile.GroupQuote:         {Set: present.SetColor, Color: pack(t.Text.Muted)},
+		profile.GroupComment:       {Set: present.SetColor | present.SetItalic, Color: pack(t.Text.Muted), Italic: true},
 		profile.GroupListMarker:    {Set: present.SetColor, Color: pack(t.Prose.Notation)},
 		// Code in a language is coloured by what each piece is, in
 		// Cosmofi's Éclat syntax roles, its comments set back as notes are.

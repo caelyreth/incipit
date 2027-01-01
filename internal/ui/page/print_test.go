@@ -277,3 +277,71 @@ func TestPrintKeepsWhatBelongsTogether(t *testing.T) {
 		t.Fatalf("%d kept, %d heads, %d tails in %+v", kept, len(flow.Heads), len(flow.Tails), flow)
 	}
 }
+
+// Writing-only /comment blocks and /meta blocks are completely excluded from
+// printed PDFs (both drawn glyphs and PDF outline/break flows).
+func TestPrintExcludesCommentAndMeta(t *testing.T) {
+	t.Parallel()
+	bundle, err := manifest.Compile(vocab.CapsIn, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inSrc := strings.Join([]string{
+		"/meta",
+		"/title = Secret Meta Value",
+		"/author = Hidden Author",
+		"/",
+		"",
+		"= Publishable Heading",
+		"",
+		"Publishable body prose.",
+		"",
+		"/comment",
+		"/author = alice",
+		"",
+		"= Private Comment Heading",
+		"",
+		"Private secret note text.",
+		"/",
+		"",
+		"/raw html",
+		"<div>kept raw block</div>",
+		"/",
+	}, "\n")
+	snap, err := syntax.ParseIn([]byte(inSrc))
+	if err != nil {
+		t.Fatalf("ParseIn: %v", err)
+	}
+	var gotKinds []doc.Kind
+	for _, ch := range snap.Root().Slot(0).Children() {
+		gotKinds = append(gotKinds, ch.Kind())
+	}
+	wantKinds := []doc.Kind{profile.Meta, profile.Heading, profile.Paragraph, profile.Comment, profile.OpaqueBlock}
+	if len(gotKinds) != len(wantKinds) {
+		t.Fatalf("parsed kinds = %v, want %v", gotKinds, wantKinds)
+	}
+	for i := range wantKinds {
+		if gotKinds[i] != wantKinds[i] {
+			t.Fatalf("parsed kind[%d] = %v, want %v", i, gotKinds[i], wantKinds[i])
+		}
+	}
+	e := engine.New(snap, bundle.Program, engine.Options{})
+	settings := theme.DefaultSettings()
+	settings.Appearance = theme.Daybreak
+	d, flow := Print(e, Inked(settings.Semantic()), settings.Prose(), nil, 700, 1080)
+
+	got := spelled(d)
+	for _, want := range []string{"Publishable Heading", "Publishable body prose.", "<div>kept raw block</div>"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("printed PDF missing publishable text %q in:\n%s", want, got)
+		}
+	}
+	for _, forbidden := range []string{"Secret Meta Value", "Hidden Author", "Metadata", "Private Comment Heading", "Private secret note text."} {
+		if strings.Contains(got, forbidden) {
+			t.Errorf("printed PDF leaked excluded text %q in:\n%s", forbidden, got)
+		}
+	}
+	if len(flow.Marks) != 1 || flow.Marks[0].Title != "Publishable Heading" {
+		t.Fatalf("PDF outline marks = %+v, want only [Publishable Heading]", flow.Marks)
+	}
+}

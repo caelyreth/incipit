@@ -126,8 +126,18 @@ type inlineKind interface {
 }
 
 var (
-	objectKinds = map[doc.Kind]objectKind{profile.Figure: figureKind{}, profile.Math: mathKind{}, profile.Table: tableKind{}}
-	inlineKinds = map[doc.Kind]inlineKind{profile.Formula: formulaKind{}}
+	objectKinds = map[doc.Kind]objectKind{
+		profile.Figure:      figureKind{},
+		profile.Math:        mathKind{},
+		profile.Table:       tableKind{},
+		profile.OpaqueBlock: opaqueBlockKind{},
+		profile.Meta:        metaKind{},
+	}
+	inlineKinds = map[doc.Kind]inlineKind{
+		profile.Formula:      formulaKind{},
+		profile.OpaqueInline: opaqueInlineKind{},
+		profile.ExtInline:    extInlineKind{},
+	}
 )
 
 // kindOf is the renderer of an object presentation.

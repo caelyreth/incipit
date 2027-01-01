@@ -23,6 +23,7 @@ var (
 	GroupCode          = vocab.NewGroup("code", vocab.GroupText)
 	GroupFormulaSource = vocab.NewGroup("formula.source", GroupCode)
 	GroupQuote         = vocab.NewGroup("quote", vocab.GroupText)
+	GroupComment       = vocab.NewGroup("comment", GroupQuote)
 	GroupListMarker    = vocab.NewGroup("list.marker", GroupGhost)
 	GroupCaption       = vocab.NewGroup("caption", vocab.GroupText)
 	GroupTable         = vocab.NewGroup("table", vocab.GroupText)

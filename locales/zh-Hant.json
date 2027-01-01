@@ -1042,5 +1042,18 @@
   "externalConflictKeepMine": "保留我的變更",
   "openLink": "開啟連結",
   "copyLink": "複製連結",
-  "couldntOpenLink": "無法開啟連結"
+  "couldntOpenLink": "無法開啟連結",
+  "blockMeta": "中繼資料",
+  "metaEntriesCount": "{count, plural, other {# 個欄位}}",
+  "blockOpaqueHTML": "HTML",
+  "blockOpaqueFrontmatter": "前置中繼資料",
+  "blockOpaqueReference": "參照定義",
+  "blockOpaqueFootnote": "腳註",
+  "blockOpaqueRaw": "原始區塊",
+  "blockCommentNote": "備註",
+  "blockCommentScratch": "草稿",
+  "roleNote": "備註",
+  "roleRegion": "區塊",
+  "describeNote": "寫作備註",
+  "describeRegion": "原始區塊"
 }

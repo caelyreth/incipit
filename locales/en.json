@@ -3850,5 +3850,18 @@
   "externalConflictKeepMine": "Keep Mine",
   "openLink": "Open Link",
   "copyLink": "Copy Link",
-  "couldntOpenLink": "Couldn’t open link"
+  "couldntOpenLink": "Couldn’t open link",
+  "blockMeta": "Metadata",
+  "metaEntriesCount": "{count, plural, one {# field} other {# fields}}",
+  "blockOpaqueHTML": "HTML",
+  "blockOpaqueFrontmatter": "Frontmatter",
+  "blockOpaqueReference": "Reference",
+  "blockOpaqueFootnote": "Footnote",
+  "blockOpaqueRaw": "Raw",
+  "blockCommentNote": "Note",
+  "blockCommentScratch": "Scratch",
+  "roleNote": "Note",
+  "roleRegion": "Block",
+  "describeNote": "writing note",
+  "describeRegion": "raw block"
 }

@@ -1042,5 +1042,18 @@
   "externalConflictKeepMine": "自分の変更を維持",
   "openLink": "リンクを開く",
   "copyLink": "リンクをコピー",
-  "couldntOpenLink": "リンクを開けませんでした"
+  "couldntOpenLink": "リンクを開けませんでした",
+  "blockMeta": "メタデータ",
+  "metaEntriesCount": "{count, plural, other {# 件の項目}}",
+  "blockOpaqueHTML": "HTML",
+  "blockOpaqueFrontmatter": "フロントマター",
+  "blockOpaqueReference": "参照定義",
+  "blockOpaqueFootnote": "脚注",
+  "blockOpaqueRaw": "生データ",
+  "blockCommentNote": "メモ",
+  "blockCommentScratch": "下書き",
+  "roleNote": "メモ",
+  "roleRegion": "ブロック",
+  "describeNote": "執筆メモ",
+  "describeRegion": "生ブロック"
 }

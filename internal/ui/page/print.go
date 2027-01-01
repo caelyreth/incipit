@@ -312,8 +312,8 @@ func flowOf(pl *pageLayout) pdf.Flow {
 	}
 	var above *unitLayout
 	for _, u := range pl.units {
-		if blank(u) {
-			// An empty line parts what is on one page, and starts none.
+		if printExcluded(u.pres) || blank(u) {
+			// Excluded writing-only/meta blocks and empty lines start no page break.
 			continue
 		}
 		if above != nil {
