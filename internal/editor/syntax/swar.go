@@ -193,6 +193,61 @@ func swarNextInTableTriggerStr(s string) int {
 	return n
 }
 
+// swarNextMDInlineTrigger returns the offset of the first byte in b matching
+// any of {\, `, *, _, ~, [, !, <, $, &, \n}, or len(b) if none.
+func swarNextMDInlineTrigger(b []byte) int {
+	n := len(b)
+	i := 0
+	for i+8 <= n {
+		w := loadLE64(b[i:])
+		m := hasZeroByte(w^('\\'*ones64)) |
+			hasZeroByte(w^('`'*ones64)) |
+			hasZeroByte(w^('*'*ones64)) |
+			hasZeroByte(w^('_'*ones64)) |
+			hasZeroByte(w^('~'*ones64)) |
+			hasZeroByte(w^('['*ones64)) |
+			hasZeroByte(w^('!'*ones64)) |
+			hasZeroByte(w^('<'*ones64)) |
+			hasZeroByte(w^('$'*ones64)) |
+			hasZeroByte(w^('&'*ones64)) |
+			hasZeroByte(w^('\n'*ones64))
+		if m != 0 {
+			return i + bits.TrailingZeros64(m)>>3
+		}
+		i += 8
+	}
+	for ; i < n; i++ {
+		if mdCharTable[b[i]]&mdChInlineTrig != 0 {
+			return i
+		}
+	}
+	return n
+}
+
+// swarNextMDTableTrigger returns the offset of the first byte in b matching
+// any of {\, `, $, |}, or len(b) if none.
+func swarNextMDTableTrigger(b []byte) int {
+	n := len(b)
+	i := 0
+	for i+8 <= n {
+		w := loadLE64(b[i:])
+		m := hasZeroByte(w^('\\'*ones64)) |
+			hasZeroByte(w^('`'*ones64)) |
+			hasZeroByte(w^('$'*ones64)) |
+			hasZeroByte(w^('|'*ones64))
+		if m != 0 {
+			return i + bits.TrailingZeros64(m)>>3
+		}
+		i += 8
+	}
+	for ; i < n; i++ {
+		if mdCharTable[b[i]]&mdChTableTrig != 0 {
+			return i
+		}
+	}
+	return n
+}
+
 // findNewline returns the offset of the next '\n' in src, or len(src).
 func findNewline(src []byte) int {
 	if idx := bytes.IndexByte(src, '\n'); idx >= 0 {
