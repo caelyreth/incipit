@@ -107,6 +107,7 @@ const (
 	FindPage     CommandID = "page.find"
 	FindInSheet  CommandID = "page.find-in-sheet"
 	Export       CommandID = "page.export"
+	UpgradeToIn  CommandID = "page.upgrade-to-in"
 	SheetInfo    CommandID = "page.info"
 
 	NewGroup   CommandID = "library.new-group"
@@ -366,6 +367,7 @@ func appCommands() []Command {
 		{ID: FindPage, Words: "commandGoToSheet", Scope: ScopePages, Default: NewChord("p", ModifiersPrimary)},
 		{ID: FindInSheet, Words: "commandFind", Scope: ScopePages, Default: NewChord("f", ModifiersPrimary)},
 		{ID: Export, Words: "commandExport", Scope: ScopePages, Default: NewChord("e", ModifiersPrimary|ModifiersShift)},
+		{ID: UpgradeToIn, Words: "commandUpgradeToIn", Scope: ScopePages},
 		{ID: SheetInfo, Words: "commandSheetInfo", Scope: ScopePages, Default: NewChord("i", ModifiersPrimary|ModifiersShift)},
 		{ID: NewGroup, Words: "commandNewGroup", Scope: ScopeLibrary, Default: NewChord("n", ModifiersPrimary|ModifiersShift)},
 		{ID: Duplicate, Words: "commandDuplicate", Scope: ScopeLibrary, Default: NewChord("d", ModifiersPrimary)},

@@ -95,6 +95,8 @@ type File struct {
 	Front, Body string
 	Typeset     []byte
 	Pages       int
+	// Loss reports any .in-only features simplified or omitted during Markdown export.
+	Loss syntax.LossReport
 	// A picture's media id, the file it copies, and what it is.
 	Media   string
 	Picture Picture
@@ -160,6 +162,31 @@ func (p Plan) Totals() (sheets, pictures, groups int, bytes int64) {
 		bytes += p.Size(f)
 	}
 	return
+}
+
+// LossCount returns the total number of degraded .in-only features across all
+// sheets planned for Markdown export.
+func (p Plan) LossCount() int {
+	n := 0
+	for _, f := range p.Files {
+		n += len(f.Loss.Items)
+	}
+	return n
+}
+
+// LossItems collects every degraded .in-only feature item across all planned sheets.
+func (p Plan) LossItems() []syntax.LossItem {
+	var out []syntax.LossItem
+	for _, f := range p.Files {
+		out = append(out, f.Loss.Items...)
+	}
+	return out
+}
+
+// StripComments returns a publish-ready snapshot with all writing-only
+// /comment blocks omitted (delegating to syntax.StripComments).
+func StripComments(snap *doc.Snapshot) *doc.Snapshot {
+	return syntax.StripComments(snap)
 }
 
 // assetsDir is the folder beside a sheet's file holding its pictures.
@@ -260,6 +287,7 @@ func (p *planner) folder(rel string, depth int, f Folder) error {
 	}
 	for _, sheet := range f.Sheets {
 		var body string
+		var loss syntax.LossReport
 		var snap *doc.Snapshot
 		if sheet.Read != nil {
 			var err error
@@ -267,13 +295,22 @@ func (p *planner) folder(rel string, depth int, f Folder) error {
 				return fmt.Errorf("%s: %w", sheet.Title, err)
 			}
 			if snap != nil {
-				body = syntax.EmitMarkdownDocument(snap.Root(), link)
+				if p.typeset == nil {
+					mdBytes, report, err := syntax.InToMD(snap, link)
+					if err != nil {
+						return fmt.Errorf("%s: %w", sheet.Title, err)
+					}
+					body = string(mdBytes)
+					loss = report
+				} else {
+					body = syntax.EmitMarkdownDocument(snap.Root(), link)
+				}
 			}
 		}
-		file := File{Kind: KindSheet, Depth: depth, Body: body}
+		file := File{Kind: KindSheet, Depth: depth, Body: body, Loss: loss}
 		ext := ".md"
 		if p.typeset != nil {
-			out, pages, err := p.typeset(snap, sheet.Title)
+			out, pages, err := p.typeset(StripComments(snap), sheet.Title)
 			if err != nil {
 				return fmt.Errorf("%s: %w", sheet.Title, err)
 			}

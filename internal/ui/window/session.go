@@ -7,6 +7,7 @@ import (
 	"github.com/caelyreth/incipit/internal/app/workspace"
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/engine"
+	"github.com/caelyreth/incipit/internal/editor/syntax"
 	"github.com/caelyreth/incipit/internal/ui/page"
 	"github.com/caelyreth/incipit/internal/ui/theme"
 )
@@ -17,6 +18,8 @@ type sheetSession struct {
 	page workspace.PageID
 	// key is the page's identity in the notebook.
 	key storage.PageKey
+	// format is the page's plain-text file format (FormatIn or FormatMarkdown).
+	format syntax.FormatID
 	// summary names and describes the page: its first heading, an
 	// excerpt and its words.
 	summary storage.Summary
@@ -77,3 +80,11 @@ func (s *sheetSession) close() {
 
 // Title is what the page calls itself.
 func (s *sheetSession) Title() string { return s.summary.Title }
+
+// effectiveFormat returns the page's plain-text format, defaulting to .in.
+func (s *sheetSession) effectiveFormat() syntax.FormatID {
+	if s == nil || s.format == 0 {
+		return syntax.FormatIn
+	}
+	return s.format
+}

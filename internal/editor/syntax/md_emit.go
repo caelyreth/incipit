@@ -79,6 +79,101 @@ func InToMD(snap *doc.Snapshot, picture func(media string) string) ([]byte, Loss
 	return []byte(e.buf.String()), report, nil
 }
 
+// StripComments returns a publish-ready snapshot with all writing-only
+// /comment (profile.Comment) blocks removed. When snap contains no comment
+// blocks, snap is returned unchanged with zero allocations.
+func StripComments(snap *doc.Snapshot) *doc.Snapshot {
+	if snap == nil || snap.Root() == nil || !hasCommentBlock(snap.Root()) {
+		return snap
+	}
+	marks := doc.NewInterner()
+	rootID := snap.Root().ID()
+	bare, err := doc.NewSnapshot(snap.Schema(), marks, doc.NewNodeWithID(rootID, snap.Root().Kind(), snap.Root().Attrs(), "", doc.BlockSlot()), snap.Seed())
+	if err != nil {
+		return snap
+	}
+	var kept []*doc.Node
+	for _, child := range snap.Root().Slot(0).Children() {
+		if child.Kind() == profile.Comment {
+			continue
+		}
+		if cleaned := stripCommentsNode(child, marks); cleaned != nil {
+			kept = append(kept, cleaned)
+		}
+	}
+	if len(kept) == 0 {
+		kept = []*doc.Node{profile.NewParagraph()}
+	}
+	tx := bare.Begin(doc.Origin{Class: doc.OriginCommand})
+	if err := tx.Apply(doc.Insert{Parent: rootID, Nodes: kept}); err != nil {
+		return snap
+	}
+	cleaned, err := tx.Commit()
+	if err != nil {
+		return snap
+	}
+	return cleaned
+}
+
+func hasCommentBlock(n *doc.Node) bool {
+	if n == nil {
+		return false
+	}
+	if n.Kind() == profile.Comment {
+		return true
+	}
+	for _, sl := range n.Slots() {
+		if sl.IsInline() {
+			continue
+		}
+		for _, c := range sl.Children() {
+			if hasCommentBlock(c) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func stripCommentsNode(n *doc.Node, marks *doc.Interner) *doc.Node {
+	slots := make([]doc.Slot, n.NumSlots())
+	for i, s := range n.Slots() {
+		if s.IsInline() {
+			var items []doc.Item
+			s.Content().Each(func(_ int, it doc.Item) bool {
+				if it.Node != nil {
+					if cleaned := stripCommentsNode(it.Node, marks); cleaned != nil {
+						it.Node = cleaned
+						items = append(items, it)
+					}
+					return true
+				}
+				if it.Marks != nil {
+					it.Marks = marks.Intern(it.Marks.Marks())
+				}
+				items = append(items, it)
+				return true
+			})
+			slots[i] = doc.InlineSlot(items...)
+			continue
+		}
+		var kids []*doc.Node
+		for _, c := range s.Children() {
+			if c.Kind() == profile.Comment {
+				continue
+			}
+			if cleaned := stripCommentsNode(c, marks); cleaned != nil {
+				kids = append(kids, cleaned)
+			}
+		}
+		if s.Len() > 0 && len(kids) == 0 {
+			return nil
+		}
+		slots[i] = doc.BlockSlot(kids...)
+	}
+	return doc.NewNode(n.Kind(), n.Attrs(), slots...)
+}
+
 // EmitMarkdownDocument formats root's block children as standard Markdown
 // ending in a trailing newline. picture maps a figure's media id to a link
 // destination (nil uses the media id verbatim).

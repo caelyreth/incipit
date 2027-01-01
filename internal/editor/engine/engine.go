@@ -121,6 +121,55 @@ func (e *Engine) Snapshot() *doc.Snapshot {
 	return e.snap
 }
 
+// SwapProvenance replaces the engine's current snapshot with compacted when
+// compacted shares the exact same Root pointer (post-save Model C+ provenance
+// compaction). It incurs zero *doc.Node churn and does not bump Version or
+// invalidate presentation/analyzer caches. Returns false if the engine moved
+// to a newer root before compaction completed.
+func (e *Engine) SwapProvenance(compacted *doc.Snapshot) bool {
+	if compacted == nil {
+		return false
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.snap == nil || compacted.Root() != e.snap.Root() {
+		return false
+	}
+	e.snap = compacted
+	return true
+}
+
+// ReplaceDocument rebinds the engine in-place to a new snapshot and policy
+// program (for example, after upgrading a Markdown sheet to .in). Open views
+// keep their IDs with settled start selections, history and caches reset, and
+// Version bumps so renderers re-present cleanly.
+func (e *Engine) ReplaceDocument(snap *doc.Snapshot, prog *policy.Program) {
+	if snap == nil {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.snap = snap
+	if prog != nil {
+		e.prog = prog
+	}
+	e.store = policy.NewStore()
+	e.history = doc.NewHistory(e.opts.HistoryBudget)
+	e.groupOpen = false
+	e.version++
+	clear(e.presenters)
+	clear(e.offers)
+	clear(e.guidesMemo)
+	for id, v := range e.views {
+		v.Selection = startSelection(e.snap)
+		v.GoalX = -1
+		v.Annotations = policy.Annotations{}
+		v.Pending = nil
+		v.Selection = e.settleSelection(id, e.snap, v)
+		e.syncViewObservers(id, e.snap, v)
+	}
+}
+
 // Program is the running program.
 func (e *Engine) Program() *policy.Program {
 	e.mu.Lock()

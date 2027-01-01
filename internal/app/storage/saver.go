@@ -144,6 +144,20 @@ func (v *Saver) Loaded(key PageKey, snap *doc.Snapshot) {
 	v.mu.Unlock()
 }
 
+// Upgraded tells the saver that key was upgraded synchronously on disk (e.g.
+// md -> in), clearing any stale queued content/format for key and recording
+// the new compacted snapshot as saved.
+func (v *Saver) Upgraded(key PageKey, compacted *doc.Snapshot) {
+	v.mu.Lock()
+	delete(v.pending, key)
+	delete(v.content, key)
+	delete(v.formats, key)
+	if compacted != nil {
+		v.saved[key] = compacted
+	}
+	v.mu.Unlock()
+}
+
 // Delete asks for a page to be removed from disk for good. A change of it
 // still pending goes with it.
 func (v *Saver) Delete(key PageKey) {

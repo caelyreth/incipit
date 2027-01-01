@@ -64,6 +64,7 @@ func (a *AppState) mainMenuFor(goos string) *menu.Menu {
 		command(keymap.SheetInfo),
 		menu.Separator(),
 		ellipsis(command(keymap.Export)),
+		command(keymap.UpgradeToIn),
 		menu.Separator(),
 		command(keymap.SplitPage),
 		menu.Separator(),

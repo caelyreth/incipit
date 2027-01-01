@@ -70,13 +70,16 @@ func (a *AppState) OpenSheet(name string, alongside bool) {
 
 // cloneSnapshot builds an independent snapshot copy with its own mark interner
 // and node-ID seed so editing a duplicated sheet never shares state with the original.
-func cloneSnapshot(snap *doc.Snapshot) (*doc.Snapshot, error) {
+func cloneSnapshot(snap *doc.Snapshot, schema *doc.Schema) (*doc.Snapshot, error) {
 	if snap == nil {
 		return nil, nil
 	}
+	if schema == nil {
+		schema = snap.Schema()
+	}
 	marks := doc.NewInterner()
 	rootID := snap.Root().ID()
-	bare, err := doc.NewSnapshot(profile.Schema(), marks, doc.NewNodeWithID(rootID, profile.Page, snap.Root().Attrs(), "", doc.BlockSlot()), rand.Uint64())
+	bare, err := doc.NewSnapshot(schema, marks, doc.NewNodeWithID(rootID, profile.Page, snap.Root().Attrs(), "", doc.BlockSlot()), rand.Uint64())
 	if err != nil {
 		return nil, err
 	}
@@ -132,12 +135,14 @@ func (a *AppState) DuplicateSheet(name string) string {
 	if !ok {
 		return ""
 	}
+	format := source.effectiveFormat()
+	schema := profile.SchemaFor(capsForFormat(format))
 	var snap *doc.Snapshot
 	var err error
 	if srcSnap := source.text(); srcSnap != nil {
-		snap, err = cloneSnapshot(srcSnap)
+		snap, err = cloneSnapshot(srcSnap, schema)
 	} else if a.notebook != nil && a.notebook.store != nil {
-		snap, err = a.notebook.store.LoadPage(source.key, profile.Schema(), doc.NewInterner())
+		snap, err = a.notebook.store.LoadPage(source.key, schema, doc.NewInterner())
 	}
 	if err != nil {
 		a.fail(locales.CouldntDuplicateSheet(), err)
@@ -156,6 +161,7 @@ func (a *AppState) DuplicateSheet(name string) string {
 		return ""
 	}
 	dup := a.sessions[id]
+	dup.format = format
 	copied := library.SheetID(dup.key)
 	siblings := a.library.Sheets(sheet.Group)
 	position := len(siblings)
@@ -174,7 +180,7 @@ func (a *AppState) DuplicateSheet(name string) string {
 	if snap != nil {
 		dup.initial = snap
 		if a.notebook != nil && !a.notebook.closed {
-			a.notebook.saver.Content(dup.key, dup.summary, snap)
+			a.notebook.saver.ContentWithFormat(dup.key, dup.effectiveFormat(), dup.summary, snap)
 			dup.handed = snap
 			dup.saved = true
 		}

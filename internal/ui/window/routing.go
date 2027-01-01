@@ -45,6 +45,7 @@ var hostHandlers = map[keymap.CommandID]hostHandler{
 			a.Export(id)
 		}
 	},
+	keymap.UpgradeToIn: func(a *AppState) { a.upgradeActiveSheet() },
 	keymap.SheetInfo: func(a *AppState) { a.Shell.ToggleInfo() },
 	keymap.FindInSheet: func(a *AppState) {
 		if !a.Shell.OnDesk() {
@@ -109,6 +110,9 @@ func (a *AppState) commandState(id keymap.CommandID, label string) shell.VerbSta
 		state.Enabled = desk || open > 0
 	case id == keymap.Export:
 		_, state.Enabled = sh.ExportSubject()
+		state.Enabled = state.Enabled && a.exporting == nil
+	case id == keymap.UpgradeToIn:
+		_, state.Enabled = a.upgradeSubject()
 		state.Enabled = state.Enabled && a.exporting == nil
 	case id == keymap.SheetInfo:
 		_, state.Enabled = sh.InfoSubject()

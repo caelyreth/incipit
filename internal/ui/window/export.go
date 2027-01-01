@@ -168,9 +168,9 @@ func (a *AppState) exportSheet(session *sheetSession) export.Sheet {
 		snap := session.engine.Snapshot()
 		sheet.Read = func() (*doc.Snapshot, error) { return snap, nil }
 	case a.notebook != nil:
-		store, key := a.notebook.store, session.key
+		store, key, format := a.notebook.store, session.key, session.effectiveFormat()
 		sheet.Read = func() (*doc.Snapshot, error) {
-			return store.LoadPage(key, profile.Schema(), doc.NewInterner())
+			return store.LoadPage(key, profile.SchemaFor(capsForFormat(format)), doc.NewInterner())
 		}
 	}
 	return sheet

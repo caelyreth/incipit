@@ -1029,5 +1029,11 @@
   "settingsVersionNewer": "保存された設定は新しいバージョンのものです",
   "settingsVersionNewerDescription": "保存済みの設定を上書きせず、今回はデフォルト設定で開きます。",
   "onboardingOpening": "開いています…",
-  "commandCloseWindow": "ウインドウを閉じる"
+  "commandCloseWindow": "ウインドウを閉じる",
+  "commandUpgradeToIn": "Incipit形式 (.in) にアップグレード",
+  "upgradedToIncipit": "Incipit形式 (.in) にアップグレードしました",
+  "couldntUpgradeSheet": "シートをアップグレードできませんでした",
+  "exportLossyBadge": "変換あり",
+  "exportLossyHint": "{count, plural, other {Incipit独自の機能#件がMarkdown書き出し時に簡略化または省略されます。}}",
+  "exportLossySummary": "{count, plural, other {Markdown書き出しでIncipit独自機能#件が簡略化されます（{kinds}）。}}"
 }

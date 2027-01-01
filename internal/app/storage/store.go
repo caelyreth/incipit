@@ -25,6 +25,8 @@ var (
 	ErrNewer = errors.New("storage: the notebook was written by a newer Incipit")
 	// ErrClosed reports use of a closed store.
 	ErrClosed = errors.New("storage: the notebook is closed")
+	// ErrAlreadyIncipit reports an md -> in upgrade requested on a page that is already .in.
+	ErrAlreadyIncipit = errors.New("storage: page is already in .in format")
 )
 
 const (
@@ -56,8 +58,9 @@ type Store struct {
 	// (pinBackup); "" for none.
 	launched string
 
-	mu     sync.Mutex
-	closed bool
+	mu      sync.Mutex
+	writeMu sync.Mutex
+	closed  bool
 }
 
 // Recovery reports what Open repaired. The zero value means the notebook

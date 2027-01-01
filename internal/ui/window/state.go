@@ -106,6 +106,10 @@ type AppState struct {
 	// sessions are the pages' sessions by identity, which the notebook
 	// saves.
 	sessions map[workspace.PageID]*sheetSession
+	// openEngines indexes live engines by PageKey under enginesMu so background
+	// Saver.OnCompacted callbacks swap provenance safely with zero data races.
+	enginesMu   sync.Mutex
+	openEngines map[storage.PageKey]*engine.Engine
 	// notebook keeps the pages on disk; nil holds them in memory alone.
 	notebook *notebook
 	// opening marks an editor opened since the last frame drawn whole
@@ -764,6 +768,37 @@ func (a *AppState) bumpExport() {
 
 func (a *AppState) reduceMotion() bool {
 	return a != nil && !a.Product.Presentation.Motion
+}
+
+func (a *AppState) registerEngine(key storage.PageKey, eng *engine.Engine) {
+	if a == nil || eng == nil {
+		return
+	}
+	a.enginesMu.Lock()
+	if a.openEngines == nil {
+		a.openEngines = map[storage.PageKey]*engine.Engine{}
+	}
+	a.openEngines[key] = eng
+	a.enginesMu.Unlock()
+}
+
+func (a *AppState) unregisterEngine(key storage.PageKey) {
+	if a == nil {
+		return
+	}
+	a.enginesMu.Lock()
+	delete(a.openEngines, key)
+	a.enginesMu.Unlock()
+}
+
+func (a *AppState) engineForKey(key storage.PageKey) *engine.Engine {
+	if a == nil {
+		return nil
+	}
+	a.enginesMu.Lock()
+	eng := a.openEngines[key]
+	a.enginesMu.Unlock()
+	return eng
 }
 
 // onEditorChanged runs whenever an editor mutates its document inside the

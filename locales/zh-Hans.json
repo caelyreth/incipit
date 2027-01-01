@@ -1029,5 +1029,11 @@
   "settingsVersionNewer": "已保存的设置来自更新版本",
   "settingsVersionNewerDescription": "本次运行将暂用默认设置，不会覆盖你原有的偏好配置。",
   "onboardingOpening": "正在打开…",
-  "commandCloseWindow": "关闭窗口"
+  "commandCloseWindow": "关闭窗口",
+  "commandUpgradeToIn": "升级为 Incipit (.in)",
+  "upgradedToIncipit": "已升级为 Incipit (.in)",
+  "couldntUpgradeSheet": "无法升级文稿",
+  "exportLossyBadge": "有降级",
+  "exportLossyHint": "{count, plural, other {# 项 Incipit 专属特性将在导出为 Markdown 时简化或省略。}}",
+  "exportLossySummary": "{count, plural, other {导出为 Markdown 时将简化 # 项 Incipit 专属特性（{kinds}）。}}"
 }

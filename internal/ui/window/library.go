@@ -83,6 +83,7 @@ func (a *AppState) putSession(id workspace.PageID, session *sheetSession) {
 
 func (a *AppState) dropSession(id workspace.PageID) {
 	if session, ok := a.sessions[id]; ok {
+		a.unregisterEngine(session.key)
 		a.library.SetTasks(library.SheetID(session.key), library.Tasks{})
 	}
 	delete(a.sessions, id)

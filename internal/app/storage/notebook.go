@@ -1008,6 +1008,8 @@ type change struct {
 // .incipit/workspace.toml, .incipit/settings.json) and updates the rebuildable
 // .nosync/cache.sqlite index. It returns post-save compacted snapshots keyed by PageKey.
 func (s *Store) write(ctx context.Context, ch change, now time.Time) (map[PageKey]*doc.Snapshot, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	meta, err := LoadWorkspaceMeta(s.root)
 	if err != nil {
 		meta = &WorkspaceMeta{Version: workspaceMetaVer}
@@ -1290,6 +1292,122 @@ func (s *Store) write(ctx context.Context, ch change, now time.Time) (map[PageKe
 		return nil, err
 	}
 	return compacted, nil
+}
+
+// UpgradeMarkdownToIn performs a one-way upgrade of a .md sheet to canonical
+// .in v1 format: converts via syntax.MDToInSnapshot, atomically writes the
+// sibling <stem>.in file (echo-registered), removes the superseded .md file,
+// and updates .incipit/workspace.toml + .nosync/cache.sqlite.
+func (s *Store) UpgradeMarkdownToIn(key PageKey, snap *doc.Snapshot) (*doc.Snapshot, string, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
+	ctx := context.Background()
+	cachedByRel, err := s.loadCachedFiles(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	cachedByKey := make(map[PageKey]cachedFileRow, len(cachedByRel))
+	usedPaths := make(map[string]bool, len(cachedByRel))
+	for _, r := range cachedByRel {
+		cachedByKey[r.key] = r
+		usedPaths[strings.ToLower(r.relPath)] = true
+	}
+	row, ok := cachedByKey[key]
+	if !ok {
+		return nil, "", fmt.Errorf("storage: page %d not found", key)
+	}
+	if row.format == FormatIn {
+		return nil, row.relPath, ErrAlreadyIncipit
+	}
+
+	oldRel := row.relPath
+	oldFull := filepath.Join(s.root, filepath.FromSlash(oldRel))
+	mdSnap := snap
+	if mdSnap == nil {
+		raw, rerr := os.ReadFile(oldFull)
+		if rerr != nil {
+			return nil, "", rerr
+		}
+		mdSnap, rerr = syntax.NewMDCodec().Parse(raw)
+		if rerr != nil {
+			return nil, "", rerr
+		}
+	}
+	inSnap, err := syntax.MDToInSnapshot(mdSnap)
+	if err != nil {
+		return nil, "", err
+	}
+
+	// Derive <stem>.in in the same folder without colliding with any other file.
+	dir := pathDirSlash(oldRel)
+	base := path.Base(oldRel)
+	ext := path.Ext(base)
+	stem := strings.TrimSuffix(base, ext)
+	if stem == "" {
+		stem = fmt.Sprintf("sheet-%d", key)
+	}
+	delete(usedPaths, strings.ToLower(oldRel))
+	newRel := allocUniquePath(dir, stem+FileExt(FormatIn), usedPaths)
+	newFull := filepath.Join(s.root, filepath.FromSlash(newRel))
+
+	saved, err := SaveFile(newFull, FormatIn, inSnap, s.echo)
+	if err != nil {
+		return nil, "", err
+	}
+	if s.echo != nil {
+		s.echo.Record(oldFull, [32]byte{})
+	}
+	if err := os.Remove(oldFull); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, "", err
+	}
+
+	nowMS := time.Now().UnixMilli()
+	createdMS := row.createdMS
+	if createdMS == 0 {
+		createdMS = nowMS
+	}
+	summary := Summarize(saved.Compacted.Root())
+	tasks := collectTasks(saved.Compacted.Root())
+	mediaRefs := collectMediaRefs(saved.Compacted.Root())
+	newRow := cachedFileRow{
+		key:       key,
+		relPath:   newRel,
+		format:    FormatIn,
+		mtimeNS:   saved.MtimeNS,
+		size:      saved.Size,
+		hash:      saved.Hash[:],
+		createdMS: createdMS,
+		updatedMS: nowMS,
+		viewedMS:  row.viewedMS,
+		isStub:    false,
+		seed:      saved.Compacted.Seed(),
+		summary:   summary,
+		mediaRefs: mediaRefs,
+	}
+	cachedByKey[key] = newRow
+
+	meta, merr := LoadWorkspaceMeta(s.root)
+	if merr != nil {
+		meta = &WorkspaceMeta{Version: workspaceMetaVer}
+	}
+	updateWorkspaceMetaSheets(meta, cachedByKey, nil)
+	if err := SaveWorkspaceMeta(s.root, meta, s.echo); err != nil {
+		return nil, "", err
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, "", err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := upsertCachePageTx(ctx, tx, newRow, tasks); err != nil {
+		return nil, "", err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, "", err
+	}
+	return saved.Compacted, newRel, nil
 }
 
 func formatStubIn(title string, createdMS, updatedMS int64) []byte {

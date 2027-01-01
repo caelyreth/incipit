@@ -15,6 +15,7 @@ import (
 	"ekesti.dev/etch/sys/input"
 	"ekesti.dev/etch/ui"
 	"github.com/caelyreth/incipit/internal/app/export"
+	"github.com/caelyreth/incipit/internal/editor/syntax"
 	"github.com/caelyreth/incipit/internal/ui/components"
 	"github.com/caelyreth/incipit/internal/ui/page"
 	"github.com/caelyreth/incipit/internal/ui/pdf"
@@ -342,6 +343,10 @@ func (a *AppState) exportRow(c *ui.Ctx, semantic theme.Theme, m exportMetrics, j
 				badge := components.Badge(c, locales.ExportRenamed(), semantic.Status.Warning.Background, semantic.Status.Warning.Foreground)
 				components.Hint(c, semantic, badge, locales.ExportRenamedHint(f.Wanted), "", components.HintAbove)
 			}
+			if !a.exportPDF && !f.Loss.Empty() {
+				badge := components.Badge(c, locales.ExportLossyBadge(), semantic.Status.Warning.Background, semantic.Status.Warning.Foreground)
+				components.Hint(c, semantic, badge, locales.ExportLossyHint(len(f.Loss.Items)), "", components.HintAbove)
+			}
 			components.TabularCenteredLabel(c, fileMeasure(*job.plan, f), theme.RowMeta, semantic.Text.Muted).
 				Shrink(0)
 		})
@@ -400,6 +405,9 @@ func (a *AppState) exportPreview(c *ui.Ctx, semantic theme.Theme, m exportMetric
 				a.previewPages(c, semantic, m, job, f)
 				break
 			}
+			if !f.Loss.Empty() {
+				previewLossBanner(c, semantic, m, f.Loss)
+			}
 			previewText(c, semantic, m, plan, f)
 		case export.KindPicture:
 			previewPicture(c, semantic, m, job, plan, f)
@@ -407,6 +415,32 @@ func (a *AppState) exportPreview(c *ui.Ctx, semantic theme.Theme, m exportMetric
 			previewFolder(c, semantic, m, f)
 		}
 	})
+}
+
+func previewLossBanner(c *ui.Ctx, semantic theme.Theme, m exportMetrics, loss syntax.LossReport) {
+	ui.Row(c).W(ui.Pct(1)).Shrink(0).
+		Bg(semantic.Status.Warning.Background).
+		PadXY(m.inset, theme.Space08.DIPs(m.scale)).
+		Gap(theme.Space08.DIPs(m.scale)).
+		Align(ui.AlignStart, ui.AlignCenter).
+		Body(func() {
+			components.Icon(c, components.IconInfo.SVG(), m.inline, semantic.Status.Warning.Foreground).Shrink(0)
+			components.Label(c, locales.ExportLossySummary(len(loss.Items), lossKindSummary(loss)), theme.TextSmall, semantic.Status.Warning.Foreground).
+				W(ui.Flex(1)).MinW(ui.Px(0)).MaxLines(2)
+		})
+}
+
+func lossKindSummary(loss syntax.LossReport) string {
+	seen := map[string]bool{}
+	var kinds []string
+	for _, item := range loss.Items {
+		if item.Kind == "" || seen[item.Kind] {
+			continue
+		}
+		seen[item.Kind] = true
+		kinds = append(kinds, item.Kind)
+	}
+	return strings.Join(kinds, ", ")
 }
 
 // shownFile is the file the preview shows.

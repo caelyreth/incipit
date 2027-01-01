@@ -3837,5 +3837,11 @@
   "settingsVersionNewer": "Saved settings are from a newer version",
   "settingsVersionNewerDescription": "Using defaults for this session without overwriting your saved preferences.",
   "onboardingOpening": "Opening…",
-  "commandCloseWindow": "Close Window"
+  "commandCloseWindow": "Close Window",
+  "commandUpgradeToIn": "Upgrade to Incipit (.in)",
+  "upgradedToIncipit": "Upgraded to Incipit (.in)",
+  "couldntUpgradeSheet": "Couldn’t upgrade sheet",
+  "exportLossyBadge": "Lossy",
+  "exportLossyHint": "{count, plural, one {# Incipit-only feature will be simplified or omitted in Markdown.} other {# Incipit-only features will be simplified or omitted in Markdown.}}",
+  "exportLossySummary": "{count, plural, one {# Incipit-only feature simplified in Markdown ({kinds}).} other {# Incipit-only features simplified in Markdown ({kinds}).}}"
 }

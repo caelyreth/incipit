@@ -7,6 +7,7 @@ import (
 	"github.com/caelyreth/incipit/internal/app/library"
 	"github.com/caelyreth/incipit/internal/app/storage"
 	"github.com/caelyreth/incipit/internal/app/workspace"
+	"github.com/caelyreth/incipit/internal/editor/doc"
 )
 
 // notebook ties the workspace's pages to their store. Memory stays the
@@ -41,7 +42,7 @@ func (a *AppState) openNotebook(store *storage.Store) ([]workspace.Session, work
 	sessions := make([]workspace.Session, 0, len(contents.Pages))
 	for _, page := range contents.Pages {
 		id := workspace.PageID(len(sessions))
-		session := &sheetSession{page: id, key: page.Key, summary: page.Summary, viewed: page.Viewed, saved: true}
+		session := &sheetSession{page: id, key: page.Key, format: page.Format, summary: page.Summary, viewed: page.Viewed, saved: true}
 		if _, ok := a.library.Sheet(library.SheetID(page.Key)); !ok {
 			_ = a.library.AddSheet(library.SheetID(page.Key), library.Inbox, page.Created)
 		}
@@ -50,6 +51,14 @@ func (a *AppState) openNotebook(store *storage.Store) ([]workspace.Session, work
 		ids[page.Key] = id
 	}
 	a.notebook.saver = store.Autosave()
+	a.notebook.saver.OnCompacted(func(key storage.PageKey, compacted *doc.Snapshot) {
+		if compacted == nil {
+			return
+		}
+		if eng := a.engineForKey(key); eng != nil {
+			eng.SwapProvenance(compacted)
+		}
+	})
 	a.watchSaving(a.notebook.saver)
 	if notice, ok := recovered(store, a.Notices); ok {
 		a.Notices.Post(notice)
@@ -120,7 +129,7 @@ func (a *AppState) savePage(session *sheetSession) {
 			session.handed = snap
 		}
 		if snap != session.handed {
-			a.notebook.saver.Content(session.key, session.summary, snap)
+			a.notebook.saver.ContentWithFormat(session.key, session.effectiveFormat(), session.summary, snap)
 			session.handed = snap
 			if session.saved {
 				a.library.Touch(library.SheetID(session.key), time.Now())
@@ -148,6 +157,10 @@ func (a *AppState) summarize() {
 		}
 		snap := session.engine.Snapshot()
 		if snap == session.summarized {
+			continue
+		}
+		if session.summarized != nil && snap.Root() == session.summarized.Root() {
+			session.summarized = snap
 			continue
 		}
 		first := session.summarized == nil

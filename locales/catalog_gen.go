@@ -12,7 +12,7 @@ import (
 var catalogLanguages = []string{"en", "ja", "zh-Hans", "zh-Hant"}
 
 func init() {
-	i18n.RegisterCatalog("locales", "en", catalogLanguages, 1030)
+	i18n.RegisterCatalog("locales", "en", catalogLanguages, 1036)
 }
 
 // Languages returns the catalog's supported languages in priority order.
@@ -893,6 +893,10 @@ var msgTblSettingsVersionNewer = [4]string{"Saved settings are from a newer vers
 var msgTblSettingsVersionNewerDescription = [4]string{"Using defaults for this session without overwriting your saved preferences.", "保存済みの設定を上書きせず、今回はデフォルト設定で開きます。", "本次运行将暂用默认设置，不会覆盖你原有的偏好配置。", "本次開啟將暫時使用預設設定，不會覆寫你原有的偏好設定。"}
 var msgTblOnboardingOpening = [4]string{"Opening…", "開いています…", "正在打开…", "正在開啟…"}
 var msgTblCommandCloseWindow = [4]string{"Close Window", "ウインドウを閉じる", "关闭窗口", "關閉視窗"}
+var msgTblCommandUpgradeToIn = [4]string{"Upgrade to Incipit (.in)", "Incipit形式 (.in) にアップグレード", "升级为 Incipit (.in)", "升級為 Incipit (.in)"}
+var msgTblUpgradedToIncipit = [4]string{"Upgraded to Incipit (.in)", "Incipit形式 (.in) にアップグレードしました", "已升级为 Incipit (.in)", "已升級為 Incipit (.in)"}
+var msgTblCouldntUpgradeSheet = [4]string{"Couldn’t upgrade sheet", "シートをアップグレードできませんでした", "无法升级文稿", "無法升級文稿"}
+var msgTblExportLossyBadge = [4]string{"Lossy", "変換あり", "有降级", "有降級"}
 
 // Untitled returns "Untitled".
 // A sheet's title while it has no heading.
@@ -15006,6 +15010,128 @@ func CommandCloseWindowText() i18n.Text {
 	return i18n.Dynamic(func(_loc string) string { return In(_loc).CommandCloseWindow() })
 }
 
+// CommandUpgradeToIn returns "Upgrade to Incipit (.in)".
+func CommandUpgradeToIn() string { return In(i18n.Locale()).CommandUpgradeToIn() }
+func (msgs Messages) CommandUpgradeToIn() string {
+	return catalogStatic(msgs.locale, &msgTblCommandUpgradeToIn)
+}
+func CommandUpgradeToInText() i18n.Text {
+	return i18n.Dynamic(func(_loc string) string { return In(_loc).CommandUpgradeToIn() })
+}
+
+// UpgradedToIncipit returns "Upgraded to Incipit (.in)".
+func UpgradedToIncipit() string { return In(i18n.Locale()).UpgradedToIncipit() }
+func (msgs Messages) UpgradedToIncipit() string {
+	return catalogStatic(msgs.locale, &msgTblUpgradedToIncipit)
+}
+func UpgradedToIncipitText() i18n.Text {
+	return i18n.Dynamic(func(_loc string) string { return In(_loc).UpgradedToIncipit() })
+}
+
+// CouldntUpgradeSheet returns "Couldn’t upgrade sheet".
+func CouldntUpgradeSheet() string { return In(i18n.Locale()).CouldntUpgradeSheet() }
+func (msgs Messages) CouldntUpgradeSheet() string {
+	return catalogStatic(msgs.locale, &msgTblCouldntUpgradeSheet)
+}
+func CouldntUpgradeSheetText() i18n.Text {
+	return i18n.Dynamic(func(_loc string) string { return In(_loc).CouldntUpgradeSheet() })
+}
+
+// ExportLossyBadge returns "Lossy".
+func ExportLossyBadge() string { return In(i18n.Locale()).ExportLossyBadge() }
+func (msgs Messages) ExportLossyBadge() string {
+	return catalogStatic(msgs.locale, &msgTblExportLossyBadge)
+}
+func ExportLossyBadgeText() i18n.Text {
+	return i18n.Dynamic(func(_loc string) string { return In(_loc).ExportLossyBadge() })
+}
+
+// ExportLossyHint returns "{count, plural, one {# Incipit-only feature will be simplified or omitted in Markdown.} other {# Incipit-only features will be simplified or omitted in Markdown.}}".
+func ExportLossyHint(count int) string { return In(i18n.Locale()).ExportLossyHint(count) }
+func ExportLossyHintText(count int) i18n.Text {
+	return i18n.Dynamic(func(_loc string) string { return In(_loc).ExportLossyHint(count) })
+}
+func (msgs Messages) ExportLossyHint(count int) string {
+	_pseudo := i18n.IsPseudo(msgs.locale)
+	_idx := i18n.ResolveIndex(msgs.locale, catalogLanguages)
+	var _b strings.Builder
+	switch _idx {
+	default:
+		switch i18n.PluralCategoryInt(msgs.locale, count) {
+		case i18n.PluralOne:
+			_b.WriteString(i18n.FormatInt(msgs.locale, int64(count)))
+			_b.WriteString(" Incipit-only feature will be simplified or omitted in Markdown.")
+		default:
+			_b.WriteString(i18n.FormatInt(msgs.locale, int64(count)))
+			_b.WriteString(" Incipit-only features will be simplified or omitted in Markdown.")
+		}
+	case 1:
+		_b.WriteString("Incipit独自の機能")
+		_b.WriteString(i18n.FormatInt(msgs.locale, int64(count)))
+		_b.WriteString("件がMarkdown書き出し時に簡略化または省略されます。")
+	case 2:
+		_b.WriteString(i18n.FormatInt(msgs.locale, int64(count)))
+		_b.WriteString(" 项 Incipit 专属特性将在导出为 Markdown 时简化或省略。")
+	case 3:
+		_b.WriteString(i18n.FormatInt(msgs.locale, int64(count)))
+		_b.WriteString(" 項 Incipit 專屬特性將在匯出為 Markdown 時簡化或省略。")
+	}
+	if _pseudo {
+		return i18n.Pseudo(msgs.locale, _b.String())
+	}
+	return _b.String()
+}
+
+// ExportLossySummary returns "{count, plural, one {# Incipit-only feature simplified in Markdown ({kinds}).} other {# Incipit-only features simplified in Markdown ({kinds}).}}".
+func ExportLossySummary(count int, kinds string) string {
+	return In(i18n.Locale()).ExportLossySummary(count, kinds)
+}
+func ExportLossySummaryText(count int, kinds string) i18n.Text {
+	return i18n.Dynamic(func(_loc string) string { return In(_loc).ExportLossySummary(count, kinds) })
+}
+func (msgs Messages) ExportLossySummary(count int, kinds string) string {
+	_pseudo := i18n.IsPseudo(msgs.locale)
+	_idx := i18n.ResolveIndex(msgs.locale, catalogLanguages)
+	var _b strings.Builder
+	switch _idx {
+	default:
+		switch i18n.PluralCategoryInt(msgs.locale, count) {
+		case i18n.PluralOne:
+			_b.WriteString(i18n.FormatInt(msgs.locale, int64(count)))
+			_b.WriteString(" Incipit-only feature simplified in Markdown (")
+			_b.WriteString(kinds)
+			_b.WriteString(").")
+		default:
+			_b.WriteString(i18n.FormatInt(msgs.locale, int64(count)))
+			_b.WriteString(" Incipit-only features simplified in Markdown (")
+			_b.WriteString(kinds)
+			_b.WriteString(").")
+		}
+	case 1:
+		_b.WriteString("Markdown書き出しでIncipit独自機能")
+		_b.WriteString(i18n.FormatInt(msgs.locale, int64(count)))
+		_b.WriteString("件が簡略化されます（")
+		_b.WriteString(kinds)
+		_b.WriteString("）。")
+	case 2:
+		_b.WriteString("导出为 Markdown 时将简化 ")
+		_b.WriteString(i18n.FormatInt(msgs.locale, int64(count)))
+		_b.WriteString(" 项 Incipit 专属特性（")
+		_b.WriteString(kinds)
+		_b.WriteString("）。")
+	case 3:
+		_b.WriteString("匯出為 Markdown 時將簡化 ")
+		_b.WriteString(i18n.FormatInt(msgs.locale, int64(count)))
+		_b.WriteString(" 項 Incipit 專屬特性（")
+		_b.WriteString(kinds)
+		_b.WriteString("）。")
+	}
+	if _pseudo {
+		return i18n.Pseudo(msgs.locale, _b.String())
+	}
+	return _b.String()
+}
+
 var staticKeyTables = map[string]*[4]string{
 	"untitled":                               &msgTblUntitled,
 	"notebook":                               &msgTblNotebook,
@@ -15869,6 +15995,10 @@ var staticKeyTables = map[string]*[4]string{
 	"settingsVersionNewerDescription":            &msgTblSettingsVersionNewerDescription,
 	"onboardingOpening":                          &msgTblOnboardingOpening,
 	"commandCloseWindow":                         &msgTblCommandCloseWindow,
+	"commandUpgradeToIn":                         &msgTblCommandUpgradeToIn,
+	"upgradedToIncipit":                          &msgTblUpgradedToIncipit,
+	"couldntUpgradeSheet":                        &msgTblCouldntUpgradeSheet,
+	"exportLossyBadge":                           &msgTblExportLossyBadge,
 }
 
 var messageArgsTable = map[string][]string{
@@ -16040,6 +16170,8 @@ var messageArgsTable = map[string][]string{
 	"restoredFromSelectedBackup":    {"date"},
 	"notebookBackupsCount":          {"count"},
 	"unsavedOnQuitMessage":          {"reason"},
+	"exportLossyHint":               {"count"},
+	"exportLossySummary":            {"count", "kinds"},
 }
 
 // Has reports whether key exists in the compiled catalog.
@@ -19090,6 +19222,48 @@ func FormatWith(locale, key string, resolve func(arg string) string) (string, bo
 			_b.WriteString("有未儲存的變更無法寫入（")
 			_b.WriteString(resolve("reason"))
 			_b.WriteString("）。現在結束將會遺失這些變更。")
+		}
+	case "exportLossyHint":
+		switch _idx {
+		default:
+			_b.WriteByte('#')
+			_b.WriteString(" Incipit-only features will be simplified or omitted in Markdown.")
+		case 1:
+			_b.WriteString("Incipit独自の機能")
+			_b.WriteByte('#')
+			_b.WriteString("件がMarkdown書き出し時に簡略化または省略されます。")
+		case 2:
+			_b.WriteByte('#')
+			_b.WriteString(" 项 Incipit 专属特性将在导出为 Markdown 时简化或省略。")
+		case 3:
+			_b.WriteByte('#')
+			_b.WriteString(" 項 Incipit 專屬特性將在匯出為 Markdown 時簡化或省略。")
+		}
+	case "exportLossySummary":
+		switch _idx {
+		default:
+			_b.WriteByte('#')
+			_b.WriteString(" Incipit-only features simplified in Markdown (")
+			_b.WriteString(resolve("kinds"))
+			_b.WriteString(").")
+		case 1:
+			_b.WriteString("Markdown書き出しでIncipit独自機能")
+			_b.WriteByte('#')
+			_b.WriteString("件が簡略化されます（")
+			_b.WriteString(resolve("kinds"))
+			_b.WriteString("）。")
+		case 2:
+			_b.WriteString("导出为 Markdown 时将简化 ")
+			_b.WriteByte('#')
+			_b.WriteString(" 项 Incipit 专属特性（")
+			_b.WriteString(resolve("kinds"))
+			_b.WriteString("）。")
+		case 3:
+			_b.WriteString("匯出為 Markdown 時將簡化 ")
+			_b.WriteByte('#')
+			_b.WriteString(" 項 Incipit 專屬特性（")
+			_b.WriteString(resolve("kinds"))
+			_b.WriteString("）。")
 		}
 	default:
 		return "", false

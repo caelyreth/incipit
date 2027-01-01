@@ -15,6 +15,7 @@ import (
 
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/profile"
+	"github.com/caelyreth/incipit/internal/editor/syntax"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 )
 
@@ -417,5 +418,73 @@ func TestPlanSheetSanitizesPictureExtension(t *testing.T) {
 				t.Fatalf("Write failed: %v", err)
 			}
 		})
+	}
+}
+
+func TestPlanSheetStripsCommentsAndReportsLoss(t *testing.T) {
+	t.Parallel()
+	inSrc := "/meta\ntitle: Publish Test\n/\n\n# Publish Test\n\nVisible prose.\n\n/comment\nPrivate drafting note.\n/\n"
+	snap, err := syntax.NewIncCodec().Parse([]byte(inSrc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sheet := Sheet{
+		Title: "Publish Test",
+		Read:  func() (*doc.Snapshot, error) { return snap, nil },
+	}
+
+	// 1. Markdown export strips /comment and populates LossReport.
+	mdPlan, err := PlanSheet(t.TempDir(), sheet, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(mdPlan.Files) != 1 {
+		t.Fatalf("mdPlan files = %d, want 1", len(mdPlan.Files))
+	}
+	mdFile := mdPlan.Files[0]
+	if !strings.Contains(mdFile.Body, "Visible prose.") {
+		t.Fatalf("md export missing visible prose:\n%s", mdFile.Body)
+	}
+	if strings.Contains(mdFile.Body, "Private drafting note.") {
+		t.Fatalf("md export leaked /comment content:\n%s", mdFile.Body)
+	}
+	if mdFile.Loss.Empty() || mdPlan.LossCount() == 0 {
+		t.Fatalf("expected non-empty LossReport for /comment and /meta, got %+v", mdFile.Loss)
+	}
+
+	// 2. PDF/print export passes a comment-stripped snapshot to Typeset.
+	var received *doc.Snapshot
+	pdfPlan, err := PlanSheet(t.TempDir(), sheet, nil, func(s *doc.Snapshot, title string) ([]byte, int, error) {
+		received = s
+		return []byte("%PDF-1.4\n"), 1, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if received == nil {
+		t.Fatal("typeset did not receive snapshot")
+	}
+	var sawComment bool
+	var allText strings.Builder
+	received.Root().Walk(func(n *doc.Node) bool {
+		if n.Kind() == profile.Comment {
+			sawComment = true
+		}
+		for _, sl := range n.Slots() {
+			if sl.IsInline() {
+				allText.WriteString(sl.Content().Text())
+				allText.WriteByte('\n')
+			}
+		}
+		return true
+	})
+	if sawComment || strings.Contains(allText.String(), "Private drafting note.") {
+		t.Fatalf("PDF typeset snapshot leaked /comment block: sawComment=%v text=%q", sawComment, allText.String())
+	}
+	if !strings.Contains(allText.String(), "Visible prose.") {
+		t.Fatalf("PDF typeset snapshot lost visible prose: %q", allText.String())
+	}
+	if len(pdfPlan.Files) != 1 || len(pdfPlan.Files[0].Typeset) == 0 {
+		t.Fatalf("unexpected pdfPlan files: %+v", pdfPlan.Files)
 	}
 }
