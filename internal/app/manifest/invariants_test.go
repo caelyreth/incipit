@@ -1,10 +1,10 @@
 package manifest
 
 import (
+	"bytes"
 	"fmt"
 	"math/rand/v2"
 	"os"
-	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -14,7 +14,7 @@ import (
 	"github.com/caelyreth/incipit/internal/editor/engine"
 	"github.com/caelyreth/incipit/internal/editor/offers"
 	"github.com/caelyreth/incipit/internal/editor/profile"
-	"github.com/caelyreth/incipit/internal/editor/store"
+	"github.com/caelyreth/incipit/internal/editor/syntax"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 )
 
@@ -115,7 +115,58 @@ func randomStop(rng *rand.Rand, e *engine.Engine) doc.Caret {
 	return c
 }
 
-func rows(s *doc.Snapshot) []store.Row { return store.Rows(s) }
+// snapshotState returns a deterministic structural fingerprint of s (node IDs,
+// kinds, attrs, inline runs with marks and nested nodes, and block children)
+// for replay and undo/redo equivalence assertions.
+func snapshotState(s *doc.Snapshot) string {
+	var b strings.Builder
+	var walk func(n *doc.Node)
+	walk = func(n *doc.Node) {
+		fmt.Fprintf(&b, "%d:%d(", n.ID(), n.Kind())
+		for _, f := range n.Attrs().Fields() {
+			fmt.Fprintf(&b, "%d=%v,", f.Num, f.Value)
+		}
+		b.WriteByte('|')
+		for i, sl := range n.Slots() {
+			if i > 0 {
+				b.WriteByte(';')
+			}
+			if sl.IsInline() {
+				sl.Content().Each(func(_ int, it doc.Item) bool {
+					if it.Node != nil {
+						b.WriteByte('@')
+						walk(it.Node)
+						return true
+					}
+					b.WriteByte('[')
+					if it.Marks != nil {
+						for _, m := range it.Marks.Marks() {
+							fmt.Fprintf(&b, "%d", m.Kind)
+							for _, f := range m.Attrs.Fields() {
+								fmt.Fprintf(&b, ":%d=%v", f.Num, f.Value)
+							}
+							b.WriteByte(',')
+						}
+					}
+					b.WriteByte('|')
+					b.WriteString(strconv.Quote(it.Text))
+					b.WriteByte(']')
+					return true
+				})
+				continue
+			}
+			for j, c := range sl.Children() {
+				if j > 0 {
+					b.WriteByte(' ')
+				}
+				walk(c)
+			}
+		}
+		b.WriteByte(')')
+	}
+	walk(s.Root())
+	return b.String()
+}
 
 // doCaught previews and runs an input, failing the test with the step on
 // a panic rather than losing which input caused it.
@@ -199,7 +250,7 @@ func runTraceFrom(t *testing.T, seed uint64, length int, start *doc.Snapshot, dr
 	e := engine.New(start, prog, engine.Options{Log: true, Fault: func(err error) { faults = append(faults, err) }})
 	e.OpenView(1)
 	now := time.Unix(1000, 0)
-	var states [][]store.Row
+	var states []string
 	var trail []string
 	for i := range length {
 		in := draw(rng, e)
@@ -224,19 +275,27 @@ func runTraceFrom(t *testing.T, seed uint64, length int, start *doc.Snapshot, dr
 		}
 		checkPublished(t, e, step)
 		checkKept(t, e, step)
-		states = append(states, rows(e.Snapshot()))
+		states = append(states, snapshotState(e.Snapshot()))
 	}
 
 	final := e.Snapshot()
 	finalView, _ := e.View(1)
 
-	// Storage: loading the saved rows gives the same document.
-	back, err := store.Load(profile.Schema(), doc.NewInterner(), final.Root().ID(), final.Seed(), rows(final))
+	// Syntax codec: emitting .in v1 and parsing back round-trips cleanly.
+	raw, err := syntax.EmitInBytes(final)
 	if err != nil {
-		t.Fatalf("seed %d: load: %v", seed, err)
+		t.Fatalf("seed %d: emit .in: %v", seed, err)
 	}
-	if !reflect.DeepEqual(rows(back), rows(final)) {
-		t.Fatalf("seed %d: storage round trip differs:\n%s\n%s", seed, outline(final.Root()), outline(back.Root()))
+	back, err := syntax.ParseInWith(raw, profile.Schema())
+	if err != nil {
+		t.Fatalf("seed %d: parse .in: %v\n%s", seed, err, raw)
+	}
+	againRaw, err := syntax.EmitInBytes(back)
+	if err != nil {
+		t.Fatalf("seed %d: re-emit .in: %v", seed, err)
+	}
+	if !bytes.Equal(raw, againRaw) {
+		t.Fatalf("seed %d: .in round trip differs:\n--- first ---\n%s\n--- second ---\n%s", seed, raw, againRaw)
 	}
 
 	// Replay: the log reproduces every published state.
@@ -246,7 +305,7 @@ func runTraceFrom(t *testing.T, seed uint64, length int, start *doc.Snapshot, dr
 		if _, err := again.Do(l.View, l.Input); err != nil {
 			t.Fatalf("seed %d: replay %d: %v", seed, i, err)
 		}
-		if !reflect.DeepEqual(rows(again.Snapshot()), states[i]) {
+		if snapshotState(again.Snapshot()) != states[i] {
 			t.Fatalf("seed %d: replay diverges at %d:\n%s", seed, i, outline(again.Snapshot().Root()))
 		}
 	}
@@ -261,7 +320,7 @@ func runTraceFrom(t *testing.T, seed uint64, length int, start *doc.Snapshot, dr
 		if _, err := e.Do(1, vocab.Input{Intent: vocab.Redo{}, At: now}); err != nil {
 			t.Fatalf("seed %d: redo: %v", seed, err)
 		}
-		if !reflect.DeepEqual(rows(e.Snapshot()), rows(final)) {
+		if snapshotState(e.Snapshot()) != snapshotState(final) {
 			t.Fatalf("seed %d: undo then redo gives\n%s\nnot\n%s", seed, outline(e.Snapshot().Root()), outline(final.Root()))
 		}
 		checkPublished(t, e, fmt.Sprintf("seed %d after redo", seed))

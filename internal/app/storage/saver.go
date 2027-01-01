@@ -11,7 +11,7 @@ import (
 
 	"github.com/caelyreth/incipit/internal/app/library"
 	"github.com/caelyreth/incipit/internal/editor/doc"
-	"github.com/caelyreth/incipit/internal/editor/store"
+	"github.com/caelyreth/incipit/internal/editor/syntax"
 )
 
 const (
@@ -69,8 +69,8 @@ type Saver struct {
 	wrote      bool
 	lastBackup time.Time
 	now        func() time.Time
-	// verify checks a page's save before it is written (store.Verify).
-	verify func(prev, next *doc.Snapshot, d store.Diff) error
+	// verify checks a page's save before it is written.
+	verify func(prev, next *doc.Snapshot, raw []byte) error
 }
 
 // Autosave starts saving the notebook.
@@ -86,7 +86,7 @@ func (s *Store) Autosave() *Saver {
 		done:       make(chan struct{}),
 		lastBackup: time.Now(),
 		now:        time.Now,
-		verify:     store.Verify,
+		verify:     verifyContent,
 	}
 	go saver.run()
 	return saver
@@ -329,12 +329,16 @@ func (v *Saver) writePending() error {
 	for key, summary := range pending {
 		w := pageWrite{key: key, summary: summary}
 		if snap, ok := content[key]; ok {
-			diff := store.Changes(saved[key], snap)
-			if err := v.verify(saved[key], snap, diff); err != nil {
+			raw, err := syntax.EmitInBytes(snap)
+			if err != nil {
 				held[key] = fmt.Errorf("%w: page %d: %w", ErrHeld, key, err)
 				continue
 			}
-			w.content = &contentWrite{root: snap.Root().ID(), seed: snap.Seed(), diff: diff}
+			if err := v.verify(saved[key], snap, raw); err != nil {
+				held[key] = fmt.Errorf("%w: page %d: %w", ErrHeld, key, err)
+				continue
+			}
+			w.content = &contentWrite{root: snap.Root().ID(), seed: snap.Seed(), raw: raw, ids: encodeNodeIDs(snap.Root())}
 		}
 		work.pages = append(work.pages, w)
 	}

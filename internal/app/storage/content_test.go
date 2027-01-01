@@ -6,7 +6,6 @@ import (
 
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/profile"
-	"github.com/caelyreth/incipit/internal/editor/store"
 )
 
 func TestPageContentSavesAsRowsAndLoads(t *testing.T) {
@@ -137,11 +136,11 @@ func TestAPageThatWouldNotLoadBackIsHeld(t *testing.T) {
 	if err := saver.Flush(); err != nil {
 		t.Fatal(err)
 	}
-	saver.verify = func(prev, next *doc.Snapshot, d store.Diff) error {
+	saver.verify = func(prev, next *doc.Snapshot, raw []byte) error {
 		if next.Root().Slot(0).Child(0).Text() == "broken" {
-			return store.ErrCorrupt
+			return ErrCorrupt
 		}
-		return store.Verify(prev, next, d)
+		return verifyContent(prev, next, raw)
 	}
 	saver.Content(1, Summary{}, page("broken"))
 	saver.Content(2, Summary{}, page("other"))

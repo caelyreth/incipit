@@ -12,7 +12,7 @@ import (
 	"github.com/caelyreth/incipit/internal/app/workspace"
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/profile"
-	editorstore "github.com/caelyreth/incipit/internal/editor/store"
+	"github.com/caelyreth/incipit/internal/editor/vocab"
 	"github.com/caelyreth/incipit/internal/ui/shell"
 	"github.com/caelyreth/incipit/locales"
 )
@@ -74,7 +74,51 @@ func cloneSnapshot(snap *doc.Snapshot) (*doc.Snapshot, error) {
 	if snap == nil {
 		return nil, nil
 	}
-	return editorstore.Load(profile.Schema(), doc.NewInterner(), snap.Root().ID(), rand.Uint64(), editorstore.Rows(snap))
+	marks := doc.NewInterner()
+	rootID := snap.Root().ID()
+	bare, err := doc.NewSnapshot(profile.Schema(), marks, doc.NewNodeWithID(rootID, profile.Page, snap.Root().Attrs(), "", doc.BlockSlot()), rand.Uint64())
+	if err != nil {
+		return nil, err
+	}
+	srcChildren := snap.Root().Slot(0).Children()
+	if len(srcChildren) == 0 {
+		return bare, nil
+	}
+	children := make([]*doc.Node, len(srcChildren))
+	for i, c := range srcChildren {
+		children[i] = reInternNode(vocab.Fresh(c), marks)
+	}
+	tx := bare.Begin(doc.Origin{Class: doc.OriginCommand})
+	if err := tx.Apply(doc.Insert{Parent: rootID, Nodes: children}); err != nil {
+		return nil, err
+	}
+	return tx.Commit()
+}
+
+func reInternNode(n *doc.Node, marks *doc.Interner) *doc.Node {
+	slots := make([]doc.Slot, n.NumSlots())
+	for i, s := range n.Slots() {
+		if s.IsInline() {
+			var items []doc.Item
+			s.Content().Each(func(_ int, it doc.Item) bool {
+				if it.Node != nil {
+					it.Node = reInternNode(it.Node, marks)
+				} else if it.Marks != nil {
+					it.Marks = marks.Intern(it.Marks.Marks())
+				}
+				items = append(items, it)
+				return true
+			})
+			slots[i] = doc.InlineSlot(items...)
+			continue
+		}
+		kids := make([]*doc.Node, s.Len())
+		for j, c := range s.Children() {
+			kids[j] = reInternNode(c, marks)
+		}
+		slots[i] = doc.BlockSlot(kids...)
+	}
+	return doc.NewNode(n.Kind(), n.Attrs(), slots...)
 }
 
 // DuplicateSheet is part of shell.Library: a copy of the sheet as it is

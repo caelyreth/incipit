@@ -52,7 +52,7 @@ var migrations = []string{
 		added  INTEGER NOT NULL
 	) STRICT, WITHOUT ROWID;
 	`,
-	// Page content as node rows (internal/editor/store): one row per node held in
+	// Page content rows: one row per page holding its serialized document text.
 	// a block slot, plus the root; text stored once and indexed.
 	`
 	ALTER TABLE pages ADD COLUMN format INTEGER NOT NULL DEFAULT 0;

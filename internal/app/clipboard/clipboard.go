@@ -4,13 +4,13 @@
 package clipboard
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
 
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/profile"
-	"github.com/caelyreth/incipit/internal/editor/store"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 )
 
@@ -82,7 +82,7 @@ func Encode(slice vocab.Slice) ([]byte, error) {
 }
 
 func encodeNode(n *doc.Node) (wireNode, error) {
-	w := wireNode{Kind: n.Kind(), Attrs: store.EncodeAttrs(n.Attrs())}
+	w := wireNode{Kind: n.Kind(), Attrs: encodeAttrs(n.Attrs())}
 	w.Slots = make([]wireSlot, n.NumSlots())
 	for i, slot := range n.Slots() {
 		ws := wireSlot{Blocks: !slot.IsInline()}
@@ -125,7 +125,7 @@ func encodeItems(items []doc.Item) ([]wireItem, error) {
 		if item.Marks != nil {
 			out[i].Marks = make([]wireMark, 0, item.Marks.Len())
 			for _, m := range item.Marks.Marks() {
-				out[i].Marks = append(out[i].Marks, wireMark{Kind: m.Kind, Attrs: store.EncodeAttrs(m.Attrs)})
+				out[i].Marks = append(out[i].Marks, wireMark{Kind: m.Kind, Attrs: encodeAttrs(m.Attrs)})
 			}
 		}
 	}
@@ -170,7 +170,7 @@ func decodeNode(w wireNode, marks *doc.Interner) (*doc.Node, error) {
 	if spec.Placement == doc.PlaceRoot || len(w.Slots) != len(spec.Slots) {
 		return nil, fmt.Errorf("%w: kind %d has the wrong slot shape", ErrInvalid, w.Kind)
 	}
-	attrs, err := store.DecodeAttrs(w.Attrs, knownFields(spec))
+	attrs, err := decodeAttrs(w.Attrs, knownFields(spec))
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
@@ -235,7 +235,7 @@ func decodeItems(items []wireItem, marks *doc.Interner, spec doc.SlotSpec) ([]do
 				if !spec.Marks(m.Kind) {
 					return nil, fmt.Errorf("%w: slot does not accept mark %d", ErrInvalid, m.Kind)
 				}
-				attrs, err := store.DecodeAttrs(m.Attrs, knownFields(mspec))
+				attrs, err := decodeAttrs(m.Attrs, knownFields(mspec))
 				if err != nil {
 					return nil, fmt.Errorf("%w: %v", ErrInvalid, err)
 				}
@@ -270,4 +270,125 @@ func knownFields(spec any) func(uint16) bool {
 		}
 	}
 	return func(uint16) bool { return false }
+}
+
+const (
+	attrWireInt  = 0
+	attrWireBool = 1
+	attrWireText = 2
+	attrWireList = 3
+)
+
+func encodeAttrs(a doc.Attrs) []byte {
+	var b []byte
+	for _, f := range a.Fields() {
+		b = binary.AppendUvarint(b, uint64(f.Num))
+		v := f.Value
+		switch v.Kind() {
+		case doc.ValueInt:
+			b = binary.AppendUvarint(b, attrWireInt)
+			b = binary.AppendVarint(b, v.Int())
+		case doc.ValueBool:
+			b = binary.AppendUvarint(b, attrWireBool)
+			if v.Bool() {
+				b = binary.AppendUvarint(b, 1)
+			} else {
+				b = binary.AppendUvarint(b, 0)
+			}
+		case doc.ValueText:
+			b = binary.AppendUvarint(b, attrWireText)
+			s := v.Text()
+			b = binary.AppendUvarint(b, uint64(len(s)))
+			b = append(b, s...)
+		case doc.ValueList:
+			b = binary.AppendUvarint(b, attrWireList)
+			b = binary.AppendUvarint(b, uint64(v.Len()))
+			for _, rec := range v.Records() {
+				sub := encodeAttrs(rec)
+				b = binary.AppendUvarint(b, uint64(len(sub)))
+				b = append(b, sub...)
+			}
+		case doc.ValueRaw:
+			wire, payload := v.RawWire()
+			b = binary.AppendUvarint(b, uint64(wire))
+			b = append(b, payload...)
+		}
+	}
+	return b
+}
+
+func decodeAttrs(b []byte, known func(uint16) bool) (doc.Attrs, error) {
+	var fields []doc.Field
+	readU := func() (uint64, bool) {
+		v, n := binary.Uvarint(b)
+		if n <= 0 {
+			return 0, false
+		}
+		b = b[n:]
+		return v, true
+	}
+	readBytes := func() ([]byte, bool) {
+		n, ok := readU()
+		if !ok || n > uint64(len(b)) {
+			return nil, false
+		}
+		out := b[:n]
+		b = b[n:]
+		return out, true
+	}
+	for len(b) > 0 {
+		num, ok1 := readU()
+		wire, ok2 := readU()
+		if !ok1 || !ok2 {
+			return doc.Attrs{}, ErrInvalid
+		}
+		start := b
+		var v doc.Value
+		switch wire {
+		case attrWireInt:
+			x, n := binary.Varint(b)
+			if n <= 0 {
+				return doc.Attrs{}, ErrInvalid
+			}
+			b = b[n:]
+			v = doc.Int(x)
+		case attrWireBool:
+			x, ok := readU()
+			if !ok {
+				return doc.Attrs{}, ErrInvalid
+			}
+			v = doc.Bool(x != 0)
+		case attrWireText:
+			raw, ok := readBytes()
+			if !ok {
+				return doc.Attrs{}, ErrInvalid
+			}
+			v = doc.Text(string(raw))
+		case attrWireList:
+			cnt, ok := readU()
+			if !ok || cnt > uint64(len(b)) {
+				return doc.Attrs{}, ErrInvalid
+			}
+			recs := make([]doc.Attrs, 0, cnt)
+			for range cnt {
+				raw, ok := readBytes()
+				if !ok {
+					return doc.Attrs{}, ErrInvalid
+				}
+				rec, err := decodeAttrs(raw, nil)
+				if err != nil {
+					return doc.Attrs{}, err
+				}
+				recs = append(recs, rec)
+			}
+			v = doc.List(recs...)
+		default:
+			return doc.Attrs{}, ErrInvalid
+		}
+		if known != nil && !known(uint16(num)) {
+			v = doc.Raw(uint8(wire), string(start[:len(start)-len(b)]))
+		}
+		fields = append(fields, doc.Field{Num: uint16(num), Value: v})
+	}
+	return doc.MakeAttrs(fields...), nil
 }

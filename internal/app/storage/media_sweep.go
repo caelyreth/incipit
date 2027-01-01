@@ -10,8 +10,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/profile"
-	"github.com/caelyreth/incipit/internal/editor/store"
+	"github.com/caelyreth/incipit/internal/editor/syntax"
 )
 
 // A picture is let go only at launch, before any page is open: then no
@@ -43,30 +44,44 @@ var errUnreadable = errors.New("storage: a page's content cannot be read for its
 func mediaUses(ctx context.Context, db *sql.DB) (map[string]int, error) {
 	var foreign int
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM pages WHERE format NOT IN (0, ?)`,
-		store.Format).Scan(&foreign); err != nil {
+		pageContentFormat).Scan(&foreign); err != nil {
 		return nil, err
 	}
 	if foreign > 0 {
 		return nil, fmt.Errorf("%w: %d pages in another format", errUnreadable, foreign)
 	}
-	rows, err := db.QueryContext(ctx, `SELECT attrs FROM nodes WHERE kind = ?`, int(profile.Figure))
+	rows, err := db.QueryContext(ctx, `SELECT text FROM nodes WHERE id = 0 AND text != ''`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	uses := map[string]int{}
+	var walk func(n *doc.Node)
+	walk = func(n *doc.Node) {
+		if n.Kind() == profile.Figure {
+			if media, ok := n.Attrs().Get(profile.FieldMedia); ok && media.Text() != "" {
+				uses[media.Text()]++
+			}
+		}
+		for _, sl := range n.Slots() {
+			if sl.IsInline() {
+				continue
+			}
+			for _, child := range sl.Children() {
+				walk(child)
+			}
+		}
+	}
 	for rows.Next() {
-		var encoded []byte
-		if err := rows.Scan(&encoded); err != nil {
+		var raw string
+		if err := rows.Scan(&raw); err != nil {
 			return nil, err
 		}
-		attrs, err := store.DecodeAttrs(encoded, nil)
+		snap, err := syntax.ParseIn([]byte(raw))
 		if err != nil {
 			return nil, fmt.Errorf("%w: %v", errUnreadable, err)
 		}
-		if media, ok := attrs.Get(profile.FieldMedia); ok && media.Text() != "" {
-			uses[media.Text()]++
-		}
+		walk(snap.Root())
 	}
 	return uses, rows.Err()
 }

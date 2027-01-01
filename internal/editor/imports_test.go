@@ -25,7 +25,6 @@ var allowed = map[string][]string{
 	"internal/editor/profile":    {"internal/editor/doc", "internal/editor/vocab", "internal/editor/offers"},
 	"internal/editor/syntax":     {"internal/editor/doc", "internal/editor/vocab", "internal/editor/profile"},
 	"internal/editor/present":    {"internal/editor/doc", "internal/editor/vocab", "internal/editor/policy"},
-	"internal/editor/store":      {"internal/editor/doc", "internal/editor/vocab"},
 	"internal/editor/engine":     {"internal/editor/doc", "internal/editor/vocab", "internal/editor/policy", "internal/editor/present"},
 	"policies":                   {"internal/editor/doc", "internal/editor/vocab", "internal/editor/policy", "internal/editor/rewritelib", "internal/editor/offers", "internal/text/query"},
 	"profiled":                   {"internal/editor/doc", "internal/editor/vocab", "internal/editor/policy", "internal/editor/profile", "internal/editor/offers", "internal/editor/syntax", "internal/text/query"},
