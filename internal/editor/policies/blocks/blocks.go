@@ -129,7 +129,7 @@ func wrapQuote(c *policy.Ctx, in profile.WrapQuote, _ policy.At[doc.SlotRef]) po
 	for i, b := range blocks {
 		ids[i] = b.ID()
 	}
-	run, ok := vocab.WrapRun(c.Doc(), ids, profile.Quote)
+	run, ok := profile.WrapRun(c.Doc(), ids, profile.Quote)
 	if len(ids) == 0 || !ok {
 		return policy.Swallow
 	}
@@ -191,7 +191,7 @@ func outdent(c *policy.Ctx, in profile.Nest, _ policy.At[doc.SlotRef]) policy.Re
 	r := c.Doc()
 	var ids []doc.ID
 	for _, b := range c.Span().Blocks {
-		if !r.Schema().IsEntry(b.Kind()) && vocab.CanLift(r, b.ID()) {
+		if vocab.CanLift(r, b.ID()) {
 			ids = append(ids, b.ID())
 		}
 	}

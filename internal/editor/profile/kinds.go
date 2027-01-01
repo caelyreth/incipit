@@ -186,7 +186,7 @@ var kindSpecs = []doc.KindSpec{
 			{Num: FieldListStyle, Name: "style", Default: doc.Int(int64(Bullet)), Valid: intIn(0, 1)},
 			{Num: FieldListStart, Name: "start", Default: doc.Int(1), Valid: intIn(0, 1<<31)},
 		}},
-	{Kind: Item, Name: "item", Placement: doc.PlaceBlock, Entry: true,
+	{Kind: Item, Name: "item", Placement: doc.PlaceBlock,
 		Slots:  []doc.SlotSpec{richSlot("head", true), {Name: "body", Blocks: true, Accepts: flowBlocks}},
 		Fields: []doc.FieldSpec{{Num: FieldTask, Name: "task", Default: doc.Int(int64(NoTask)), Valid: intIn(0, 2)}}},
 	{Kind: Code, Name: "code", Placement: doc.PlaceBlock,

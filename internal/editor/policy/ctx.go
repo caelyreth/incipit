@@ -355,7 +355,7 @@ func (c *Ctx) Clearing() (vocab.Edit, doc.Pos, bool) {
 			// From a gap, the block the range ends in keeps the place.
 			at = to
 		}
-		return vocab.DeleteRange(from, to), at, true
+		return vocab.DeleteRange(c.Profile(), from, to), at, true
 	case doc.SelectRegion:
 		pieces := c.Pieces()
 		if len(pieces) == 0 {
@@ -364,7 +364,7 @@ func (c *Ctx) Clearing() (vocab.Edit, doc.Pos, bool) {
 		var edits []vocab.Edit
 		for _, p := range pieces {
 			if p.From != p.To {
-				edits = append(edits, vocab.DeleteRange(p.From, p.To))
+				edits = append(edits, vocab.DeleteRange(c.Profile(), p.From, p.To))
 			}
 		}
 		return vocab.Sequence(edits...), pieces[0].From, len(edits) > 0

@@ -407,3 +407,35 @@ func TestAMarkersSpaceWrittenAtOnceMakesItsBlock(t *testing.T) {
 		p.want(c.want)
 	}
 }
+
+// Splitting a completed task at its end opens an open task after it, and
+// Enter at its text start opens an open task before it while keeping the
+// completed task and caret intact.
+func TestTaskSplitContinuesAsOpenTask(t *testing.T) {
+	t.Parallel()
+	p := open(t)
+	p.typeText("- [x] done")
+	p.do(vocab.Break{})
+	p.typeText("next")
+	p.want("page(list(item(done|) item(next|)))")
+	listNode := p.e.Snapshot().Root().Slot(0).Child(0)
+	if got := profile.TaskOf(listNode.Slot(0).Child(0)); got != profile.TaskDone {
+		t.Fatalf("first item task = %v, want TaskDone", got)
+	}
+	if got := profile.TaskOf(listNode.Slot(0).Child(1)); got != profile.TaskOpen {
+		t.Fatalf("second item task = %v, want TaskOpen", got)
+	}
+
+	// Caret at offset 0 of a done task opens an open task before it.
+	firstID := listNode.Slot(0).Child(0).ID()
+	p.do(vocab.Place{Stop: doc.CaretAt(doc.Pos{Node: firstID, Offset: 0})})
+	p.do(vocab.Break{})
+	p.want("page(list(item(|) item(done|) item(next|)))")
+	listNode = p.e.Snapshot().Root().Slot(0).Child(0)
+	if got := profile.TaskOf(listNode.Slot(0).Child(0)); got != profile.TaskOpen {
+		t.Fatalf("inserted item task = %v, want TaskOpen", got)
+	}
+	if got := profile.TaskOf(listNode.Slot(0).Child(1)); got != profile.TaskDone {
+		t.Fatalf("shifted item task = %v, want TaskDone", got)
+	}
+}

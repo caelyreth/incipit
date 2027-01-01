@@ -81,13 +81,6 @@ type Leavable interface {
 	Entry() doc.Caret
 }
 
-// Continued is a block a break at its end continues: the kind and
-// attributes of the block opened after it. A block without it is
-// continued by a plain block.
-type Continued interface {
-	Next() (doc.Kind, doc.Attrs)
-}
-
 // Closer is a scope a typed character closes: typed at its inner end, the
 // character is the closing side already there, and the caret steps over
 // it. Which characters close it is the provider's: a pair's closer, any
@@ -141,7 +134,7 @@ func (r Role[T]) RoleID() RoleID { return r.ID }
 func (r Role[T]) String() string { return r.ID.String() }
 func (r RoleID) RoleID() RoleID  { return r }
 
-var roles [9]struct {
+var roles [8]struct {
 	name string
 	typ  reflect.Type
 }
@@ -162,10 +155,9 @@ var (
 	RoleLeveled   = newRole[Leveled](2, "Leveled")
 	RoleLeavable  = newRole[Leavable](3, "Leavable")
 	RoleStructure = newRole[Structure](4, "Structure")
-	RoleContinued = newRole[Continued](5, "Continued")
-	RoleCloser    = newRole[Closer](6, "Closer")
-	RoleSyntax    = newRole[Syntax](7, "Syntax")
-	RoleSpanned   = newRole[Spanned](8, "Spanned")
+	RoleCloser    = newRole[Closer](5, "Closer")
+	RoleSyntax    = newRole[Syntax](6, "Syntax")
+	RoleSpanned   = newRole[Spanned](7, "Spanned")
 )
 
 // Profile is the document profile a program edits: its schema, the roles
@@ -182,6 +174,10 @@ type Profile interface {
 	// such as the number an item's position gives it, or nil. Analyzers
 	// read it, so it keys their caches.
 	Context(r doc.Reader, ref doc.SlotRef) any
+	// Dissolve removes a block's structure (for example, unlisting a list
+	// item or retyping a heading/code block to plain), returning the
+	// resulting plain block ID and true when the block dissolved.
+	Dissolve(tx *doc.Tx, id doc.ID) (plainID doc.ID, dissolved bool, err error)
 	// PlainText formats a custom object node as plain text when copying,
 	// returning false to fall back to walking its slots.
 	PlainText(n *doc.Node) (string, bool)

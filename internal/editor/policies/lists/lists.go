@@ -6,11 +6,13 @@
 package lists
 
 import (
+	"strings"
+	"time"
+
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/policy"
 	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
-	"time"
 )
 
 // ID is the policy's id.
@@ -32,6 +34,8 @@ var Policy = policy.Define(ID, func(p *policy.P) {
 
 	items := policy.Node(profile.Item)
 	policy.On(p, "leave-empty", policy.Intent[vocab.Break](), items.Empty().Own(), leave)
+	policy.On(p, "split-item", policy.Intent[vocab.Break](), items.Own(), splitItem).Caret().Range()
+	policy.On(p, "paste-lines", policy.Intent[vocab.Paste](), items.Own(), pasteLines).Caret().Range()
 	policy.On(p, "nest", policy.Intent[profile.Nest](), items.Own(), nest).Any()
 	policy.On(p, "make-list", policy.Intent[profile.MakeList](), policy.Slot.Inside(), makeList).Caret().Range()
 	policy.On(p, "toggle-task", policy.Intent[profile.ToggleTask](), policy.Slot.Inside(), toggleTask).Any()
@@ -61,6 +65,153 @@ func leave(c *policy.Ctx, _ vocab.Break, at policy.At[*doc.Node]) policy.Result 
 		return policy.Swallow
 	}
 	return policy.Result{Edits: []vocab.Edit{l.Step(vocab.Backward)}, Effects: []policy.Effect{{Kind: policy.EffectReveal}}}
+}
+
+// itemNextAttrs returns the attributes for a new item continuing b: a task
+// opens an open task, a plain item opens a plain item.
+func itemNextAttrs(b *doc.Node) doc.Attrs {
+	if profile.TaskOf(b) != profile.NoTask {
+		return doc.MakeAttrs(doc.Field{Num: profile.FieldTask, Value: doc.Int(int64(profile.TaskOpen))})
+	}
+	return doc.Attrs{}
+}
+
+// splitItem handles Enter inside an item: at start of a non-empty item it
+// opens a new item before it; otherwise it clears any selection and splits,
+// continuing an item at its end as an open task (for tasks) or plain item.
+func splitItem(c *policy.Ctx, _ vocab.Break, _ policy.At[*doc.Node]) policy.Result {
+	r := c.Doc()
+	var edits []vocab.Edit
+	clear, pos, cleared := c.Replacing()
+	if !vocab.IsText(r, pos) {
+		return policy.Pass
+	}
+	if cleared {
+		edits = append(edits, clear)
+	}
+	block, ok := vocab.Block(r, pos)
+	if !ok {
+		return policy.Pass
+	}
+	if !cleared && pos.Offset == 0 && pos.Slot == 0 && block.Slot(0).Len() > 0 && block.Kind() == profile.Item {
+		parent, slot, index, ok := vocab.Index(r, block.ID())
+		if !ok {
+			return policy.Swallow
+		}
+		res := policy.Do(vocab.Ops(doc.Insert{
+			Parent: parent, Slot: slot, Index: index,
+			Nodes: []*doc.Node{vocab.NewBlock(r.Schema(), profile.Item, itemNextAttrs(block))},
+		}))
+		res.Effects = []policy.Effect{{Kind: policy.EffectReveal}}
+		return res
+	}
+	var split doc.ID
+	res := policy.Do(append(edits, func(tx *doc.Tx) error {
+		at, _ := doc.Steps(tx.Steps()).Map(pos, doc.BiasBefore)
+		b, ok := vocab.Block(tx, at)
+		if !ok {
+			return vocab.ErrHelper
+		}
+		split = b.ID()
+		kind, attrs := b.Kind(), b.Attrs()
+		if at.Offset >= b.Slot(at.Slot).Len() {
+			if b.Kind() == profile.Item {
+				kind, attrs = profile.Item, itemNextAttrs(b)
+			} else if vocab.Accepts(tx, b.ID(), tx.Schema().Plain()) {
+				kind, attrs = tx.Schema().Plain(), doc.Attrs{}
+			}
+		}
+		return vocab.Split(at, kind, attrs)(tx)
+	})...)
+	res.Then = func(r doc.Reader) doc.Selection {
+		if parent, slot, index, ok := vocab.Index(r, split); ok {
+			if caret, ok := vocab.BlockCaret(r, doc.Pos{Node: parent, Slot: slot, Offset: index + 1}, vocab.Backward); ok {
+				return doc.Collapsed(caret)
+			}
+		}
+		return doc.Collapsed(doc.CaretAt(doc.Pos{Node: r.Root().ID()}))
+	}
+	res.Effects = []policy.Effect{{Kind: policy.EffectReveal}}
+	return res
+}
+
+// pasteLines pastes multi-line plain text into an item as sibling items in
+// its list rather than paragraphs after the list.
+func pasteLines(c *policy.Ctx, in vocab.Paste, _ policy.At[*doc.Node]) policy.Result {
+	if !in.Slice.Empty() || !strings.ContainsAny(in.Text, "\n\r") {
+		return policy.Pass
+	}
+	text := strings.ToValidUTF8(in.Text, "\uFFFD")
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	text = strings.ReplaceAll(text, "\r", "\n")
+	text = strings.ReplaceAll(text, "\x00", "")
+	text = strings.ReplaceAll(text, string(doc.NodeByte), "")
+	lines := strings.Split(text, "\n")
+	if len(lines) <= 1 {
+		return policy.Pass
+	}
+	var edits []vocab.Edit
+	clear, pos, ok := c.Replacing()
+	if !vocab.IsText(c.Doc(), pos) {
+		return policy.Pass
+	}
+	if ok {
+		edits = append(edits, clear)
+	}
+	var pending *doc.MarkSet
+	if p := c.Pending(); p != nil {
+		pending = p.Marks
+	}
+	var end *doc.Pos
+	edits = append(edits, func(tx *doc.Tx) error {
+		at, _ := doc.Steps(tx.Steps()).Map(pos, doc.BiasBefore)
+		var marks *doc.MarkSet
+		if spec, ok := vocab.SlotSpec(tx, at.Ref()); ok && !spec.Blocks && !spec.Literal && spec.Marks != nil {
+			m := pending
+			if m == nil {
+				n, _ := tx.Node(at.Node)
+				m = vocab.InheritedMarks(tx.Schema(), n.Slot(at.Slot).Content(), at.Offset)
+			}
+			if tx.Schema().Literal(m) {
+				marks = m
+			}
+		}
+		kind := tx.Schema().Plain()
+		if b, ok := vocab.Block(tx, at); ok && b.Kind() == profile.Item {
+			kind = profile.Item
+		}
+		nodes := make([]*doc.Node, len(lines))
+		for i, l := range lines {
+			if l != "" {
+				nodes[i] = vocab.NewBlock(tx.Schema(), kind, doc.Attrs{}, doc.TextItem(l, marks))
+			} else {
+				nodes[i] = vocab.NewBlock(tx.Schema(), kind, doc.Attrs{})
+			}
+		}
+		end = &doc.Pos{}
+		if err := vocab.PasteSlice(at, vocab.Slice{Nodes: nodes, OpenStart: 1, OpenEnd: 1}, end)(tx); err != nil {
+			return err
+		}
+		if end.Node == 0 {
+			end = nil
+		}
+		return nil
+	})
+	res := policy.Result{Edits: edits, Effects: []policy.Effect{{Kind: policy.EffectReveal}}}
+	res.Then = func(r doc.Reader) doc.Selection {
+		if end == nil {
+			at := pos
+			if tx, ok := r.(*doc.Tx); ok {
+				at, _ = doc.Steps(tx.Steps()).Map(pos, doc.BiasAfter)
+			}
+			return doc.Collapsed(doc.CaretAt(at))
+		}
+		return doc.Collapsed(doc.CaretAt(*end))
+	}
+	if ok {
+		res.Replaced = &pos
+	}
+	return res
 }
 
 // nest moves the item in (Forward) or out.

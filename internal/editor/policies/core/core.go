@@ -390,26 +390,22 @@ func deleteAcross(c *policy.Ctx, _ vocab.Delete, at policy.At[policy.Crossing]) 
 		if level, ok := policy.As(c, x.Node, vocab.RoleLeveled); ok {
 			return policy.Do(level.Step(vocab.Backward))
 		}
-	case x.Kind == policy.CrossExit && x.Dir == vocab.Backward && !r.Schema().IsEntry(x.From.Kind()) && vocab.CanLift(r, x.From.ID()):
+	case x.Kind == policy.CrossExit && x.Dir == vocab.Backward && vocab.CanLift(r, x.From.ID()):
 		return policy.Do(vocab.Lift(x.From.ID()))
 	}
 	return policy.Pass
 }
 
-// breakBlock is Enter: a line break in source text that keeps lines, as
-// a code or math block's, but on a block's empty last line it leaves the
-// block; so does an object's text that keeps lines, as a cell's, which
-// never leaves the object by splitting. Other rich text splits where it
-// keeps lines too, its line breaks being Shift+Enter's (softBreak). An
-// empty block leaves the
-// container holding it, lifted out as Backspace lifts a container's first
-// block, where the slot around the container takes it (an entry leaves
-// through its own level); a split elsewhere. At a
-// block's text start, and before its marker, a block opens before it and
-// the caret stays; a heading split at its end continues as a paragraph.
-// An object breaks beside it: selected, or from an own slot that keeps
-// no lines, the break is made right after it, as though the caret stood
-// there.
+// breakBlock is Enter: a line break in literal or object-hosted text that
+// keeps lines (code, math, cells); other rich text splits where it keeps
+// lines too, its line breaks being Shift+Enter's (softBreak). An empty
+// block leaves the container holding it, lifted out as Backspace lifts a
+// container's first block, where the slot around the container takes it; a
+// split elsewhere. At a block's text start, and before its marker, a block
+// opens before it and the caret stays; a heading split at its end
+// continues as a paragraph. An object breaks beside it: selected, or from
+// an own slot that keeps no lines, the break is made right after it, as
+// though the caret stood there.
 func breakBlock(c *policy.Ctx, _ vocab.Break, _ policy.At[doc.SlotRef]) policy.Result {
 	r := c.Doc()
 	var edits []vocab.Edit
@@ -449,11 +445,6 @@ func breakBlock(c *policy.Ctx, _ vocab.Break, _ policy.At[doc.SlotRef]) policy.R
 		return res
 	}
 	if _, whole := vocab.ObjectOf(r, pos.Node); spec.Lines && (spec.Literal || whole) {
-		if clear == nil {
-			if res, ok := leaveLines(r, pos); ok {
-				return res
-			}
-		}
 		res := policy.Do(append(edits, insertText(pos, "\n", nil, true, nil))...)
 		if jumped {
 			after := doc.Pos{Node: pos.Node, Slot: pos.Slot, Offset: pos.Offset + 1}
@@ -468,7 +459,7 @@ func breakBlock(c *policy.Ctx, _ vocab.Break, _ policy.At[doc.SlotRef]) policy.R
 	if !ok {
 		return policy.Swallow
 	}
-	if clear == nil && vocab.HoldsNothing(block) && !r.Schema().IsEntry(block.Kind()) && vocab.CanLift(r, block.ID()) {
+	if clear == nil && vocab.HoldsNothing(block) && vocab.CanLift(r, block.ID()) {
 		res := policy.Do(vocab.Lift(block.ID()))
 		res.Effects = []policy.Effect{{Kind: policy.EffectReveal}}
 		return res
@@ -476,7 +467,10 @@ func breakBlock(c *policy.Ctx, _ vocab.Break, _ policy.At[doc.SlotRef]) policy.R
 	if clear == nil && pos.Offset == 0 && pos.Slot == 0 && block.Slot(0).Len() > 0 {
 		// The block keeps its text and the caret; an empty one opens
 		// before it.
-		kind, attrs := continuation(c, block)
+		kind, attrs := r.Schema().Plain(), doc.Attrs{}
+		if !vocab.Accepts(r, block.ID(), kind) {
+			kind, attrs = block.Kind(), block.Attrs()
+		}
 		parent, slot, index, ok := vocab.Index(r, block.ID())
 		if !ok {
 			return policy.Swallow
@@ -497,23 +491,14 @@ func breakBlock(c *policy.Ctx, _ vocab.Break, _ policy.At[doc.SlotRef]) policy.R
 		}
 		split = b.ID()
 		kind, attrs := b.Kind(), b.Attrs()
-		if at.Offset >= b.Slot(at.Slot).Len() {
-			kind, attrs = continuation(c.Over(tx, c.View()), b)
+		if at.Offset >= b.Slot(at.Slot).Len() && vocab.Accepts(tx, b.ID(), tx.Schema().Plain()) {
+			kind, attrs = tx.Schema().Plain(), doc.Attrs{}
 		}
 		return vocab.Split(at, kind, attrs)(tx)
 	})...)
 	res.Then = func(r doc.Reader) doc.Selection { return startOfNext(split)(r) }
 	res.Effects = []policy.Effect{{Kind: policy.EffectReveal}}
 	return res
-}
-
-// continuation is the kind a block opened next to block takes: what it
-// continues as, or a plain block.
-func continuation(c *policy.Ctx, block *doc.Node) (doc.Kind, doc.Attrs) {
-	if next, ok := policy.As(c, block, vocab.RoleContinued); ok {
-		return next.Next()
-	}
-	return c.Doc().Schema().Plain(), doc.Attrs{}
 }
 
 // startOfNext puts the caret at the start of the block after id, as a
@@ -527,44 +512,6 @@ func startOfNext(id doc.ID) func(doc.Reader) doc.Selection {
 		}
 		return doc.Collapsed(doc.CaretAt(doc.Pos{Node: r.Root().ID()}))
 	}
-}
-
-// leaveLines is Enter on the empty last line of a block whose text keeps
-// lines, as a code or math block: the block is left, the empty lines going
-// and a plain block opening after it, where the slot around it takes one.
-// Shift+Enter still adds the line.
-func leaveLines(r doc.Reader, pos doc.Pos) (policy.Result, bool) {
-	n, ok := r.Node(pos.Node)
-	if !ok {
-		return policy.Result{}, false
-	}
-	parent, slot, index, ok := vocab.Index(r, pos.Node)
-	if !ok {
-		return policy.Result{}, false
-	}
-	// The slot around the block must take the plain block that opens, as a
-	// row takes only cells.
-	if ps, ok := vocab.SlotSpec(r, doc.SlotRef{Node: parent, Slot: slot}); !ok || !ps.Blocks || ps.Accepts == nil || !ps.Accepts(r.Schema().Plain()) {
-		return policy.Result{}, false
-	}
-	// The last line holds nothing, not even an inline object. Code takes
-	// one empty line as its own, a blank between its parts, so it is left
-	// from the second, both going; an object's source, as a math block's,
-	// has no blank lines and is left from the first.
-	empty := "\n"
-	if _, whole := vocab.ObjectOf(r, pos.Node); !whole {
-		empty = "\n\n"
-	}
-	s := n.Slot(pos.Slot)
-	if pos.Offset != s.Len() || !strings.HasSuffix(s.Content().Flat(), empty) {
-		return policy.Result{}, false
-	}
-	res := policy.Do(vocab.Ops(
-		doc.EditText{At: pos.Ref(), From: pos.Offset - len(empty), To: pos.Offset},
-		doc.Insert{Parent: parent, Slot: slot, Index: index + 1, Nodes: []*doc.Node{plain(r.Schema())}},
-	))
-	res.Then = startOfNext(pos.Node)
-	return res, true
 }
 
 // selectedObject is the object, or the whole, selected as a node, if one
@@ -596,8 +543,7 @@ func softBreak(c *policy.Ctx, _ vocab.SoftBreak, at policy.At[doc.SlotRef]) poli
 // to the slot.
 func paste(c *policy.Ctx, in vocab.Paste, _ policy.At[doc.SlotRef]) policy.Result {
 	slice := in.Slice
-	text := slice.Empty()
-	if text {
+	if slice.Empty() {
 		slice = TextSlice(c.Doc().Schema(), in.Text, nil)
 	}
 	if slice.Empty() {
@@ -628,7 +574,6 @@ func paste(c *policy.Ctx, in vocab.Paste, _ policy.At[doc.SlotRef]) policy.Resul
 			// Literal slots (code, math, formula) keep the clipboard's raw characters
 			// untouched rather than parsed structure.
 			slice = TextSlice(tx.Schema(), in.Text, nil)
-			text = true
 		} else if marks := literalAt(tx, at, pending); marks != nil {
 			// So does text under a literal mark (inline code): the
 			// clipboard's characters, under the marks text typed there
@@ -638,11 +583,6 @@ func paste(c *policy.Ctx, in vocab.Paste, _ policy.At[doc.SlotRef]) policy.Resul
 				raw = vocab.PlainText(c.Profile(), in.Slice)
 			}
 			slice = TextSlice(tx.Schema(), raw, marks)
-			text = true
-		}
-		if block, ok := vocab.Block(tx, at); ok && text {
-			// Lines of text pasted into an item are items of its list.
-			slice.Nodes = vocab.AsEntries(tx.Schema(), block, slice.Nodes)
 		}
 		if err := vocab.PasteSlice(at, slice, end)(tx); err != nil {
 			return err

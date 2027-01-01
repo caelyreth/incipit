@@ -76,11 +76,12 @@ var Policy = policy.Define(ID, func(p *policy.P) {
 // and the closer that ends that level.
 var closers = map[byte]byte{'{': '}', '(': ')', '[': ']'}
 
-// newLine breaks the line at the selection, the new line indented as the
-// line it leaves: one level further after an opening bracket, and with
-// the bracket's closer right after the caret, that closer put on a line of
-// its own at the line's indentation. Without indentation to carry, the
-// line break is core's, which leaves the block from its empty last lines.
+// newLine breaks the line at the selection: on a second trailing empty
+// line at the end of the code block it leaves the block into a new
+// paragraph (code keeps one blank line as its own); otherwise the new line
+// is indented as the line it leaves, one level further after an opening
+// bracket, and with the bracket's closer right after the caret, that
+// closer put on a line of its own at the line's indentation.
 func newLine(c *policy.Ctx, _ vocab.Break, _ policy.At[*doc.Node]) policy.Result {
 	from, to := c.Range()
 	in, ok := c.Inline(from.Ref())
@@ -88,6 +89,25 @@ func newLine(c *policy.Ctx, _ vocab.Break, _ policy.At[*doc.Node]) policy.Result
 		return policy.Pass
 	}
 	text := in.Flat()
+	if from == to && from.Offset == len(text) && strings.HasSuffix(text, "\n\n") {
+		r := c.Doc()
+		if parent, slot, index, ok := vocab.Index(r, from.Node); ok && vocab.Accepts(r, from.Node, profile.Paragraph) {
+			res := policy.Do(vocab.Ops(
+				doc.EditText{At: from.Ref(), From: from.Offset - 2, To: from.Offset},
+				doc.Insert{Parent: parent, Slot: slot, Index: index + 1, Nodes: []*doc.Node{profile.NewParagraph()}},
+			))
+			nodeID := from.Node
+			res.Then = func(r doc.Reader) doc.Selection {
+				if p, sl, idx, ok := vocab.Index(r, nodeID); ok {
+					if caret, ok := vocab.BlockCaret(r, doc.Pos{Node: p, Slot: sl, Offset: idx + 1}, vocab.Backward); ok {
+						return doc.Collapsed(caret)
+					}
+				}
+				return doc.Collapsed(doc.CaretAt(doc.Pos{Node: r.Root().ID()}))
+			}
+			return res
+		}
+	}
 	start := strings.LastIndexByte(text[:from.Offset], '\n') + 1
 	head := text[start:from.Offset]
 	indent := head[:len(head)-len(strings.TrimLeft(head, " \t"))]

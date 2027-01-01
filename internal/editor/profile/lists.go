@@ -1,6 +1,9 @@
 package profile
 
 import (
+	"fmt"
+	"slices"
+
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 )
@@ -157,4 +160,107 @@ func FlipTask(id doc.ID) vocab.Edit {
 		}
 		return tx.Apply(doc.SetNode{ID: id, Kind: Item, Attrs: n.Attrs().With(FieldTask, doc.Int(int64(next)))})
 	}
+}
+
+// Sink moves an item into the body of the item before it, into the list
+// that body ends with, or a new list of its own list's style.
+func Sink(item doc.ID) vocab.Edit {
+	return func(tx *doc.Tx) error {
+		list, slot, index, ok := vocab.Index(tx, item)
+		if !ok || index == 0 {
+			return fmt.Errorf("%w: no item before to sink into", vocab.ErrHelper)
+		}
+		ln, _ := tx.Node(list)
+		prev := ln.Slot(slot).Child(index - 1)
+		body := prev.Slot(1)
+		target := doc.ID(0)
+		if n := body.Len(); n > 0 && body.Child(n-1).Kind() == ln.Kind() {
+			target = body.Child(n - 1).ID()
+		} else {
+			if err := tx.Apply(doc.Insert{Parent: prev.ID(), Slot: 1, Index: n, Nodes: []*doc.Node{vocab.NewBlock(tx.Schema(), ln.Kind(), ln.Attrs())}}); err != nil {
+				return err
+			}
+			pn, _ := tx.Node(prev.ID())
+			target = pn.Slot(1).Child(n).ID()
+		}
+		tn, _ := tx.Node(target)
+		return tx.Apply(doc.Move{ID: item, Parent: target, Slot: 0, Index: tn.Slot(0).Len()})
+	}
+}
+
+// Outdent moves an item one level out: from a nested list to just after
+// the item holding that list, the items after it in its list moving into
+// its body to keep their order; an item of a top-level list leaves it as a
+// paragraph (Unlist).
+func Outdent(item doc.ID) vocab.Edit {
+	return func(tx *doc.Tx) error {
+		list, slot, index, ok := vocab.Index(tx, item)
+		if !ok {
+			return doc.ErrNoNode
+		}
+		owner, _, _, ok := vocab.Index(tx, list)
+		if !ok {
+			return doc.ErrNoNode
+		}
+		if on, _ := tx.Node(owner); on.Kind() != Item {
+			return Unlist(item)(tx)
+		}
+		ln, _ := tx.Node(list)
+		rest := slices.Clone(ln.Slot(slot).Children()[index+1:])
+		outer, oslot, oindex, _ := vocab.Index(tx, owner)
+		if err := tx.Apply(doc.Move{ID: item, Parent: outer, Slot: oslot, Index: oindex + 1}); err != nil {
+			return err
+		}
+		if len(rest) > 0 {
+			n, _ := tx.Node(item)
+			at := n.Slot(1).Len()
+			if err := tx.Apply(doc.Insert{Parent: item, Slot: 1, Index: at, Nodes: []*doc.Node{vocab.NewBlock(tx.Schema(), ln.Kind(), ln.Attrs())}}); err != nil {
+				return err
+			}
+			n, _ = tx.Node(item)
+			tail := n.Slot(1).Child(at).ID()
+			for i, r := range rest {
+				if err := tx.Apply(doc.Move{ID: r.ID(), Parent: tail, Slot: 0, Index: i}); err != nil {
+					return err
+				}
+			}
+		}
+		return vocab.RemoveIfEmpty(list)(tx)
+	}
+}
+
+// Unlist takes an item out of its list as a paragraph holding its head,
+// followed by its body's blocks. The list splits around it, and is removed
+// when it is left empty.
+func Unlist(item doc.ID) vocab.Edit {
+	return func(tx *doc.Tx) error {
+		_, err := unlist(tx, item)
+		return err
+	}
+}
+
+// unlist is Unlist, returning the paragraph the item became.
+func unlist(tx *doc.Tx, item doc.ID) (doc.ID, error) {
+	if err := vocab.Lift(item)(tx); err != nil {
+		return 0, err
+	}
+	parent, slot, index, ok := vocab.Index(tx, item)
+	if !ok {
+		return 0, doc.ErrNoNode
+	}
+	if err := tx.Apply(doc.Insert{Parent: parent, Slot: slot, Index: index, Nodes: []*doc.Node{NewParagraph()}}); err != nil {
+		return 0, err
+	}
+	pn, _ := tx.Node(parent)
+	para := pn.Slot(slot).Child(index).ID()
+	n, _ := tx.Node(item)
+	// The item's head is the paragraph's text, empty or not.
+	if err := tx.Apply(doc.Transfer{From: doc.SlotRef{Node: item}, Start: 0, End: n.Slot(0).Len(), To: doc.SlotRef{Node: para}, At: 0, Whole: true}); err != nil {
+		return 0, err
+	}
+	n, _ = tx.Node(item)
+	if err := vocab.MoveChildrenAfter(tx, n, para); err != nil {
+		return 0, err
+	}
+	return para, tx.Apply(doc.Remove{IDs: []doc.ID{item}})
 }

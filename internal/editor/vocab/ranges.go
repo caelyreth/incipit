@@ -30,11 +30,11 @@ func liftOut(r doc.Reader, p doc.Pos, end bool) doc.Pos {
 
 // DeleteRange deletes from from to to: the text of the end slots, every
 // node wholly between, and then joins the end blocks when their slots are
-// compatible. A block whose start the range holds loses its marker with
-// it: from a gap, the rest of the block the range ends in is left
-// unmarked (Unmark), and an item holding that block, whose head the range
-// holds, leaves its list. Containers left empty are removed.
-func DeleteRange(from, to doc.Pos) Edit {
+// compatible. A block whose start the range holds dissolves via p.Dissolve:
+// from a gap, the rest of the block the range ends in loses its structure,
+// and an opened container holding that block dissolves too. Containers
+// left empty are removed.
+func DeleteRange(p Profile, from, to doc.Pos) Edit {
 	return func(tx *doc.Tx) error {
 		if doc.Compare(tx, doc.CaretAt(to), doc.CaretAt(from)) < 0 {
 			from, to = to, from
@@ -125,22 +125,30 @@ func DeleteRange(from, to doc.Pos) Edit {
 				}
 			}
 		default:
-			// From a gap, what is left of the end's block is plain text.
-			if err := Unmark(second.ID())(tx); err != nil {
-				return err
+			// From a gap, what is left of the end's block loses its structure.
+			if p != nil {
+				if _, _, err := p.Dissolve(tx, second.ID()); err != nil {
+					return err
+				}
 			}
 		}
-		// Opened items lose their markers, and with them their emptied
-		// heads; containers left empty go.
-		for _, a := range opened {
-			if n, ok := tx.Node(a); ok && tx.Schema().IsEntry(n.Kind()) {
-				para, err := unlist(tx, a)
+		// Opened containers whose markers were in the range dissolve (for
+		// example, an item leaves its list), dropping an emptied head;
+		// containers left empty go.
+		if p != nil {
+			for _, a := range opened {
+				if _, ok := tx.Node(a); !ok {
+					continue
+				}
+				para, dissolved, err := p.Dissolve(tx, a)
 				if err != nil {
 					return err
 				}
-				if pn, ok := tx.Node(para); ok && pn.Slot(0).Len() == 0 {
-					if err := tx.Apply(doc.Remove{IDs: []doc.ID{para}}); err != nil {
-						return err
+				if dissolved {
+					if pn, ok := tx.Node(para); ok && pn.Slot(0).Len() == 0 {
+						if err := tx.Apply(doc.Remove{IDs: []doc.ID{para}}); err != nil {
+							return err
+						}
 					}
 				}
 			}

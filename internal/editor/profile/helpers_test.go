@@ -84,7 +84,7 @@ func TestDeleteRangeAcrossContainers(t *testing.T) {
 	s = edit(t, s, vocab.Ops(doc.Insert{Parent: nth(s, 1), Nodes: []*doc.Node{para("two"), para("three")}}))
 	q, _ := s.Node(nth(s, 1))
 	three := q.Slot(0).Child(1).ID()
-	out := edit(t, s, vocab.DeleteRange(doc.Pos{Node: nth(s, 0), Offset: 2}, doc.Pos{Node: three, Offset: 3}))
+	out := edit(t, s, vocab.DeleteRange(Profile, doc.Pos{Node: nth(s, 0), Offset: 2}, doc.Pos{Node: three, Offset: 3}))
 	// "on" + "ee": the quote's last paragraph joins the first, and the
 	// emptied quote is removed.
 	if got := outline(out.Root()); got != "page(paragraph(onee) paragraph(four))" {
@@ -108,7 +108,7 @@ func TestWrapLiftAndSink(t *testing.T) {
 	items := []*doc.Node{vocab.NewBlock(Schema(), Item, doc.Attrs{}), vocab.NewBlock(Schema(), Item, doc.Attrs{})}
 	l = edit(t, l, vocab.Ops(doc.Insert{Parent: nth(l, 0), Nodes: items}))
 	ln, _ := l.Node(nth(l, 0))
-	sunk := edit(t, l, vocab.Sink(ln.Slot(0).Child(1).ID()))
+	sunk := edit(t, l, Sink(ln.Slot(0).Child(1).ID()))
 	if got := outline(sunk.Root()); got != "page(list(item(|list(item(|)))))" {
 		t.Fatal(got)
 	}
@@ -185,12 +185,12 @@ func TestWrapRunLiftsToWhatTheContainerHolds(t *testing.T) {
 	ln, _ := s.Node(nth(s, 1))
 	item := ln.Slot(0).Child(1).ID()
 	// An item lifts to its list.
-	run, ok := vocab.WrapRun(s, []doc.ID{item}, Quote)
+	run, ok := WrapRun(s, []doc.ID{item}, Quote)
 	if !ok || len(run) != 1 || run[0] != nth(s, 1) {
 		t.Fatalf("run %v %v", run, ok)
 	}
 	// From the paragraph before to the item, the run spans both siblings.
-	run, ok = vocab.WrapRun(s, []doc.ID{nth(s, 0), item}, Quote)
+	run, ok = WrapRun(s, []doc.ID{nth(s, 0), item}, Quote)
 	if !ok || len(run) != 2 || run[0] != nth(s, 0) || run[1] != nth(s, 1) {
 		t.Fatalf("run %v %v", run, ok)
 	}
@@ -251,7 +251,7 @@ func inOrder(s *doc.Snapshot, n int) *doc.Node {
 func TestUnlistSplitsTheListAroundTheItem(t *testing.T) {
 	t.Parallel()
 	s := page(t, list(item("a"), item("b", para("in")), item("c")))
-	s = edit(t, s, vocab.Unlist(inOrder(s, 3).ID()))
+	s = edit(t, s, Unlist(inOrder(s, 3).ID()))
 	if got, want := outline(s.Root()), "page(list(item(a|)) paragraph(b) paragraph(in) list(item(c|)))"; got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}
@@ -260,7 +260,7 @@ func TestUnlistSplitsTheListAroundTheItem(t *testing.T) {
 func TestOutdentFollowsTheHoldingItem(t *testing.T) {
 	t.Parallel()
 	s := page(t, list(item("a", list(item("b"), item("c")))))
-	s = edit(t, s, vocab.Outdent(inOrder(s, 4).ID()))
+	s = edit(t, s, Outdent(inOrder(s, 4).ID()))
 	if got, want := outline(s.Root()), "page(list(item(a|) item(b|list(item(c|)))))"; got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}
@@ -271,7 +271,7 @@ func TestARangeFromAGapUnmarksTheItemItEndsIn(t *testing.T) {
 	s := page(t, list(item("a"), item("bc"), item("d", list(item("e")))))
 	l := inOrder(s, 1)
 	b := inOrder(s, 3)
-	s = edit(t, s, vocab.DeleteRange(doc.Pos{Node: l.ID(), Slot: 0, Offset: 0}, doc.At(doc.SlotRef{Node: b.ID()}, 1)))
+	s = edit(t, s, vocab.DeleteRange(Profile, doc.Pos{Node: l.ID(), Slot: 0, Offset: 0}, doc.At(doc.SlotRef{Node: b.ID()}, 1)))
 	if got, want := outline(s.Root()), "page(paragraph(c) list(item(d|list(item(e|)))))"; got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}
@@ -282,14 +282,14 @@ func TestARangeIntoANestedItemTakesTheItemsItOpens(t *testing.T) {
 	s := page(t, para("xy"), list(item("a"), item("d", list(item("ef"), item("g")))))
 	x := inOrder(s, 1)
 	e := inOrder(s, 6)
-	s = edit(t, s, vocab.DeleteRange(doc.At(doc.SlotRef{Node: x.ID()}, 1), doc.At(doc.SlotRef{Node: e.ID()}, 1)))
+	s = edit(t, s, vocab.DeleteRange(Profile, doc.At(doc.SlotRef{Node: x.ID()}, 1), doc.At(doc.SlotRef{Node: e.ID()}, 1)))
 	if got, want := outline(s.Root()), "page(paragraph(xf) list(item(g|)))"; got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}
 	s = page(t, list(item("a"), item("d", list(item("ef")))))
 	l := inOrder(s, 1)
 	e = inOrder(s, 5)
-	s = edit(t, s, vocab.DeleteRange(doc.Pos{Node: l.ID()}, doc.At(doc.SlotRef{Node: e.ID()}, 1)))
+	s = edit(t, s, vocab.DeleteRange(Profile, doc.Pos{Node: l.ID()}, doc.At(doc.SlotRef{Node: e.ID()}, 1)))
 	if got, want := outline(s.Root()), "page(paragraph(f))"; got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}
@@ -303,14 +303,14 @@ func TestARangeBetweenGapsOpensTheItemsAroundItsEnd(t *testing.T) {
 	t.Parallel()
 	s := page(t, list(item("a")), list(item("b", list(item("c")))))
 	first, nested := inOrder(s, 1), inOrder(s, 5)
-	s = edit(t, s, vocab.DeleteRange(doc.Pos{Node: first.ID()}, doc.Pos{Node: nested.ID()}))
+	s = edit(t, s, vocab.DeleteRange(Profile, doc.Pos{Node: first.ID()}, doc.Pos{Node: nested.ID()}))
 	if got, want := outline(s.Root()), "page(list(item(c|)))"; got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}
 	// From a gap after the first item, the list keeps it.
 	s = page(t, list(item("a"), item("a2")), list(item("b", list(item("c")))))
 	first, nested = inOrder(s, 1), inOrder(s, 6)
-	s = edit(t, s, vocab.DeleteRange(doc.Pos{Node: first.ID(), Offset: 1}, doc.Pos{Node: nested.ID()}))
+	s = edit(t, s, vocab.DeleteRange(Profile, doc.Pos{Node: first.ID(), Offset: 1}, doc.Pos{Node: nested.ID()}))
 	if got, want := outline(s.Root()), "page(list(item(a|)) list(item(c|)))"; got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}
@@ -351,6 +351,43 @@ func TestPastedBlocksLandWhereASlotTakesThem(t *testing.T) {
 	dst = page(t, para("xy"))
 	out = edit(t, dst, vocab.InsertSlice(doc.At(doc.SlotRef{Node: nth(dst, 0)}, 1), items))
 	if got, want := outline(out.Root()), "page(paragraph(x) list(item(i|) item(j|)) paragraph(y))"; got != want {
+		t.Fatalf("got  %s\nwant %s", got, want)
+	}
+}
+
+func TestProfileDissolve(t *testing.T) {
+	t.Parallel()
+	s := page(t,
+		vocab.NewBlock(Schema(), Heading, doc.MakeAttrs(doc.Field{Num: FieldLevel, Value: doc.Int(2)}), doc.TextItem("h", nil)),
+		vocab.NewBlock(Schema(), Code, doc.Attrs{}, doc.TextItem("c", nil)),
+		para("p"),
+		vocab.NewBlock(Schema(), Math, doc.Attrs{}, doc.TextItem("x", nil)),
+		list(item("i", para("body"))),
+	)
+	hID, cID, pID, mID := nth(s, 0), nth(s, 1), nth(s, 2), nth(s, 3)
+	itemID := s.Root().Slot(0).Child(4).Slot(0).Child(0).ID()
+
+	tx := s.Begin(doc.Origin{Class: doc.OriginCommand})
+	if id, ok, err := Profile.Dissolve(tx, hID); err != nil || !ok || id != hID {
+		t.Fatalf("heading dissolve: id=%v ok=%v err=%v", id, ok, err)
+	}
+	if id, ok, err := Profile.Dissolve(tx, cID); err != nil || !ok || id != cID {
+		t.Fatalf("code dissolve: id=%v ok=%v err=%v", id, ok, err)
+	}
+	if _, ok, err := Profile.Dissolve(tx, pID); err != nil || ok {
+		t.Fatalf("paragraph dissolve: ok=%v err=%v", ok, err)
+	}
+	if _, ok, err := Profile.Dissolve(tx, mID); err != nil || ok {
+		t.Fatalf("math dissolve: ok=%v err=%v", ok, err)
+	}
+	if id, ok, err := Profile.Dissolve(tx, itemID); err != nil || !ok || id == 0 || id == itemID {
+		t.Fatalf("item dissolve: id=%v ok=%v err=%v", id, ok, err)
+	}
+	out, err := tx.Commit()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := outline(out.Root()), "page(paragraph(h) paragraph(c) paragraph(p) math(x) paragraph(i) paragraph(body))"; got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}
 }

@@ -18,6 +18,25 @@ func (product) Role(r doc.Reader, n *doc.Node, role vocab.RoleID) (any, bool) {
 	return NodeRole(r, n, role)
 }
 
+func (product) Dissolve(tx *doc.Tx, id doc.ID) (doc.ID, bool, error) {
+	n, ok := tx.Node(id)
+	if !ok {
+		return 0, false, doc.ErrNoNode
+	}
+	s := tx.Schema()
+	switch k := n.Kind(); {
+	case k == Item:
+		para, err := unlist(tx, id)
+		return para, err == nil, err
+	case k == Paragraph || !s.IsTextBlock(k) || s.IsObject(k) || !vocab.Accepts(tx, id, Paragraph):
+		return 0, false, nil
+	}
+	if err := vocab.Retype(id, Paragraph, doc.Attrs{})(tx); err != nil {
+		return 0, false, err
+	}
+	return id, true, nil
+}
+
 func (product) PlainText(n *doc.Node) (string, bool) {
 	g, ok := GridNode(Schema(), n)
 	if !ok {
@@ -70,7 +89,7 @@ func kindRoles(k doc.Kind) []vocab.RoleID {
 	case Heading:
 		return []vocab.RoleID{vocab.RoleLeveled.ID}
 	case Item:
-		return []vocab.RoleID{vocab.RoleLeveled.ID, vocab.RoleContinued.ID}
+		return []vocab.RoleID{vocab.RoleLeveled.ID}
 	case Formula:
 		return []vocab.RoleID{vocab.RoleCloser.ID, vocab.RoleStructure.ID}
 	case Code:
@@ -98,10 +117,6 @@ func NodeRole(r doc.Reader, n *doc.Node, role vocab.RoleID) (any, bool) {
 	case vocab.RoleCloser.ID:
 		if n.Kind() == Formula {
 			return spelled(FormulaSpelling), true
-		}
-	case vocab.RoleContinued.ID:
-		if n.Kind() == Item {
-			return itemNext{task: TaskOf(n)}, true
 		}
 	case vocab.RoleLeavable.ID:
 		if r.Schema().IsObject(n.Kind()) {
@@ -162,10 +177,10 @@ func (i itemLevel) Step(dir vocab.Direction) vocab.Edit {
 			if _, _, index, ok := vocab.Index(tx, id); !ok || index == 0 {
 				return nil
 			}
-			return vocab.Sink(id)(tx)
+			return Sink(id)(tx)
 		}
 	}
-	return vocab.Outdent(id)
+	return Outdent(id)
 }
 
 // spelled is a scope its spelling closes, as "$" closes a formula.
@@ -181,18 +196,7 @@ func (p plainLevel) Step(dir vocab.Direction) vocab.Edit {
 	if dir > 0 {
 		return vocab.Sequence()
 	}
-	return vocab.Unmark(doc.ID(p))
-}
-
-// itemNext continues a list: an item after an item, an open task after a
-// task.
-type itemNext struct{ task Task }
-
-func (i itemNext) Next() (doc.Kind, doc.Attrs) {
-	if i.task != NoTask {
-		return Item, doc.MakeAttrs(doc.Field{Num: FieldTask, Value: doc.Int(int64(TaskOpen))})
-	}
-	return Item, doc.Attrs{}
+	return vocab.Retype(doc.ID(p), Paragraph, doc.Attrs{})
 }
 
 // tableGrid is a table's shape: a range between two of its cells selects the

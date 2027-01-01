@@ -284,7 +284,7 @@ func delete(c *policy.Ctx, in vocab.Delete, _ policy.At[doc.SlotRef]) policy.Res
 		// for any unit.
 		return policy.Pass
 	}
-	return policy.Do(vocab.DeleteRange(head.Pos, target.Pos))
+	return policy.Do(vocab.DeleteRange(c.Profile(), head.Pos, target.Pos))
 }
 
 // selectWord selects the word segment a double click hits.

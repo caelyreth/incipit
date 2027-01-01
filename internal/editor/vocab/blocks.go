@@ -165,7 +165,7 @@ func Join(first doc.SlotRef, second doc.ID) Edit {
 			}
 		}
 		sn, _ = tx.Node(second)
-		if err := moveChildrenAfter(tx, sn, first.Node); err != nil {
+		if err := MoveChildrenAfter(tx, sn, first.Node); err != nil {
 			return err
 		}
 		if err := tx.Apply(doc.Remove{IDs: []doc.ID{second}}); err != nil {
@@ -175,9 +175,9 @@ func Join(first doc.SlotRef, second doc.ID) Edit {
 	}
 }
 
-// moveChildrenAfter moves the block children of from into target's body
+// MoveChildrenAfter moves the block children of from into target's body
 // slot, or after target when it has none.
-func moveChildrenAfter(tx *doc.Tx, from *doc.Node, target doc.ID) error {
+func MoveChildrenAfter(tx *doc.Tx, from *doc.Node, target doc.ID) error {
 	var moving []doc.ID
 	for _, s := range from.Slots() {
 		if s.IsInline() {
@@ -315,73 +315,6 @@ func Lift(id doc.ID) Edit {
 			}
 		}
 		return RemoveIfEmpty(container)(tx)
-	}
-}
-
-// Sink moves an item into the body of the item before it, into the list
-// that body ends with, or a new list of its own list's style.
-func Sink(item doc.ID) Edit {
-	return func(tx *doc.Tx) error {
-		list, slot, index, ok := Index(tx, item)
-		if !ok || index == 0 {
-			return fmt.Errorf("%w: no item before to sink into", ErrHelper)
-		}
-		ln, _ := tx.Node(list)
-		prev := ln.Slot(slot).Child(index - 1)
-		body := prev.Slot(1)
-		target := doc.ID(0)
-		if n := body.Len(); n > 0 && body.Child(n-1).Kind() == ln.Kind() {
-			target = body.Child(n - 1).ID()
-		} else {
-			if err := tx.Apply(doc.Insert{Parent: prev.ID(), Slot: 1, Index: n, Nodes: []*doc.Node{NewBlock(tx.Schema(), ln.Kind(), ln.Attrs())}}); err != nil {
-				return err
-			}
-			pn, _ := tx.Node(prev.ID())
-			target = pn.Slot(1).Child(n).ID()
-		}
-		tn, _ := tx.Node(target)
-		return tx.Apply(doc.Move{ID: item, Parent: target, Slot: 0, Index: tn.Slot(0).Len()})
-	}
-}
-
-// Outdent moves an item one level out: from a nested list to just after
-// the item holding that list, the items after it in its list moving into
-// its body to keep their order; an item of a top-level list leaves it as a
-// paragraph (Unlist).
-func Outdent(item doc.ID) Edit {
-	return func(tx *doc.Tx) error {
-		list, slot, index, ok := Index(tx, item)
-		if !ok {
-			return doc.ErrNoNode
-		}
-		owner, _, _, ok := Index(tx, list)
-		if !ok {
-			return doc.ErrNoNode
-		}
-		if on, _ := tx.Node(owner); !tx.Schema().IsEntry(on.Kind()) {
-			return Unlist(item)(tx)
-		}
-		ln, _ := tx.Node(list)
-		rest := slices.Clone(ln.Slot(slot).Children()[index+1:])
-		outer, oslot, oindex, _ := Index(tx, owner)
-		if err := tx.Apply(doc.Move{ID: item, Parent: outer, Slot: oslot, Index: oindex + 1}); err != nil {
-			return err
-		}
-		if len(rest) > 0 {
-			n, _ := tx.Node(item)
-			at := n.Slot(1).Len()
-			if err := tx.Apply(doc.Insert{Parent: item, Slot: 1, Index: at, Nodes: []*doc.Node{NewBlock(tx.Schema(), ln.Kind(), ln.Attrs())}}); err != nil {
-				return err
-			}
-			n, _ = tx.Node(item)
-			tail := n.Slot(1).Child(at).ID()
-			for i, r := range rest {
-				if err := tx.Apply(doc.Move{ID: r.ID(), Parent: tail, Slot: 0, Index: i}); err != nil {
-					return err
-				}
-			}
-		}
-		return RemoveIfEmpty(list)(tx)
 	}
 }
 

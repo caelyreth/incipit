@@ -341,28 +341,14 @@ func textLen(r doc.Reader, id doc.ID) int {
 	return n.Slot(ref.Slot).Len()
 }
 
-// AsEntries are plain text blocks, as lines of text pasted into an entry,
-// made entries of the entry's kind, so they stand in its container beside
-// it rather than after the whole container. Anything else is as given.
-func AsEntries(s *doc.Schema, block *doc.Node, nodes []*doc.Node) []*doc.Node {
-	if block == nil || !s.IsEntry(block.Kind()) {
-		return nodes
-	}
-	for _, n := range nodes {
-		if n.Kind() != s.Plain() {
-			return nodes
-		}
-	}
-	out := make([]*doc.Node, len(nodes))
-	for i, n := range nodes {
-		text := n.Slot(0).Content()
-		out[i] = NewBlock(s, block.Kind(), doc.Attrs{}, text.Slice(0, text.Len())...)
-	}
-	return out
+// rootAccepts reports whether the document root's block slot takes k.
+func rootAccepts(s *doc.Schema, k doc.Kind) bool {
+	spec, ok := s.Kind(s.Root())
+	return ok && len(spec.Slots) > 0 && spec.Slots[0].Accepts != nil && spec.Slots[0].Accepts(k)
 }
 
-// listed gathers each run of loose entries into a new container of the
-// kind that holds them.
+// listed gathers each run of non-root blocks (such as loose items) into a
+// new container of the kind that holds them.
 func listed(s *doc.Schema, nodes []*doc.Node) []*doc.Node {
 	var out, run []*doc.Node
 	flush := func() {
@@ -376,7 +362,7 @@ func listed(s *doc.Schema, nodes []*doc.Node) []*doc.Node {
 		}
 	}
 	for _, n := range nodes {
-		if s.IsEntry(n.Kind()) {
+		if !rootAccepts(s, n.Kind()) {
 			if len(run) > 0 && run[0].Kind() != n.Kind() {
 				flush()
 			}
@@ -567,27 +553,6 @@ func unbreak(tx *doc.Tx, ref doc.SlotRef) error {
 	return nil
 }
 
-// Unmark takes a text block's marker away, leaving its text a plain block
-// where it stands: a heading, code or math block is retyped, and an entry
-// leaves its container. A plain block has no marker and is left as it is,
-// as is a block whose slot takes no plain block, such as a cell.
-func Unmark(id doc.ID) Edit {
-	return func(tx *doc.Tx) error {
-		n, ok := tx.Node(id)
-		if !ok {
-			return doc.ErrNoNode
-		}
-		s := tx.Schema()
-		switch k := n.Kind(); {
-		case s.IsEntry(k):
-			return Unlist(id)(tx)
-		case k == s.Plain() || !s.IsTextBlock(k) || s.IsObject(k) || !Accepts(tx, id, s.Plain()):
-			return nil
-		}
-		return Retype(id, s.Plain(), doc.Attrs{})(tx)
-	}
-}
-
 // Accepts reports whether the slot holding id takes kind.
 func Accepts(r doc.Reader, id doc.ID, kind doc.Kind) bool {
 	parent, slot, ok := r.Parent(id)
@@ -610,140 +575,6 @@ func containerOf(s *doc.Schema, entry doc.Kind) (doc.Kind, bool) {
 		}
 	}
 	return 0, false
-}
-
-// Unlist takes an entry out of its container as a plain block holding its
-// head, followed by its body's blocks. The container splits around it, and
-// is removed when it is left empty.
-func Unlist(item doc.ID) Edit {
-	return func(tx *doc.Tx) error {
-		_, err := unlist(tx, item)
-		return err
-	}
-}
-
-// unlist is Unlist, returning the paragraph the item became.
-func unlist(tx *doc.Tx, item doc.ID) (doc.ID, error) {
-	if err := Lift(item)(tx); err != nil {
-		return 0, err
-	}
-	parent, slot, index, ok := Index(tx, item)
-	if !ok {
-		return 0, doc.ErrNoNode
-	}
-	if err := tx.Apply(doc.Insert{Parent: parent, Slot: slot, Index: index, Nodes: []*doc.Node{NewBlock(tx.Schema(), tx.Schema().Plain(), doc.Attrs{})}}); err != nil {
-		return 0, err
-	}
-	pn, _ := tx.Node(parent)
-	para := pn.Slot(slot).Child(index).ID()
-	n, _ := tx.Node(item)
-	// The item's head is the paragraph's text, empty or not.
-	if err := tx.Apply(doc.Transfer{From: doc.SlotRef{Node: item}, Start: 0, End: n.Slot(0).Len(), To: doc.SlotRef{Node: para}, At: 0, Whole: true}); err != nil {
-		return 0, err
-	}
-	n, _ = tx.Node(item)
-	if err := moveChildrenAfter(tx, n, para); err != nil {
-		return 0, err
-	}
-	return para, tx.Apply(doc.Remove{IDs: []doc.ID{item}})
-}
-
-// WrapRun is the run of siblings that wrapping ids in a container of kind
-// takes: each id lifts to its nearest ancestor-or-self the container
-// holds and whose slot holds the container, as a list for one of its
-// items, then to a common slot, and the run spans every sibling between
-// them. It is false when no such run exists.
-func WrapRun(r doc.Reader, ids []doc.ID, kind doc.Kind) ([]doc.ID, bool) {
-	spec, ok := r.Schema().Kind(kind)
-	if !ok || len(ids) == 0 {
-		return nil, false
-	}
-	body := spec.Slots[bodySlot(r.Schema(), kind)]
-	fits := func(id doc.ID) bool {
-		n, ok := r.Node(id)
-		if !ok || body.Accepts == nil || !body.Accepts(n.Kind()) {
-			return false
-		}
-		parent, slot, ok := r.Parent(id)
-		if !ok {
-			return false
-		}
-		ps, ok := SlotSpec(r, doc.SlotRef{Node: parent, Slot: slot})
-		return ok && ps.Blocks && ps.Accepts != nil && ps.Accepts(kind)
-	}
-	lift := func(id doc.ID) (doc.ID, bool) {
-		for !fits(id) {
-			parent, _, ok := r.Parent(id)
-			if !ok {
-				return 0, false
-			}
-			id = parent
-		}
-		return id, true
-	}
-	depth := func(id doc.ID) int {
-		d := 0
-		for {
-			parent, _, ok := r.Parent(id)
-			if !ok {
-				return d
-			}
-			id, d = parent, d+1
-		}
-	}
-	targets := make([]doc.ID, len(ids))
-	for i, id := range ids {
-		t, ok := lift(id)
-		if !ok {
-			return nil, false
-		}
-		targets[i] = t
-	}
-	for {
-		p0, s0, _ := r.Parent(targets[0])
-		deepest, same := 0, true
-		for i, t := range targets {
-			p, s, _ := r.Parent(t)
-			if p != p0 || s != s0 {
-				same = false
-			}
-			if depth(t) > depth(targets[deepest]) {
-				deepest = i
-			}
-		}
-		if same {
-			break
-		}
-		parent, _, ok := r.Parent(targets[deepest])
-		if !ok {
-			return nil, false
-		}
-		t, ok := lift(parent)
-		if !ok {
-			return nil, false
-		}
-		targets[deepest] = t
-	}
-	parent, slot, _ := r.Parent(targets[0])
-	lo, hi := -1, -1
-	for _, t := range targets {
-		_, _, i, ok := Index(r, t)
-		if !ok {
-			return nil, false
-		}
-		if lo < 0 || i < lo {
-			lo = i
-		}
-		if i > hi {
-			hi = i
-		}
-	}
-	pn, _ := r.Node(parent)
-	run := make([]doc.ID, 0, hi-lo+1)
-	for i := lo; i <= hi; i++ {
-		run = append(run, pn.Slot(slot).Child(i).ID())
-	}
-	return run, true
 }
 
 // PlainText is a slice's text: blocks on lines of their own, delegating

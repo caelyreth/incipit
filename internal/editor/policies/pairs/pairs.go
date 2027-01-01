@@ -386,7 +386,7 @@ func wrap(k kind) func(*policy.Ctx, vocab.Type, policy.At[doc.SlotRef]) policy.R
 		if from.Ref() != to.Ref() || !vocab.IsText(c.Doc(), from) {
 			// Across blocks there is no one text to wrap: the opener
 			// replaces the selection, as typing does.
-			return policy.Do(vocab.DeleteRange(from, to), replace(vocab.Span{Slot: from.Ref(), From: from.Offset, To: from.Offset}, k.open)).
+			return policy.Do(vocab.DeleteRange(c.Profile(), from, to), replace(vocab.Span{Slot: from.Ref(), From: from.Offset, To: from.Offset}, k.open)).
 				With(doc.Collapsed(doc.CaretAt(doc.At(from.Ref(), from.Offset+len(k.open)))))
 		}
 		ref := from.Ref()

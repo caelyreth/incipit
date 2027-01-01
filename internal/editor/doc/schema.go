@@ -71,10 +71,6 @@ type KindSpec struct {
 	// Plain is the text block a block becomes when its structure is taken
 	// away. Exactly one kind declares it.
 	Plain bool
-	// Entry makes a kind an entry of the container whose slot holds it:
-	// its first slot is its head and the rest its body, and taken out of
-	// its container it becomes its head as a plain block, its body after.
-	Entry bool
 }
 
 // MarkSpec declares a mark kind.
@@ -181,12 +177,6 @@ func (s *Schema) Plain() Kind { return s.plain }
 func (s *Schema) IsObject(k Kind) bool {
 	spec, ok := s.kinds[k]
 	return ok && spec.Object
-}
-
-// IsEntry reports an entry of a container (KindSpec.Entry).
-func (s *Schema) IsEntry(k Kind) bool {
-	spec, ok := s.kinds[k]
-	return ok && spec.Entry
 }
 
 // IsTextBlock reports a block whose first slot is inline text the caret

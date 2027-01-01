@@ -53,6 +53,7 @@ var Policy = policy.Define(ID, func(p *policy.P) {
 	p.Command("formulas.toggleDialect", "commands.toggleMathDialect", profile.ToggleMathDialect{}, policy.Offer(profile.FormulaOffers, 0, ""))
 	mathNode := policy.Node(profile.Math)
 	formulaNode := policy.Node(profile.Formula)
+	policy.On(p, "leave-math", policy.Intent[vocab.Break](), mathNode.Own(), leaveMath)
 	held := policy.Or(mathNode.Selected(), mathNode.Own(), formulaNode.Selected(), formulaNode.Own())
 	policy.On(p, "toggle-dialect", policy.Intent[profile.ToggleMathDialect](), held, toggleDialect).Any()
 	policy.On(p, "set-dialect", policy.Intent[profile.SetMathDialect](), policy.Slot.Inside(), setDialect).Any()
@@ -186,4 +187,37 @@ func setDialect(c *policy.Ctx, in profile.SetMathDialect, _ policy.At[doc.SlotRe
 		return policy.Swallow
 	}
 	return policy.Do(vocab.SetAttrs(in.ID, profile.MathDialectAttrs(in.Dialect)))
+}
+
+// leaveMath leaves a math block into a new paragraph when Enter is pressed
+// on its empty last line (Shift+Enter still inserts a line break).
+func leaveMath(c *policy.Ctx, _ vocab.Break, _ policy.At[*doc.Node]) policy.Result {
+	pos := c.Head().Pos
+	in, ok := c.Inline(pos.Ref())
+	if !ok {
+		return policy.Pass
+	}
+	flat := in.Flat()
+	if pos.Offset != len(flat) || !strings.HasSuffix(flat, "\n") {
+		return policy.Pass
+	}
+	r := c.Doc()
+	parent, slot, index, ok := vocab.Index(r, pos.Node)
+	if !ok || !vocab.Accepts(r, pos.Node, profile.Paragraph) {
+		return policy.Pass
+	}
+	res := policy.Do(vocab.Ops(
+		doc.EditText{At: pos.Ref(), From: pos.Offset - 1, To: pos.Offset},
+		doc.Insert{Parent: parent, Slot: slot, Index: index + 1, Nodes: []*doc.Node{profile.NewParagraph()}},
+	))
+	nodeID := pos.Node
+	res.Then = func(r doc.Reader) doc.Selection {
+		if p, sl, idx, ok := vocab.Index(r, nodeID); ok {
+			if caret, ok := vocab.BlockCaret(r, doc.Pos{Node: p, Slot: sl, Offset: idx + 1}, vocab.Backward); ok {
+				return doc.Collapsed(caret)
+			}
+		}
+		return doc.Collapsed(doc.CaretAt(doc.Pos{Node: r.Root().ID()}))
+	}
+	return res
 }
