@@ -132,7 +132,7 @@ func (s *Store) AddMedia(data []byte, name string) (Media, error) {
 		return Media{}, err
 	}
 	if _, err := s.db.ExecContext(context.Background(), `
-		INSERT INTO media (hash, type, width, height, bytes, name, added)
+		INSERT INTO media_meta (hash, type, width, height, bytes, name, added)
 		VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (hash) DO NOTHING`,
 		media.Hash, media.Type, media.Width, media.Height, media.Bytes, media.Name,
@@ -202,9 +202,9 @@ func writeMediaFile(path string, data []byte) error {
 	}, nil)
 }
 
-// loadMedia reads what the notebook keeps of its pictures.
+// loadMedia reads cached picture metadata from media_meta.
 func (s *Store) loadMedia(ctx context.Context) error {
-	rows, err := s.db.QueryContext(ctx, `SELECT hash, type, width, height, bytes, name, added FROM media`)
+	rows, err := s.db.QueryContext(ctx, `SELECT hash, type, width, height, bytes, name, added FROM media_meta`)
 	if err != nil {
 		return err
 	}
@@ -221,4 +221,97 @@ func (s *Store) loadMedia(ctx context.Context) error {
 		s.media[media.Hash] = media
 	}
 	return rows.Err()
+}
+
+// rebuildMediaFromDisk reconstructs media_meta by scanning Media/<xx>/<sha256>.<ext>
+// whenever .nosync/cache.sqlite was freshly created or rebuilt, ensuring deleting
+// .nosync/ loses zero managed media metadata.
+func (s *Store) rebuildMediaFromDisk(ctx context.Context) error {
+	mediaRoot := filepath.Join(s.root, mediaDir)
+	folders, err := os.ReadDir(mediaRoot)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var discovered []Media
+	for _, folder := range folders {
+		if !folder.IsDir() || len(folder.Name()) != 2 {
+			continue
+		}
+		dirPath := filepath.Join(mediaRoot, folder.Name())
+		files, err := os.ReadDir(dirPath)
+		if err != nil {
+			continue
+		}
+		for _, f := range files {
+			if f.IsDir() || strings.HasPrefix(f.Name(), ".") {
+				continue
+			}
+			ext := filepath.Ext(f.Name())
+			stem := strings.TrimSuffix(f.Name(), ext)
+			if len(stem) != 64 || !strings.HasPrefix(stem, folder.Name()) {
+				continue
+			}
+			if _, known := s.media[stem]; known {
+				continue
+			}
+			full := filepath.Join(dirPath, f.Name())
+			data, err := os.ReadFile(full)
+			if err != nil {
+				continue
+			}
+			sum := sha256.Sum256(data)
+			if hex.EncodeToString(sum[:]) != stem {
+				continue
+			}
+			cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
+			if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
+				continue
+			}
+			kind, ok := MediaDecoderFormat(format)
+			if !ok {
+				continue
+			}
+			orientation := mediaOrientation(data, format)
+			width, height := orientedDimensions(cfg.Width, cfg.Height, orientation)
+			added := time.Now()
+			if info, serr := os.Stat(full); serr == nil {
+				added = info.ModTime()
+			}
+			discovered = append(discovered, Media{
+				Hash:   stem,
+				Type:   kind.StoredMIME,
+				Width:  width,
+				Height: height,
+				Bytes:  int64(len(data)),
+				Added:  added,
+			})
+		}
+	}
+	if len(discovered) == 0 {
+		return nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, m := range discovered {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO media_meta (hash, type, width, height, bytes, name, added)
+			VALUES (?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT (hash) DO NOTHING`,
+			m.Hash, m.Type, m.Width, m.Height, m.Bytes, m.Name, m.Added.UnixMilli()); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	for _, m := range discovered {
+		s.media[m.Hash] = m
+	}
+	return nil
 }

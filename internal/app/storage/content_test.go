@@ -2,6 +2,8 @@ package storage
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/caelyreth/incipit/internal/editor/doc"
@@ -77,10 +79,12 @@ func TestTagsTasksAndPictureSavedBeforeAreReadOnce(t *testing.T) {
 	if err := saver.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.Exec(`UPDATE pages SET tags = NULL, open_tasks = NULL, done_tasks = NULL, picture = NULL`); err != nil {
+	// Mark cached summary stale by deleting .nosync/cache.sqlite; reopening
+	// rebuilds tags, tasks, and picture directly from the plain .in file.
+	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Close(); err != nil {
+	if err := os.RemoveAll(filepath.Join(root, noSyncName)); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
@@ -140,7 +144,7 @@ func TestAPageThatWouldNotLoadBackIsHeld(t *testing.T) {
 		if next.Root().Slot(0).Child(0).Text() == "broken" {
 			return ErrCorrupt
 		}
-		return verifyContent(prev, next, raw)
+		return verifyContent(FormatIn, prev, next, raw)
 	}
 	saver.Content(1, Summary{}, page("broken"))
 	saver.Content(2, Summary{}, page("other"))

@@ -1,19 +1,31 @@
 package storage
 
 import (
+	"bytes"
+	"cmp"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
 	"maps"
+	"os"
+	"path"
+	"path/filepath"
 	"slices"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/caelyreth/incipit/internal/app/library"
 	"github.com/caelyreth/incipit/internal/editor/doc"
-	"github.com/caelyreth/incipit/internal/editor/profile"
+	"github.com/caelyreth/incipit/internal/editor/syntax"
 )
 
-// PageKey is a page's identity on disk, kept for the page's life.
+// PageKey is a page's identity in the notebook, kept for the page's life.
 type PageKey int64
 
 // Summary is what a page's record shows of it in the library: its title,
@@ -25,8 +37,7 @@ type Summary struct {
 	Tags []Tag
 	// Tasks are its task items, open and done.
 	Tasks library.Tasks
-	// Picture is the media of its first figure with a picture, "" for
-	// none.
+	// Picture is the media of its first figure with a picture, "" for none.
 	Picture string
 }
 
@@ -41,7 +52,6 @@ func (s Summary) Equal(o Summary) bool {
 	return s.Title == o.Title && s.Excerpt == o.Excerpt && s.Words == o.Words && slices.Equal(s.Tags, o.Tags) && s.Tasks == o.Tasks && s.Picture == o.Picture
 }
 
-// encodeTags is a summary's tags as their column holds them.
 func encodeTags(tags []Tag) string {
 	if len(tags) == 0 {
 		return "[]"
@@ -50,9 +60,19 @@ func encodeTags(tags []Tag) string {
 	return string(b)
 }
 
+func encodeStringList(items []string) string {
+	if len(items) == 0 {
+		return "[]"
+	}
+	b, _ := json.Marshal(items)
+	return string(b)
+}
+
 // Page is one stored page's record.
 type Page struct {
-	Key PageKey
+	Key    PageKey
+	Path   string
+	Format syntax.FormatID
 	Summary
 	Created time.Time
 	Updated time.Time
@@ -103,7 +123,6 @@ func (l Layout) Equal(other Layout) bool {
 		maps.Equal(l.Views, other.Views)
 }
 
-// clone returns a layout that shares no mutable storage with the caller.
 func (l Layout) clone() Layout {
 	l.Columns = slices.Clone(l.Columns)
 	l.Scroll = maps.Clone(l.Scroll)
@@ -113,71 +132,484 @@ func (l Layout) clone() Layout {
 
 // Notebook is everything a launch restores.
 type Notebook struct {
-	// Pages are the sound pages, oldest first.
+	// Pages are the sound pages, oldest/lowest key first.
 	Pages  []Page
 	Layout Layout
 	// HasLayout reports whether a layout was saved at all.
 	HasLayout bool
-	// Library is how the pages are filed. A page it does not file is for
-	// the caller to file.
+	// Library is how the pages are filed.
 	Library library.Records
 	// NextKey is the key the next new page takes.
 	NextKey PageKey
-	// Written is the words written each day, by DayOf: what writing added
-	// to the pages, less what it took away.
+	// Written is the words written each day, by DayOf.
 	Written map[string]int
 }
 
 const layoutKey = "workspace"
 
-// Load reads the whole notebook.
+type cachedFileRow struct {
+	key       PageKey
+	relPath   string
+	format    syntax.FormatID
+	mtimeNS   int64
+	size      int64
+	hash      []byte
+	createdMS int64
+	updatedMS int64
+	viewedMS  sql.NullInt64
+	metaOnly  bool
+	isStub    bool
+	seed      uint64
+	nodeIDs   []byte
+	summary   Summary
+	mediaRefs []string
+}
+
+type diskFile struct {
+	relPath string
+	format  syntax.FormatID
+	mtimeNS int64
+	size    int64
+	inTrash bool
+}
+
+type diskScan struct {
+	folders      []string
+	trashFolders []string
+	files        []diskFile
+}
+
+// scanNotebookDisk walks root for real folders and plain .in/.md documents,
+// skipping reserved directories (.nosync, .incipit, Media, Backups, Recovery).
+func scanNotebookDisk(root string) (diskScan, error) {
+	var out diskScan
+	err := filepath.WalkDir(root, func(full string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			if errors.Is(walkErr, os.ErrNotExist) {
+				return nil
+			}
+			return walkErr
+		}
+		if full == root {
+			return nil
+		}
+		rel, err := filepath.Rel(root, full)
+		if err != nil {
+			return err
+		}
+		slash := filepath.ToSlash(rel)
+		top := slash
+		if i := strings.IndexByte(top, '/'); i >= 0 {
+			top = top[:i]
+		}
+		if isReservedTopEntry(top) || top == workspaceMetaDir {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		name := d.Name()
+		if strings.HasPrefix(name, ".") && slash != trashDir {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() {
+			if slash == trashDir {
+				return nil
+			}
+			if strings.HasPrefix(slash, trashDir+"/") {
+				out.trashFolders = append(out.trashFolders, slash)
+			} else {
+				out.folders = append(out.folders, slash)
+			}
+			return nil
+		}
+		format, ok := DetectFormat(name)
+		if !ok {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil || !info.Mode().IsRegular() {
+			return nil
+		}
+		out.files = append(out.files, diskFile{
+			relPath: slash,
+			format:  format,
+			mtimeNS: info.ModTime().UnixNano(),
+			size:    info.Size(),
+			inTrash: strings.HasPrefix(slash, trashDir+"/"),
+		})
+		return nil
+	})
+	return out, err
+}
+
+func (s *Store) loadCachedFiles(ctx context.Context) (map[string]cachedFileRow, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT f.page_key, f.rel_path, f.format, f.mtime_ns, f.size, f.sha256,
+		       f.created, f.updated, f.viewed, f.meta_only, f.is_stub, f.seed, f.node_ids,
+		       COALESCE(s.title, ''), COALESCE(s.excerpt, ''), COALESCE(s.words, 0),
+		       COALESCE(s.tags, '[]'), COALESCE(s.open_tasks, 0), COALESCE(s.done_tasks, 0),
+		       COALESCE(s.picture, ''), COALESCE(s.media_refs, '[]')
+		FROM files f
+		LEFT JOIN summaries s ON s.page_key = f.page_key`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]cachedFileRow{}
+	for rows.Next() {
+		var r cachedFileRow
+		var fmtID, metaOnly, isStub int
+		var seed int64
+		var tagsJSON, mediaJSON string
+		if err := rows.Scan(
+			&r.key, &r.relPath, &fmtID, &r.mtimeNS, &r.size, &r.hash,
+			&r.createdMS, &r.updatedMS, &r.viewedMS, &metaOnly, &isStub, &seed, &r.nodeIDs,
+			&r.summary.Title, &r.summary.Excerpt, &r.summary.Words,
+			&tagsJSON, &r.summary.Tasks.Open, &r.summary.Tasks.Done,
+			&r.summary.Picture, &mediaJSON,
+		); err != nil {
+			return nil, err
+		}
+		r.format = syntax.FormatID(fmtID)
+		r.metaOnly = metaOnly != 0
+		r.isStub = isStub != 0
+		r.seed = uint64(seed)
+		_ = json.Unmarshal([]byte(tagsJSON), &r.summary.Tags)
+		_ = json.Unmarshal([]byte(mediaJSON), &r.mediaRefs)
+		out[r.relPath] = r
+	}
+	return out, rows.Err()
+}
+
+type syncResult struct {
+	scan  diskScan
+	meta  *WorkspaceMeta
+	pages []Page
+	byRel map[string]cachedFileRow
+}
+
+// syncIndex stat-diffs plain files on disk against .nosync/cache.sqlite,
+// using ParseMetaOnly (~512 B) for changed .in files and full parsing when
+// body content is present to keep summaries, tasks, and media_refs up to date.
+func (s *Store) syncIndex(ctx context.Context) (syncResult, error) {
+	meta, err := LoadWorkspaceMeta(s.root)
+	if err != nil {
+		return syncResult{}, err
+	}
+	scan, err := scanNotebookDisk(s.root)
+	if err != nil {
+		return syncResult{}, err
+	}
+	cached, err := s.loadCachedFiles(ctx)
+	if err != nil {
+		return syncResult{}, err
+	}
+
+	// Build stable path -> PageKey hints from workspace.toml.
+	metaKeyByRel := map[string]PageKey{}
+	usedKeys := map[PageKey]bool{}
+	var maxKey PageKey
+	for _, r := range cached {
+		usedKeys[r.key] = true
+		maxKey = max(maxKey, r.key)
+	}
+	for _, sm := range meta.Sheets {
+		if sm.ID > 0 {
+			metaKeyByRel[filepath.ToSlash(sm.Path)] = PageKey(sm.ID)
+			maxKey = max(maxKey, PageKey(sm.ID))
+		}
+	}
+	for _, tr := range meta.Trash {
+		if !tr.IsFolder && tr.ID > 0 {
+			metaKeyByRel[filepath.ToSlash(tr.TrashPath)] = PageKey(tr.ID)
+			maxKey = max(maxKey, PageKey(tr.ID))
+		}
+	}
+	allocKey := func(rel string) PageKey {
+		if k, ok := metaKeyByRel[rel]; ok && k > 0 && !usedKeys[k] {
+			usedKeys[k] = true
+			maxKey = max(maxKey, k)
+			return k
+		}
+		maxKey++
+		for usedKeys[maxKey] {
+			maxKey++
+		}
+		usedKeys[maxKey] = true
+		return maxKey
+	}
+
+	diskSet := make(map[string]bool, len(scan.files))
+	type indexedUpdate struct {
+		row   cachedFileRow
+		tasks []CachedTask
+	}
+	var updates []indexedUpdate
+	resultByRel := make(map[string]cachedFileRow, len(scan.files))
+
+	for _, df := range scan.files {
+		diskSet[df.relPath] = true
+		prev, hadPrev := cached[df.relPath]
+		if hadPrev && prev.mtimeNS == df.mtimeNS && prev.size == df.size && !prev.metaOnly {
+			resultByRel[df.relPath] = prev
+			continue
+		}
+		key := prev.key
+		if !hadPrev {
+			key = allocKey(df.relPath)
+		}
+		fullPath := filepath.Join(s.root, filepath.FromSlash(df.relPath))
+		row, tasks, err := indexDiskFile(fullPath, df, key, prev, hadPrev)
+		if err != nil {
+			continue
+		}
+		updates = append(updates, indexedUpdate{row: row, tasks: tasks})
+		resultByRel[df.relPath] = row
+	}
+
+	var staleKeys []PageKey
+	for rel, prev := range cached {
+		if !diskSet[rel] {
+			staleKeys = append(staleKeys, prev.key)
+		}
+	}
+
+	if len(updates) > 0 || len(staleKeys) > 0 {
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return syncResult{}, err
+		}
+		defer func() { _ = tx.Rollback() }()
+		for _, key := range staleKeys {
+			if err := deleteCachePageTx(ctx, tx, key); err != nil {
+				return syncResult{}, err
+			}
+		}
+		for _, u := range updates {
+			if err := upsertCachePageTx(ctx, tx, u.row, u.tasks); err != nil {
+				return syncResult{}, err
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			return syncResult{}, err
+		}
+	}
+
+	pages := make([]Page, 0, len(resultByRel))
+	for _, r := range resultByRel {
+		pages = append(pages, Page{
+			Key:     r.key,
+			Path:    r.relPath,
+			Format:  r.format,
+			Summary: r.summary,
+			Created: time.UnixMilli(r.createdMS),
+			Updated: time.UnixMilli(r.updatedMS),
+			Viewed:  timeOf(r.viewedMS),
+		})
+	}
+	slices.SortFunc(pages, func(a, b Page) int { return cmp.Compare(a.Key, b.Key) })
+	return syncResult{scan: scan, meta: meta, pages: pages, byRel: resultByRel}, nil
+}
+
+func indexDiskFile(fullPath string, df diskFile, key PageKey, prev cachedFileRow, hadPrev bool) (cachedFileRow, []CachedTask, error) {
+	mtimeMS := time.Unix(0, df.mtimeNS).UnixMilli()
+	createdMS := mtimeMS
+	if hadPrev && prev.createdMS > 0 {
+		createdMS = prev.createdMS
+	}
+	var hdr *syntax.MetaHeader
+	var hasHdr bool
+	if df.format == FormatIn {
+		hdr, hasHdr, _ = ScanMetaOnly(fullPath)
+	}
+	raw, err := os.ReadFile(fullPath)
+	if err != nil {
+		return cachedFileRow{}, nil, err
+	}
+	sum := sha256.Sum256(raw)
+
+	// Fast path: metadata-only stub .in file (no body bytes after /meta).
+	if df.format == FormatIn && hasHdr && len(bytes.TrimSpace(raw[min(hdr.EndByte, len(raw)):])) == 0 {
+		summary := Summary{Title: hdr.Title}
+		if t := parseMetaTime(hdr.Created); !t.IsZero() {
+			createdMS = t.UnixMilli()
+		}
+		updatedMS := mtimeMS
+		if t := parseMetaTime(hdr.Updated); !t.IsZero() {
+			updatedMS = t.UnixMilli()
+		}
+		row := cachedFileRow{
+			key:       key,
+			relPath:   df.relPath,
+			format:    df.format,
+			mtimeNS:   df.mtimeNS,
+			size:      df.size,
+			hash:      sum[:],
+			createdMS: createdMS,
+			updatedMS: updatedMS,
+			viewedMS:  prev.viewedMS,
+			isStub:    true,
+			summary:   summary,
+		}
+		return row, nil, nil
+	}
+
+	snap, err := parsePlainBytes(raw, df.format, 0)
+	if err != nil {
+		return cachedFileRow{}, nil, err
+	}
+	summary := Summarize(snap.Root())
+	if hasHdr {
+		if summary.Title == "" && hdr.Title != "" {
+			summary.Title = hdr.Title
+		}
+		if t := parseMetaTime(hdr.Created); !t.IsZero() {
+			createdMS = t.UnixMilli()
+		}
+	}
+	tasks := collectTasks(snap.Root())
+	mediaRefs := collectMediaRefs(snap.Root())
+	row := cachedFileRow{
+		key:       key,
+		relPath:   df.relPath,
+		format:    df.format,
+		mtimeNS:   df.mtimeNS,
+		size:      df.size,
+		hash:      sum[:],
+		createdMS: createdMS,
+		updatedMS: mtimeMS,
+		viewedMS:  prev.viewedMS,
+		isStub:    false,
+		summary:   summary,
+		mediaRefs: mediaRefs,
+	}
+	if hadPrev && bytes.Equal(prev.hash, sum[:]) {
+		row.seed = prev.seed
+		row.nodeIDs = prev.nodeIDs
+	}
+	return row, tasks, nil
+}
+
+func parseMetaTime(s string) time.Time {
+	if s == "" {
+		return time.Time{}
+	}
+	for _, layout := range []string{time.RFC3339Nano, time.RFC3339} {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t
+		}
+	}
+	return time.Time{}
+}
+
+func deleteCachePageTx(ctx context.Context, tx *sql.Tx, key PageKey) error {
+	for _, q := range []string{
+		`DELETE FROM files WHERE page_key = ?`,
+		`DELETE FROM summaries WHERE page_key = ?`,
+		`DELETE FROM tasks WHERE page_key = ?`,
+		`DELETE FROM wal_drafts WHERE page_key = ?`,
+	} {
+		if _, err := tx.ExecContext(ctx, q, key); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func upsertCachePageTx(ctx context.Context, tx *sql.Tx, r cachedFileRow, tasks []CachedTask) error {
+	metaOnly := 0
+	if r.metaOnly {
+		metaOnly = 1
+	}
+	isStub := 0
+	if r.isStub {
+		isStub = 1
+	}
+	nodeIDs := r.nodeIDs
+	if nodeIDs == nil {
+		nodeIDs = []byte{}
+	}
+	hash := r.hash
+	if hash == nil {
+		hash = []byte{}
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO files (page_key, rel_path, format, mtime_ns, size, sha256, created, updated, viewed, meta_only, is_stub, seed, node_ids)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (page_key) DO UPDATE SET
+			rel_path = excluded.rel_path,
+			format = excluded.format,
+			mtime_ns = excluded.mtime_ns,
+			size = excluded.size,
+			sha256 = excluded.sha256,
+			updated = excluded.updated,
+			viewed = COALESCE(excluded.viewed, files.viewed),
+			meta_only = excluded.meta_only,
+			is_stub = excluded.is_stub,
+			seed = excluded.seed,
+			node_ids = excluded.node_ids`,
+		r.key, r.relPath, int(r.format), r.mtimeNS, r.size, hash,
+		r.createdMS, r.updatedMS, r.viewedMS, metaOnly, isStub, int64(r.seed), nodeIDs,
+	); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO summaries (page_key, title, excerpt, words, tags, open_tasks, done_tasks, picture, media_refs)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (page_key) DO UPDATE SET
+			title = excluded.title,
+			excerpt = excluded.excerpt,
+			words = excluded.words,
+			tags = excluded.tags,
+			open_tasks = excluded.open_tasks,
+			done_tasks = excluded.done_tasks,
+			picture = excluded.picture,
+			media_refs = excluded.media_refs`,
+		r.key, r.summary.Title, r.summary.Excerpt, r.summary.Words,
+		encodeTags(r.summary.Tags), r.summary.Tasks.Open, r.summary.Tasks.Done,
+		r.summary.Picture, encodeStringList(r.mediaRefs),
+	); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM tasks WHERE page_key = ?`, r.key); err != nil {
+		return err
+	}
+	for _, t := range tasks {
+		done := 0
+		if t.Done {
+			done = 1
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO tasks (page_key, anchor, text, done) VALUES (?, ?, ?, ?)`,
+			r.key, t.Anchor, t.Text, done); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Load reads the whole notebook from plain files on disk + .incipit/workspace.toml,
+// accelerated by .nosync/cache.sqlite.
 func (s *Store) Load() (Notebook, error) {
 	ctx := context.Background()
-	notebook := Notebook{NextKey: 1}
-	rows, err := s.db.QueryContext(ctx, `SELECT id, created, updated, title, excerpt, words, tags, open_tasks, done_tasks, picture, viewed FROM pages ORDER BY id`)
+	synced, err := s.syncIndex(ctx)
 	if err != nil {
 		return Notebook{}, err
 	}
-	// unread are the pages whose tags, tasks or picture were never read,
-	// saved before pages kept them.
-	var unread []int
-	for rows.Next() {
-		var page Page
-		var created, updated int64
-		var tags, picture sql.NullString
-		var open, done, viewed sql.NullInt64
-		if err := rows.Scan(&page.Key, &created, &updated, &page.Title, &page.Excerpt, &page.Words, &tags, &open, &done, &picture, &viewed); err != nil {
-			rows.Close()
-			return Notebook{}, err
-		}
-		page.Created, page.Updated, page.Viewed = time.UnixMilli(created), time.UnixMilli(updated), timeOf(viewed)
-		page.Tasks = library.Tasks{Open: int(open.Int64), Done: int(done.Int64)}
-		page.Picture = picture.String
-		switch {
-		case !tags.Valid || !open.Valid || !done.Valid || !picture.Valid:
-			unread = append(unread, len(notebook.Pages))
-		case json.Unmarshal([]byte(tags.String), &page.Tags) != nil:
-			// Tags that do not read are read again from the page.
-			unread = append(unread, len(notebook.Pages))
-		}
-		notebook.NextKey = max(notebook.NextKey, page.Key+1)
-		notebook.Pages = append(notebook.Pages, page)
+	notebook := Notebook{NextKey: 1, Pages: synced.pages}
+	for _, p := range synced.pages {
+		notebook.NextKey = max(notebook.NextKey, p.Key+1)
 	}
-	if err := rows.Close(); err != nil {
-		return Notebook{}, err
-	}
-	if err := s.readUnread(ctx, notebook.Pages, unread); err != nil {
-		return Notebook{}, err
-	}
-	if notebook.Library, err = s.loadLibrary(ctx, notebook.Pages); err != nil {
-		return Notebook{}, err
-	}
+	notebook.Library = buildLibraryRecords(synced)
+
 	var encoded string
 	switch err := s.db.QueryRowContext(ctx,
 		`SELECT value FROM layout WHERE key = ?`, layoutKey).Scan(&encoded); err {
 	case nil:
-		// A layout that does not read only loses which pages were open; the pages
-		// themselves are all listed.
 		notebook.HasLayout = json.Unmarshal([]byte(encoded), &notebook.Layout) == nil
 	case sql.ErrNoRows:
 	default:
@@ -189,90 +621,323 @@ func (s *Store) Load() (Notebook, error) {
 	return notebook, nil
 }
 
-// readUnread reads the tags, tasks and picture of the pages at unread from their
-// content and keeps them in their records, once: a page saved before
-// pages kept them has them from then on.
-func (s *Store) readUnread(ctx context.Context, pages []Page, unread []int) error {
-	if len(unread) == 0 {
-		return nil
-	}
-	// Each page is read before the records are written: the notebook
-	// reads and writes through one connection.
-	marks := doc.NewInterner()
-	var read []int
-	for _, i := range unread {
-		page := &pages[i]
-		page.Tags, page.Tasks, page.Picture = nil, library.Tasks{}, ""
-		// A page that does not load keeps them unread, for the page
-		// itself to report when it is opened.
-		snap, err := s.LoadPage(page.Key, profile.Schema(), marks)
-		if err != nil {
-			continue
+// LoadPage reads a page's plain .in/.md document from disk and validates every
+// node. A page never written, or holding only a summary stub, returns nil.
+func (s *Store) LoadPage(key PageKey, schema *doc.Schema, _ *doc.Interner) (*doc.Snapshot, error) {
+	ctx := context.Background()
+	var relPath string
+	var fmtID, isStub int
+	var cachedHash, nodeIDs []byte
+	var seed int64
+	err := s.db.QueryRowContext(ctx,
+		`SELECT rel_path, format, sha256, is_stub, seed, node_ids FROM files WHERE page_key = ?`, key,
+	).Scan(&relPath, &fmtID, &cachedHash, &isStub, &seed, &nodeIDs)
+	if errors.Is(err, sql.ErrNoRows) {
+		if _, serr := s.syncIndex(ctx); serr != nil {
+			return nil, serr
 		}
-		if snap != nil {
-			read := Summarize(snap.Root())
-			page.Tags, page.Tasks, page.Picture = read.Tags, read.Tasks, read.Picture
-		}
-		read = append(read, i)
+		err = s.db.QueryRowContext(ctx,
+			`SELECT rel_path, format, sha256, is_stub, seed, node_ids FROM files WHERE page_key = ?`, key,
+		).Scan(&relPath, &fmtID, &cachedHash, &isStub, &seed, &nodeIDs)
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer func() { _ = tx.Rollback() }()
-	for _, i := range read {
-		if _, err := tx.ExecContext(ctx, `UPDATE pages SET tags = ?, open_tasks = ?, done_tasks = ?, picture = ? WHERE id = ?`,
-			encodeTags(pages[i].Tags), pages[i].Tasks.Open, pages[i].Tasks.Done, pages[i].Picture, pages[i].Key); err != nil {
-			return err
+	if isStub != 0 {
+		return nil, nil
+	}
+	fullPath := filepath.Join(s.root, filepath.FromSlash(relPath))
+	raw, err := os.ReadFile(fullPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	format := syntax.FormatID(fmtID)
+	if format == 0 {
+		if det, ok := DetectFormat(relPath); ok {
+			format = det
+		} else {
+			format = FormatIn
 		}
 	}
-	return tx.Commit()
+	var snap *doc.Snapshot
+	switch format {
+	case FormatMarkdown:
+		snap, err = syntax.ParseMDWith(raw, schema)
+	case FormatIn:
+		snap, err = syntax.ParseInWith(raw, schema)
+	default:
+		return nil, fmt.Errorf("%w: page %d has format %d", ErrFormat, key, format)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("storage: page %d: %w", key, err)
+	}
+	sum := sha256.Sum256(raw)
+	if bytes.Equal(sum[:], cachedHash) && len(nodeIDs) > 0 {
+		if ids := decodeNodeIDs(nodeIDs); len(ids) > 0 {
+			if restored, rerr := reapplyNodeIDs(snap, ids, uint64(seed)); rerr == nil {
+				snap = restored
+			}
+		}
+	}
+	return snap, nil
 }
 
-// loadLibrary reads the groups and the filing of the sound pages.
-func (s *Store) loadLibrary(ctx context.Context, pages []Page) (library.Records, error) {
-	var records library.Records
-	rows, err := s.db.QueryContext(ctx, `SELECT id, parent, name, icon, color, query, position, trashed, pinned, listed FROM groups`)
+// PagePath returns the notebook-relative slash path and format of page key.
+func (s *Store) PagePath(key PageKey) (string, syntax.FormatID, bool) {
+	var rel string
+	var fmtID int
+	err := s.db.QueryRowContext(context.Background(),
+		`SELECT rel_path, format FROM files WHERE page_key = ?`, key).Scan(&rel, &fmtID)
 	if err != nil {
-		return records, err
+		return "", 0, false
 	}
-	for rows.Next() {
-		var group library.GroupRecord
-		var trashed sql.NullInt64
-		if err := rows.Scan(&group.ID, &group.Parent, &group.Name, &group.Icon, &group.Color, &group.Query, &group.Position, &trashed, &group.Pinned, &group.Listed); err != nil {
-			rows.Close()
-			return records, err
-		}
-		group.Trashed = timeOf(trashed)
-		records.Groups = append(records.Groups, group)
-	}
-	if err := rows.Close(); err != nil {
-		return records, err
-	}
-	known := make(map[PageKey]Page, len(pages))
-	for _, page := range pages {
-		known[page.Key] = page
-	}
-	rows, err = s.db.QueryContext(ctx, `SELECT page, grp, position, trashed, pinned FROM sheets`)
+	return rel, syntax.FormatID(fmtID), true
+}
+
+// PageKeyForPath returns the PageKey mapped to relPath, if indexed.
+func (s *Store) PageKeyForPath(relPath string) (PageKey, bool) {
+	var key PageKey
+	err := s.db.QueryRowContext(context.Background(),
+		`SELECT page_key FROM files WHERE rel_path = ?`, filepath.ToSlash(relPath)).Scan(&key)
 	if err != nil {
-		return records, err
+		return 0, false
+	}
+	return key, true
+}
+
+// TasksForPage returns the cached structural-anchor tasks of page key.
+func (s *Store) TasksForPage(key PageKey) ([]CachedTask, error) {
+	rows, err := s.db.QueryContext(context.Background(),
+		`SELECT anchor, text, done FROM tasks WHERE page_key = ? ORDER BY anchor`, key)
+	if err != nil {
+		return nil, err
 	}
 	defer rows.Close()
+	var out []CachedTask
 	for rows.Next() {
-		var sheet library.SheetRecord
-		var trashed sql.NullInt64
-		if err := rows.Scan(&sheet.ID, &sheet.Group, &sheet.Position, &trashed, &sheet.Pinned); err != nil {
-			return records, err
+		var t CachedTask
+		var done int
+		if err := rows.Scan(&t.Anchor, &t.Text, &done); err != nil {
+			return nil, err
 		}
-		page, ok := known[PageKey(sheet.ID)]
-		if !ok {
-			continue
-		}
-		sheet.Trashed = timeOf(trashed)
-		sheet.Created, sheet.Updated = page.Created, page.Updated
-		records.Sheets = append(records.Sheets, sheet)
+		t.Done = done != 0
+		out = append(out, t)
 	}
-	return records, rows.Err()
+	return out, rows.Err()
+}
+
+// buildLibraryRecords reconstructs library.Records from real disk folders +
+// .incipit/workspace.toml + discovered sheet files.
+func buildLibraryRecords(synced syncResult) library.Records {
+	meta := synced.meta
+	folderMetaByPath := map[string]FolderMeta{}
+	usedGroupIDs := map[library.GroupID]bool{library.Inbox: true}
+	var maxGroupID library.GroupID = library.Inbox
+	for _, fm := range meta.Folders {
+		p := filepath.ToSlash(fm.Path)
+		folderMetaByPath[p] = fm
+		if fm.ID > 0 {
+			usedGroupIDs[library.GroupID(fm.ID)] = true
+			maxGroupID = max(maxGroupID, library.GroupID(fm.ID))
+		}
+	}
+	for _, sf := range meta.SmartFolders {
+		if sf.ID > 0 {
+			usedGroupIDs[library.GroupID(sf.ID)] = true
+			maxGroupID = max(maxGroupID, library.GroupID(sf.ID))
+		}
+	}
+	trashByPath := map[string]TrashMeta{}
+	for _, tr := range meta.Trash {
+		p := filepath.ToSlash(tr.TrashPath)
+		trashByPath[p] = tr
+		if tr.IsFolder && tr.ID > 0 {
+			usedGroupIDs[library.GroupID(tr.ID)] = true
+			maxGroupID = max(maxGroupID, library.GroupID(tr.ID))
+		}
+	}
+	allocGroupID := func() library.GroupID {
+		maxGroupID++
+		for usedGroupIDs[maxGroupID] {
+			maxGroupID++
+		}
+		usedGroupIDs[maxGroupID] = true
+		return maxGroupID
+	}
+
+	var records library.Records
+	hasRootSheet := false
+	for _, p := range synced.pages {
+		if !strings.HasPrefix(p.Path, trashDir+"/") && pathDirSlash(p.Path) == "" {
+			hasRootSheet = true
+			break
+		}
+	}
+	if fm, ok := folderMetaByPath[""]; ok || hasRootSheet {
+		inboxRec := library.GroupRecord{
+			Group: library.Group{ID: library.Inbox, Name: library.InboxName},
+		}
+		if ok {
+			inboxRec.Icon = fm.Icon
+			inboxRec.Color = fm.Color
+			inboxRec.Position = fm.Position
+			inboxRec.Pinned = fm.Pinned
+			inboxRec.Listed = fm.Listed
+		}
+		records.Groups = append(records.Groups, inboxRec)
+	}
+
+	// Sort live folders shallowest-first so parents get IDs before children.
+	folders := slices.Clone(synced.scan.folders)
+	slices.SortFunc(folders, func(a, b string) int {
+		da, db := strings.Count(a, "/"), strings.Count(b, "/")
+		if da != db {
+			return cmp.Compare(da, db)
+		}
+		return cmp.Compare(a, b)
+	})
+	groupIDByPath := map[string]library.GroupID{"": library.Inbox}
+	for _, rel := range folders {
+		fm, hasFM := folderMetaByPath[rel]
+		id := library.GroupID(fm.ID)
+		if !hasFM || id <= library.Inbox {
+			id = allocGroupID()
+		}
+		parentRel := pathDirSlash(rel)
+		var parentID library.GroupID
+		if parentRel != "" {
+			parentID = groupIDByPath[parentRel]
+		}
+		groupIDByPath[rel] = id
+		records.Groups = append(records.Groups, library.GroupRecord{
+			Group: library.Group{
+				ID:     id,
+				Parent: parentID,
+				Name:   path.Base(rel),
+				Icon:   fm.Icon,
+				Color:  fm.Color,
+				Pinned: fm.Pinned,
+				Listed: fm.Listed,
+			},
+			Position: fm.Position,
+		})
+	}
+
+	// Trashed folders under .trash/.
+	trashFolders := slices.Clone(synced.scan.trashFolders)
+	slices.SortFunc(trashFolders, func(a, b string) int {
+		da, db := strings.Count(a, "/"), strings.Count(b, "/")
+		if da != db {
+			return cmp.Compare(da, db)
+		}
+		return cmp.Compare(a, b)
+	})
+	for _, rel := range trashFolders {
+		tr, hasTR := trashByPath[rel]
+		id := library.GroupID(tr.ID)
+		if !hasTR || id <= library.Inbox {
+			id = allocGroupID()
+		}
+		parentRel := pathDirSlash(rel)
+		var parentID library.GroupID
+		if parentRel != trashDir && parentRel != "" {
+			parentID = groupIDByPath[parentRel]
+		}
+		groupIDByPath[rel] = id
+		trashedAt := time.UnixMilli(tr.TrashedMS)
+		if tr.TrashedMS == 0 {
+			trashedAt = time.Now()
+		}
+		records.Groups = append(records.Groups, library.GroupRecord{
+			Group: library.Group{
+				ID:      id,
+				Parent:  parentID,
+				Name:    path.Base(rel),
+				Icon:    tr.Icon,
+				Color:   tr.Color,
+				Trashed: trashedAt,
+				Pinned:  tr.Pinned,
+				Listed:  tr.Listed,
+			},
+			Position: tr.Position,
+		})
+	}
+
+	// Smart folders from workspace.toml.
+	for _, sf := range meta.SmartFolders {
+		id := library.GroupID(sf.ID)
+		if id <= library.Inbox {
+			id = allocGroupID()
+		}
+		records.Groups = append(records.Groups, library.GroupRecord{
+			Group: library.Group{
+				ID:     id,
+				Parent: library.GroupID(sf.Parent),
+				Name:   sf.Name,
+				Query:  sf.Query,
+				Icon:   sf.Icon,
+				Color:  sf.Color,
+				Pinned: sf.Pinned,
+				Listed: sf.Listed,
+			},
+			Position: sf.Position,
+		})
+	}
+
+	// Sheet records from discovered plain files + workspace.toml sheet/trash metadata.
+	sheetMetaByPath := map[string]SheetMeta{}
+	for _, sm := range meta.Sheets {
+		sheetMetaByPath[filepath.ToSlash(sm.Path)] = sm
+	}
+	for _, p := range synced.pages {
+		rel := p.Path
+		inTrash := strings.HasPrefix(rel, trashDir+"/")
+		var sh library.SheetRecord
+		sh.ID = library.SheetID(p.Key)
+		sh.Created = p.Created
+		sh.Updated = p.Updated
+		if inTrash {
+			tr := trashByPath[rel]
+			dir := pathDirSlash(rel)
+			if gid, ok := groupIDByPath[dir]; ok {
+				sh.Group = gid
+			} else if origDir := pathDirSlash(tr.OriginalPath); origDir != "" {
+				if gid, ok := groupIDByPath[origDir]; ok {
+					sh.Group = gid
+				} else {
+					sh.Group = library.Inbox
+				}
+			} else {
+				sh.Group = library.Inbox
+			}
+			if tr.TrashedMS > 0 {
+				sh.Trashed = time.UnixMilli(tr.TrashedMS)
+			} else {
+				sh.Trashed = p.Updated
+			}
+			sh.Position = tr.Position
+			sh.Pinned = tr.Pinned
+		} else {
+			dir := pathDirSlash(rel)
+			if gid, ok := groupIDByPath[dir]; ok {
+				sh.Group = gid
+			} else {
+				sh.Group = library.Inbox
+			}
+			if sm, ok := sheetMetaByPath[rel]; ok {
+				sh.Position = sm.Position
+				sh.Pinned = sm.Pinned
+			}
+		}
+		records.Sheets = append(records.Sheets, sh)
+	}
+	return records
 }
 
 func timeOf(milliseconds sql.NullInt64) time.Time {
@@ -290,16 +955,15 @@ func millisecondsOf(at time.Time) sql.NullInt64 {
 }
 
 // pageWrite is one page's record as it is now, and, when its content
-// changed, the rows to write.
+// changed, the snapshot and format to persist as a plain file.
 type pageWrite struct {
 	key     PageKey
 	summary Summary
-	content *contentWrite
+	snap    *doc.Snapshot
+	format  syntax.FormatID
 }
 
-// change is one transaction's worth of writes: page changes, pages
-// deleted for good, the library's filing, the layout, the settings, the
-// words written on the days that changed, and when pages were last viewed.
+// change is one batch of writes from the Saver.
 type change struct {
 	pages    []pageWrite
 	deleted  []PageKey
@@ -310,105 +974,658 @@ type change struct {
 	viewed   map[PageKey]time.Time
 }
 
-// write commits a change in one transaction: all of it is on disk, or
-// none of it.
-func (s *Store) write(ctx context.Context, change change, now time.Time) error {
-	pages, layout := change.pages, change.layout
-	tx, err := s.db.BeginTx(ctx, nil)
+// write persists plain-file truth (.in/.md files, folders, .trash/,
+// .incipit/workspace.toml, .incipit/settings.json) and updates the rebuildable
+// .nosync/cache.sqlite index. It returns post-save compacted snapshots keyed by PageKey.
+func (s *Store) write(ctx context.Context, ch change, now time.Time) (map[PageKey]*doc.Snapshot, error) {
+	meta, err := LoadWorkspaceMeta(s.root)
 	if err != nil {
-		return err
+		meta = &WorkspaceMeta{Version: workspaceMetaVer}
 	}
-	defer func() { _ = tx.Rollback() }()
-	for _, page := range pages {
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO pages (id, created, updated, title, excerpt, words, tags, open_tasks, done_tasks, picture)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT (id) DO UPDATE SET updated = excluded.updated, title = excluded.title,
-				excerpt = excluded.excerpt, words = excluded.words, tags = excluded.tags,
-				open_tasks = excluded.open_tasks, done_tasks = excluded.done_tasks, picture = excluded.picture`,
-			page.key, now.UnixMilli(), now.UnixMilli(), page.summary.Title, page.summary.Excerpt, page.summary.Words,
-			encodeTags(page.summary.Tags), page.summary.Tasks.Open, page.summary.Tasks.Done, page.summary.Picture,
-		); err != nil {
-			return err
+	cachedByRel, err := s.loadCachedFiles(ctx)
+	if err != nil {
+		return nil, err
+	}
+	cachedByKey := make(map[PageKey]cachedFileRow, len(cachedByRel))
+	usedPaths := make(map[string]bool, len(cachedByRel))
+	for _, r := range cachedByRel {
+		cachedByKey[r.key] = r
+		usedPaths[strings.ToLower(r.relPath)] = true
+	}
+
+	metaDirty := false
+	// 1. Apply hard deletions first.
+	deletedSet := map[PageKey]bool{}
+	for _, key := range ch.deleted {
+		deletedSet[key] = true
+		if row, ok := cachedByKey[key]; ok {
+			full := filepath.Join(s.root, filepath.FromSlash(row.relPath))
+			if err := os.Remove(full); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return nil, err
+			}
+			delete(usedPaths, strings.ToLower(row.relPath))
+			delete(cachedByRel, row.relPath)
+			delete(cachedByKey, key)
+			metaDirty = true
 		}
 	}
-	for _, page := range pages {
-		if page.content != nil {
-			if err := writeContent(ctx, tx, page.key, page.content); err != nil {
-				return err
+
+	// 2. Reconcile real folder structure & sheet moves when library changed.
+	sheetTargetDir := map[PageKey]string{}
+	sheetTrashed := map[PageKey]bool{}
+	if ch.library != nil {
+		groupDir, err := s.reconcileLibraryFolders(*ch.library, meta, cachedByKey, usedPaths)
+		if err != nil {
+			return nil, err
+		}
+		for _, sh := range ch.library.Sheets {
+			key := PageKey(sh.ID)
+			if deletedSet[key] {
+				continue
+			}
+			dir := targetDirForSheet(sh, groupDir)
+			sheetTargetDir[key] = dir
+			sheetTrashed[key] = !sh.Trashed.IsZero()
+			if row, ok := cachedByKey[key]; ok {
+				if curDir := pathDirSlash(row.relPath); curDir != dir {
+					newRel := allocUniquePath(dir, path.Base(row.relPath), usedPaths)
+					oldFull := filepath.Join(s.root, filepath.FromSlash(row.relPath))
+					newFull := filepath.Join(s.root, filepath.FromSlash(newRel))
+					if err := os.MkdirAll(filepath.Dir(newFull), 0o755); err != nil {
+						return nil, err
+					}
+					if _, serr := os.Stat(oldFull); serr == nil {
+						if err := os.Rename(oldFull, newFull); err != nil {
+							return nil, err
+						}
+					}
+					delete(usedPaths, strings.ToLower(row.relPath))
+					delete(cachedByRel, row.relPath)
+					row.relPath = newRel
+					usedPaths[strings.ToLower(newRel)] = true
+					cachedByRel[newRel] = row
+					cachedByKey[key] = row
+				}
+			}
+		}
+		metaDirty = true
+	}
+
+	// 3. Persist changed pages as plain .in/.md files and collect cache updates.
+	type cacheUpsert struct {
+		row   cachedFileRow
+		tasks []CachedTask
+	}
+	var upserts []cacheUpsert
+	compacted := map[PageKey]*doc.Snapshot{}
+	nowMS := now.UnixMilli()
+
+	for _, page := range ch.pages {
+		row, hadRow := cachedByKey[page.key]
+		format := page.format
+		if format == 0 {
+			if hadRow && row.format != 0 {
+				format = row.format
+			} else {
+				format = FormatIn
+			}
+		}
+		relPath := row.relPath
+		if relPath == "" {
+			dir := sheetTargetDir[page.key]
+			relPath = allocSheetRelPath(dir, page.summary.Title, page.key, format, usedPaths)
+			usedPaths[strings.ToLower(relPath)] = true
+			metaDirty = true
+		}
+		fullPath := filepath.Join(s.root, filepath.FromSlash(relPath))
+		createdMS := nowMS
+		if hadRow && row.createdMS > 0 {
+			createdMS = row.createdMS
+		}
+
+		if page.snap != nil {
+			// Record in-flight draft in wal_drafts for crash safety before atomic save.
+			rawDraft, err := emitPlainBytes(page.snap, format)
+			if err != nil {
+				return nil, err
+			}
+			if rawDraft == nil {
+				rawDraft = []byte{}
+			}
+			if _, err := s.db.ExecContext(ctx, `
+				INSERT INTO wal_drafts (page_key, rel_path, format, bytes, updated)
+				VALUES (?, ?, ?, ?, ?)
+				ON CONFLICT (page_key) DO UPDATE SET
+					rel_path = excluded.rel_path, format = excluded.format,
+					bytes = excluded.bytes, updated = excluded.updated`,
+				page.key, relPath, int(format), rawDraft, nowMS); err != nil {
+				return nil, err
+			}
+
+			saved, err := SaveFile(fullPath, format, page.snap, s.echo)
+			if err != nil {
+				return nil, err
+			}
+			_, _ = s.db.ExecContext(ctx, `DELETE FROM wal_drafts WHERE page_key = ?`, page.key)
+
+			compacted[page.key] = saved.Compacted
+			tasks := collectTasks(page.snap.Root())
+			mediaRefs := collectMediaRefs(page.snap.Root())
+			summary := page.summary
+			newRow := cachedFileRow{
+				key:       page.key,
+				relPath:   relPath,
+				format:    format,
+				mtimeNS:   saved.MtimeNS,
+				size:      saved.Size,
+				hash:      saved.Hash[:],
+				createdMS: createdMS,
+				updatedMS: nowMS,
+				viewedMS:  row.viewedMS,
+				isStub:    false,
+				seed:      page.snap.Seed(),
+				nodeIDs:   encodeNodeIDs(page.snap.Root()),
+				summary:   summary,
+				mediaRefs: mediaRefs,
+			}
+			cachedByKey[page.key] = newRow
+			cachedByRel[relPath] = newRow
+			upserts = append(upserts, cacheUpsert{row: newRow, tasks: tasks})
+		} else {
+			// Summary-only save (saver.Page without snapshot): write a minimal
+			// .in metadata stub if this page has no body file yet.
+			isStub := !hadRow || row.isStub
+			var mtimeNS, size int64
+			var hashBytes []byte
+			if isStub {
+				stubBytes := formatStubIn(page.summary.Title, createdMS, nowMS)
+				sum := sha256.Sum256(stubBytes)
+				hashBytes = sum[:]
+				if err := os.MkdirAll(filepath.Dir(fullPath), 0o755); err != nil {
+					return nil, err
+				}
+				if s.echo != nil {
+					s.echo.Record(fullPath, sum)
+				}
+				if err := writePreparedFile(fullPath, func(w io.Writer) error {
+					if len(stubBytes) == 0 {
+						return nil
+					}
+					_, werr := w.Write(stubBytes)
+					return werr
+				}, nil); err != nil {
+					if s.echo != nil {
+						s.echo.Remove(fullPath, sum)
+					}
+					return nil, err
+				}
+				if s.echo != nil {
+					s.echo.Record(fullPath, sum)
+				}
+				size = int64(len(stubBytes))
+				if info, serr := os.Stat(fullPath); serr == nil {
+					size = info.Size()
+					mtimeNS = info.ModTime().UnixNano()
+				}
+			} else {
+				mtimeNS, size, hashBytes = row.mtimeNS, row.size, row.hash
+			}
+			newRow := cachedFileRow{
+				key:       page.key,
+				relPath:   relPath,
+				format:    format,
+				mtimeNS:   mtimeNS,
+				size:      size,
+				hash:      hashBytes,
+				createdMS: createdMS,
+				updatedMS: nowMS,
+				viewedMS:  row.viewedMS,
+				isStub:    isStub,
+				seed:      row.seed,
+				nodeIDs:   row.nodeIDs,
+				summary:   page.summary,
+				mediaRefs: row.mediaRefs,
+			}
+			cachedByKey[page.key] = newRow
+			cachedByRel[relPath] = newRow
+			upserts = append(upserts, cacheUpsert{row: newRow})
+		}
+	}
+
+	// 4. Write portable .incipit/workspace.toml if library or sheet paths changed.
+	if ch.library != nil {
+		nextMeta := buildWorkspaceMeta(*ch.library, cachedByKey)
+		if err := SaveWorkspaceMeta(s.root, nextMeta, s.echo); err != nil {
+			return nil, err
+		}
+	} else if metaDirty {
+		updateWorkspaceMetaSheets(meta, cachedByKey, deletedSet)
+		if err := SaveWorkspaceMeta(s.root, meta, s.echo); err != nil {
+			return nil, err
+		}
+	}
+
+	// 5. Write portable .incipit/settings.json if settings changed.
+	if ch.settings != nil {
+		if err := s.saveSettings(ch.settings); err != nil {
+			return nil, err
+		}
+	}
+
+	// 6. Commit all cache updates (files, summaries, tasks, viewed, layout, days)
+	// in a single transaction on .nosync/cache.sqlite.
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	for _, key := range ch.deleted {
+		if err := deleteCachePageTx(ctx, tx, key); err != nil {
+			return nil, err
+		}
+	}
+	// Persist any path changes caused by folder renames or moves.
+	if ch.library != nil {
+		for key, r := range cachedByKey {
+			if _, err := tx.ExecContext(ctx, `UPDATE files SET rel_path = ? WHERE page_key = ?`, r.relPath, key); err != nil {
+				return nil, err
 			}
 		}
 	}
-	for key, at := range change.viewed {
-		if _, err := tx.ExecContext(ctx, `UPDATE pages SET viewed = ? WHERE id = ?`, at.UnixMilli(), key); err != nil {
-			return err
+	for _, u := range upserts {
+		if err := upsertCachePageTx(ctx, tx, u.row, u.tasks); err != nil {
+			return nil, err
 		}
 	}
-	for _, key := range change.deleted {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM pages WHERE id = ?`, key); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM nodes WHERE page = ?`, key); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM sheets WHERE page = ?`, key); err != nil {
-			return err
+	for key, at := range ch.viewed {
+		if _, err := tx.ExecContext(ctx, `UPDATE files SET viewed = ? WHERE page_key = ?`, at.UnixMilli(), key); err != nil {
+			return nil, err
 		}
 	}
-	if change.library != nil {
-		if err := writeLibrary(ctx, tx, *change.library); err != nil {
-			return err
-		}
-	}
-	if layout != nil {
-		encoded, err := json.Marshal(layout)
+	if ch.layout != nil {
+		encoded, err := json.Marshal(ch.layout)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO layout (key, value) VALUES (?, ?)
 			ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
 			layoutKey, string(encoded)); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	if change.settings != nil {
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO layout (key, value) VALUES (?, ?)
-			ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
-			settingsKey, string(change.settings)); err != nil {
-			return err
-		}
+	if err := writeWritten(ctx, tx, ch.written); err != nil {
+		return nil, err
 	}
-	if err := writeWritten(ctx, tx, change.written); err != nil {
-		return err
+	if err := tx.Commit(); err != nil {
+		return nil, err
 	}
-	return tx.Commit()
+	return compacted, nil
 }
 
-// writeLibrary replaces the library's groups and filing: they are small,
-// and change a few at a time.
-func writeLibrary(ctx context.Context, tx *sql.Tx, records library.Records) error {
-	if _, err := tx.ExecContext(ctx, `DELETE FROM groups`); err != nil {
-		return err
+func formatStubIn(title string, createdMS, updatedMS int64) []byte {
+	if title == "" {
+		return nil
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM sheets`); err != nil {
-		return err
+	var b bytes.Buffer
+	b.WriteString("/meta\n")
+	b.WriteString("/title = ")
+	b.WriteString(strings.ReplaceAll(strings.ReplaceAll(title, "\r", " "), "\n", " "))
+	b.WriteByte('\n')
+	if createdMS > 0 {
+		b.WriteString("/created = ")
+		b.WriteString(time.UnixMilli(createdMS).UTC().Format(time.RFC3339Nano))
+		b.WriteByte('\n')
 	}
-	for _, group := range records.Groups {
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO groups (id, parent, name, icon, color, query, position, trashed, pinned, listed) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			group.ID, group.Parent, group.Name, group.Icon, group.Color, group.Query, group.Position,
-			millisecondsOf(group.Trashed), group.Pinned, group.Listed); err != nil {
-			return err
+	if updatedMS > 0 {
+		b.WriteString("/updated = ")
+		b.WriteString(time.UnixMilli(updatedMS).UTC().Format(time.RFC3339Nano))
+		b.WriteByte('\n')
+	}
+	b.WriteString("/\n")
+	return b.Bytes()
+}
+
+func (s *Store) reconcileLibraryFolders(records library.Records, prevMeta *WorkspaceMeta, cachedByKey map[PageKey]cachedFileRow, usedPaths map[string]bool) (map[library.GroupID]string, error) {
+	byID := map[library.GroupID]library.GroupRecord{}
+	for _, g := range records.Groups {
+		byID[g.ID] = g
+	}
+	prevDirByID := map[library.GroupID]string{}
+	for _, fm := range prevMeta.Folders {
+		if fm.ID > 0 {
+			prevDirByID[library.GroupID(fm.ID)] = filepath.ToSlash(fm.Path)
 		}
 	}
-	for _, sheet := range records.Sheets {
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO sheets (page, grp, position, trashed, pinned) VALUES (?, ?, ?, ?, ?)`,
-			sheet.ID, sheet.Group, sheet.Position, millisecondsOf(sheet.Trashed), sheet.Pinned); err != nil {
-			return err
+	for _, tr := range prevMeta.Trash {
+		if tr.IsFolder && tr.ID > 0 {
+			prevDirByID[library.GroupID(tr.ID)] = filepath.ToSlash(tr.TrashPath)
 		}
 	}
-	return nil
+
+	groupDir := map[library.GroupID]string{library.Inbox: ""}
+	var resolve func(id library.GroupID, depth int) string
+	resolve = func(id library.GroupID, depth int) string {
+		if d, ok := groupDir[id]; ok {
+			return d
+		}
+		if depth > 32 {
+			return ""
+		}
+		g, ok := byID[id]
+		if !ok || g.Smart() || g.ID == library.Inbox {
+			return ""
+		}
+		seg := sanitizeFileSegment(g.Name, fmt.Sprintf("folder-%d", g.ID))
+		var parent string
+		if g.Parent != 0 && g.Parent != library.Inbox {
+			parent = resolve(g.Parent, depth+1)
+		}
+		var dir string
+		if !g.Trashed.IsZero() {
+			if strings.HasPrefix(parent, trashDir+"/") || parent == trashDir {
+				dir = path.Join(parent, seg)
+			} else if parent != "" {
+				dir = path.Join(trashDir, parent, seg)
+			} else {
+				dir = path.Join(trashDir, seg)
+			}
+		} else if parent != "" {
+			dir = path.Join(parent, seg)
+		} else {
+			dir = seg
+		}
+		groupDir[id] = dir
+		return dir
+	}
+
+	// Resolve all real folders and order shallowest first.
+	var realGroups []library.GroupRecord
+	for _, g := range records.Groups {
+		if g.Smart() || g.ID == library.Inbox {
+			continue
+		}
+		resolve(g.ID, 0)
+		realGroups = append(realGroups, g)
+	}
+	slices.SortFunc(realGroups, func(a, b library.GroupRecord) int {
+		da, db := strings.Count(groupDir[a.ID], "/"), strings.Count(groupDir[b.ID], "/")
+		if da != db {
+			return cmp.Compare(da, db)
+		}
+		return cmp.Compare(a.ID, b.ID)
+	})
+
+	for _, g := range realGroups {
+		newDir := groupDir[g.ID]
+		oldDir := prevDirByID[g.ID]
+		newFull := filepath.Join(s.root, filepath.FromSlash(newDir))
+		if oldDir != "" && oldDir != newDir {
+			oldFull := filepath.Join(s.root, filepath.FromSlash(oldDir))
+			if info, err := os.Stat(oldFull); err == nil && info.IsDir() {
+				if err := os.MkdirAll(filepath.Dir(newFull), 0o755); err != nil {
+					return nil, err
+				}
+				if err := os.Rename(oldFull, newFull); err == nil {
+					prefix := oldDir + "/"
+					for key, r := range cachedByKey {
+						if strings.HasPrefix(r.relPath, prefix) {
+							delete(usedPaths, strings.ToLower(r.relPath))
+							r.relPath = newDir + "/" + strings.TrimPrefix(r.relPath, prefix)
+							usedPaths[strings.ToLower(r.relPath)] = true
+							cachedByKey[key] = r
+						}
+					}
+				}
+			}
+		}
+		if err := os.MkdirAll(newFull, 0o755); err != nil {
+			return nil, err
+		}
+	}
+
+	// Remove empty directories left behind by hard-deleted folders.
+	activeDirs := map[string]bool{}
+	for _, d := range groupDir {
+		if d != "" {
+			activeDirs[d] = true
+		}
+	}
+	for id, oldDir := range prevDirByID {
+		if oldDir == "" || activeDirs[oldDir] {
+			continue
+		}
+		if _, exists := byID[id]; !exists {
+			_ = os.Remove(filepath.Join(s.root, filepath.FromSlash(oldDir)))
+		}
+	}
+	return groupDir, nil
+}
+
+func targetDirForSheet(sh library.SheetRecord, groupDir map[library.GroupID]string) string {
+	gDir := groupDir[sh.Group]
+	if sh.Trashed.IsZero() {
+		return gDir
+	}
+	if strings.HasPrefix(gDir, trashDir+"/") || gDir == trashDir {
+		return gDir
+	}
+	return trashDir
+}
+
+func buildWorkspaceMeta(records library.Records, cachedByKey map[PageKey]cachedFileRow) *WorkspaceMeta {
+	meta := &WorkspaceMeta{Version: workspaceMetaVer}
+	byID := map[library.GroupID]library.GroupRecord{}
+	for _, g := range records.Groups {
+		byID[g.ID] = g
+	}
+	groupDir := map[library.GroupID]string{library.Inbox: ""}
+	var resolve func(id library.GroupID, depth int) string
+	resolve = func(id library.GroupID, depth int) string {
+		if d, ok := groupDir[id]; ok {
+			return d
+		}
+		if depth > 32 {
+			return ""
+		}
+		g, ok := byID[id]
+		if !ok || g.Smart() || g.ID == library.Inbox {
+			return ""
+		}
+		seg := sanitizeFileSegment(g.Name, fmt.Sprintf("folder-%d", g.ID))
+		var parent string
+		if g.Parent != 0 && g.Parent != library.Inbox {
+			parent = resolve(g.Parent, depth+1)
+		}
+		var dir string
+		if !g.Trashed.IsZero() {
+			if strings.HasPrefix(parent, trashDir+"/") || parent == trashDir {
+				dir = path.Join(parent, seg)
+			} else if parent != "" {
+				dir = path.Join(trashDir, parent, seg)
+			} else {
+				dir = path.Join(trashDir, seg)
+			}
+		} else if parent != "" {
+			dir = path.Join(parent, seg)
+		} else {
+			dir = seg
+		}
+		groupDir[id] = dir
+		return dir
+	}
+
+	for _, g := range records.Groups {
+		if g.Smart() {
+			meta.SmartFolders = append(meta.SmartFolders, SmartFolderMeta{
+				ID:       int64(g.ID),
+				Parent:   int64(g.Parent),
+				Name:     g.Name,
+				Query:    g.Query,
+				Icon:     g.Icon,
+				Color:    g.Color,
+				Position: g.Position,
+				Pinned:   g.Pinned,
+				Listed:   g.Listed,
+			})
+			continue
+		}
+		dir := resolve(g.ID, 0)
+		if !g.Trashed.IsZero() {
+			meta.Trash = append(meta.Trash, TrashMeta{
+				TrashPath: dir,
+				ID:        int64(g.ID),
+				IsFolder:  true,
+				TrashedMS: g.Trashed.UnixMilli(),
+				Icon:      g.Icon,
+				Color:     g.Color,
+				Position:  g.Position,
+				Pinned:    g.Pinned,
+				Listed:    g.Listed,
+			})
+			continue
+		}
+		meta.Folders = append(meta.Folders, FolderMeta{
+			Path:     dir,
+			ID:       int64(g.ID),
+			Icon:     g.Icon,
+			Color:    g.Color,
+			Position: g.Position,
+			Pinned:   g.Pinned,
+			Listed:   g.Listed,
+		})
+	}
+
+	recorded := map[PageKey]bool{}
+	for _, sh := range records.Sheets {
+		key := PageKey(sh.ID)
+		row, ok := cachedByKey[key]
+		if !ok || row.relPath == "" {
+			continue
+		}
+		recorded[key] = true
+		if !sh.Trashed.IsZero() {
+			origDir := groupDir[sh.Group]
+			origPath := path.Base(row.relPath)
+			if origDir != "" && !strings.HasPrefix(origDir, trashDir) {
+				origPath = path.Join(origDir, origPath)
+			}
+			meta.Trash = append(meta.Trash, TrashMeta{
+				TrashPath:    row.relPath,
+				OriginalPath: origPath,
+				ID:           int64(sh.ID),
+				IsFolder:     false,
+				TrashedMS:    sh.Trashed.UnixMilli(),
+				Position:     sh.Position,
+				Pinned:       sh.Pinned,
+			})
+			continue
+		}
+		meta.Sheets = append(meta.Sheets, SheetMeta{
+			Path:     row.relPath,
+			ID:       int64(sh.ID),
+			Position: sh.Position,
+			Pinned:   sh.Pinned,
+		})
+	}
+	// Preserve any written pages not yet listed in records.Sheets.
+	for key, row := range cachedByKey {
+		if recorded[key] || row.relPath == "" {
+			continue
+		}
+		meta.Sheets = append(meta.Sheets, SheetMeta{
+			Path: row.relPath,
+			ID:   int64(key),
+		})
+	}
+	return meta
+}
+
+func updateWorkspaceMetaSheets(meta *WorkspaceMeta, cachedByKey map[PageKey]cachedFileRow, deleted map[PageKey]bool) {
+	kept := meta.Sheets[:0]
+	seen := map[PageKey]bool{}
+	for _, sm := range meta.Sheets {
+		k := PageKey(sm.ID)
+		if deleted[k] {
+			continue
+		}
+		if row, ok := cachedByKey[k]; ok {
+			sm.Path = row.relPath
+			seen[k] = true
+			kept = append(kept, sm)
+		}
+	}
+	for key, row := range cachedByKey {
+		if seen[key] || deleted[key] || row.relPath == "" || strings.HasPrefix(row.relPath, trashDir+"/") {
+			continue
+		}
+		kept = append(kept, SheetMeta{Path: row.relPath, ID: int64(key)})
+	}
+	meta.Sheets = kept
+
+	keptTrash := meta.Trash[:0]
+	for _, tr := range meta.Trash {
+		if !tr.IsFolder && deleted[PageKey(tr.ID)] {
+			continue
+		}
+		keptTrash = append(keptTrash, tr)
+	}
+	meta.Trash = keptTrash
+}
+
+func pathDirSlash(rel string) string {
+	dir := path.Dir(filepath.ToSlash(rel))
+	if dir == "." || dir == "/" {
+		return ""
+	}
+	return dir
+}
+
+func sanitizeFileSegment(raw, fallback string) string {
+	var b strings.Builder
+	count := 0
+	for _, r := range strings.TrimSpace(raw) {
+		if count >= 60 {
+			break
+		}
+		switch {
+		case r == '/' || r == '\\' || r == ':' || r == '*' || r == '?' || r == '"' || r == '<' || r == '>' || r == '|':
+			b.WriteByte('-')
+		case unicode.IsControl(r):
+			b.WriteByte(' ')
+		default:
+			b.WriteRune(r)
+		}
+		count++
+	}
+	s := strings.Trim(strings.TrimSpace(b.String()), ".")
+	if s == "" || s == "." || s == ".." || isReservedTopEntry(s) || strings.HasPrefix(s, ".") {
+		return fallback
+	}
+	return s
+}
+
+func allocSheetRelPath(dir, title string, key PageKey, format syntax.FormatID, used map[string]bool) string {
+	stem := sanitizeFileSegment(title, fmt.Sprintf("sheet-%d", key))
+	ext := FileExt(format)
+	return allocUniquePath(dir, stem+ext, used)
+}
+
+func allocUniquePath(dir, base string, used map[string]bool) string {
+	ext := path.Ext(base)
+	stem := strings.TrimSuffix(base, ext)
+	for n := 0; ; n++ {
+		name := base
+		if n > 0 {
+			name = fmt.Sprintf("%s %d%s", stem, n+1, ext)
+		}
+		candidate := name
+		if dir != "" {
+			candidate = path.Join(dir, name)
+		}
+		if !used[strings.ToLower(candidate)] {
+			return candidate
+		}
+	}
 }

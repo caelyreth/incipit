@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // FolderName is the name of Incipit's own folders on goos: the
@@ -107,13 +108,38 @@ func ChooseRoot(userData, root string) error {
 	}, nil)
 }
 
-// Holds reports whether root already holds a non-empty notebook or verified
-// backups that opening can recover.
+// Holds reports whether root already holds a plain-file notebook
+// (.incipit/workspace.toml or any .in/.md document) or verified backups that
+// opening can restore.
 func Holds(root string) bool {
-	info, err := os.Stat(filepath.Join(root, databaseName))
-	if err == nil && info.Mode().IsRegular() && info.Size() > 0 {
+	if hasPlainTruth(root) {
 		return true
 	}
 	backups, err := ListBackups(root)
 	return err == nil && len(backups) > 0
+}
+
+func hasPlainTruth(root string) bool {
+	if info, err := os.Stat(WorkspaceMetaPath(root)); err == nil && info.Mode().IsRegular() && info.Size() > 0 {
+		return true
+	}
+	found := false
+	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || found || path == root {
+			return nil
+		}
+		name := d.Name()
+		if d.IsDir() {
+			if isReservedTopEntry(name) || (strings.HasPrefix(name, ".") && name != trashDir) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if _, ok := DetectFormat(name); ok {
+			found = true
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return found
 }

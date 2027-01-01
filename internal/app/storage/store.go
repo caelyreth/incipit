@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,7 +19,7 @@ import (
 var (
 	// ErrLocked reports a notebook another Incipit process holds.
 	ErrLocked = errors.New("storage: the notebook is open in another Incipit window")
-	// ErrForeign reports a database that is not a Incipit notebook.
+	// ErrForeign reports a file that does not belong to Incipit.
 	ErrForeign = errors.New("storage: the notebook file belongs to another application")
 	// ErrNewer reports a notebook written by a newer Incipit.
 	ErrNewer = errors.New("storage: the notebook was written by a newer Incipit")
@@ -27,20 +28,26 @@ var (
 )
 
 const (
-	databaseName   = "notebook.db"
+	cacheDBName    = "cache.sqlite"
 	lockName       = ".lock"
 	restoredMarker = ".restored"
+	trashDir       = ".trash"
 	backupDir      = "Backups"
 	recoveryDir    = "Recovery"
 )
 
-// Store is one open notebook, held by this process alone until Close.
+// Store is one open plain-file notebook with a 100% rebuildable local cache at
+// <root>/.nosync/cache.sqlite, held by this process alone until Close.
 type Store struct {
 	root string
 	db   *sql.DB
 	lock *os.File
+	echo *EchoTable
 	// media is what the notebook keeps of its pictures, by hash.
 	media map[string]Media
+	// cacheRebuilt reports whether .nosync/cache.sqlite was freshly created
+	// or recreated on Open.
+	cacheRebuilt bool
 	// Recovery is what opening found wrong and did about it.
 	Recovery Recovery
 
@@ -55,22 +62,38 @@ type Store struct {
 // Recovery reports what Open repaired. The zero value means the notebook
 // opened as it was left.
 type Recovery struct {
-	// Damaged is the folder the damaged database was moved into, kept for
+	// Damaged is the folder the damaged file(s) were moved into, kept for
 	// inspection; it is never deleted by the app.
 	Damaged string
-	// Restored is the backup that replaced it, or nothing when no backup
-	// checked out and the notebook starts empty.
+	// Restored is the backup that replaced them, or nothing when no backup
+	// checked out and the notebook rebuilt from plain files.
 	Restored string
 }
 
-// Repaired reports whether opening had to replace the notebook.
+// Repaired reports whether opening had to repair damaged notebook metadata.
 func (r Recovery) Repaired() bool { return r.Damaged != "" }
+
+func lockPath(root string) string {
+	return filepath.Join(root, noSyncName, lockName)
+}
+
+func cacheDBPath(root string) string {
+	return filepath.Join(root, noSyncName, cacheDBName)
+}
+
+func restoredMarkerPath(root string) string {
+	return filepath.Join(root, noSyncName, restoredMarker)
+}
 
 func acquireLock(root string) (*os.File, error) {
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return nil, err
 	}
-	lock, err := os.OpenFile(filepath.Join(root, lockName), os.O_RDWR|os.O_CREATE, 0o644)
+	keepLocal(root)
+	if err := os.MkdirAll(filepath.Join(root, noSyncName), 0o755); err != nil {
+		return nil, err
+	}
+	lock, err := os.OpenFile(lockPath(root), os.O_RDWR|os.O_CREATE, 0o644)
 	if err != nil {
 		return nil, err
 	}
@@ -78,7 +101,6 @@ func acquireLock(root string) (*os.File, error) {
 		_ = lock.Close()
 		return nil, err
 	}
-	// The holder's process, for whoever finds the lock held.
 	_ = lock.Truncate(0)
 	_, _ = lock.WriteAt([]byte(fmt.Sprintf("%d\n", os.Getpid())), 0)
 	return lock, nil
@@ -95,20 +117,18 @@ func releaseLock(lock *os.File) error {
 	return err
 }
 
-// Open takes the notebook in root for this process, creating the folder
-// and the notebook as needed. A damaged notebook is moved aside and
-// replaced from its newest sound backup; Recovery says so.
+// Open takes the notebook in root for this process, creating the folder and
+// rebuildable .nosync/cache.sqlite as needed.
 func Open(root string) (*Store, error) {
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return nil, err
 	}
-	keepLocal(root)
 	lock, err := acquireLock(root)
 	if err != nil {
 		return nil, err
 	}
 
-	store := &Store{root: root, lock: lock}
+	store := &Store{root: root, lock: lock, echo: NewEchoTable()}
 	if err := store.open(); err != nil {
 		_ = releaseLock(lock)
 		return nil, err
@@ -119,83 +139,133 @@ func Open(root string) (*Store, error) {
 // Root is the folder the notebook is in.
 func (s *Store) Root() string { return s.root }
 
-func (s *Store) path() string { return filepath.Join(s.root, databaseName) }
+// CachePath is the path to the rebuildable .nosync/cache.sqlite file.
+func (s *Store) CachePath() string { return cacheDBPath(s.root) }
+
+// Echo returns the store's self-write echo table for watcher suppression.
+func (s *Store) Echo() *EchoTable { return s.echo }
 
 func (s *Store) open() error {
 	ctx := context.Background()
-	info, statErr := os.Stat(s.path())
-	existed := statErr == nil
-	var db *sql.DB
-	var err error
-	if existed && info.Size() == 0 {
-		// An existing 0-byte database file (crash/sync truncation) passes
-		// SQLite quick_check as an empty DB and would otherwise wipe the
-		// notebook instead of triggering backup recovery.
-		err = fmt.Errorf("%w: empty notebook database", errDamaged)
-	} else {
-		db, err = openDatabase(s.path())
-		if err == nil {
-			err = check(ctx, db)
+
+	existed := hasPlainTruth(s.root)
+
+	// Verify workspace.toml before indexing; recover damaged/truncated
+	// workspace.toml from the newest verified backup if corrupted.
+	metaPath := WorkspaceMetaPath(s.root)
+	if info, statErr := os.Stat(metaPath); errors.Is(statErr, os.ErrNotExist) {
+		if err := SaveWorkspaceMeta(s.root, &WorkspaceMeta{Version: workspaceMetaVer}, s.echo); err != nil {
+			return err
+		}
+	} else if statErr == nil && info.Size() == 0 {
+		if recErr := s.recoverWorkspace(ctx); recErr != nil {
+			return recErr
+		}
+	} else if _, err := LoadWorkspaceMeta(s.root); err != nil {
+		if errors.Is(err, ErrNewer) {
+			return err
+		}
+		if recErr := s.recoverWorkspace(ctx); recErr != nil {
+			return recErr
 		}
 	}
-	if err != nil && damaged(err) {
-		if db != nil {
-			_ = db.Close()
-		}
-		db, err = s.recover(ctx)
-	}
+
+	db, rebuilt, err := s.openCache(ctx)
 	if err != nil {
-		if db != nil {
-			_ = db.Close()
-		}
-		return err
-	}
-	if err := migrate(ctx, db); err != nil {
-		_ = db.Close()
 		return err
 	}
 	s.db = db
+	s.cacheRebuilt = rebuilt
 	closeOnErr := func(opErr error) error {
 		_ = s.db.Close()
 		s.db = nil
 		return opErr
 	}
-	// A launch is a moment worth keeping: what the last session left.
+
+	if err := s.replayWALDrafts(ctx); err != nil {
+		return closeOnErr(err)
+	}
+	if err := s.loadMedia(ctx); err != nil {
+		return closeOnErr(err)
+	}
+	if s.cacheRebuilt {
+		if err := s.rebuildMediaFromDisk(ctx); err != nil {
+			return closeOnErr(err)
+		}
+	}
+
+	// A launch is a moment worth keeping when the notebook already existed.
 	if existed && !s.Recovery.Repaired() {
 		if err := s.backupIfStale(ctx, time.Now()); err != nil {
 			return closeOnErr(err)
 		}
 	}
-	if err := s.loadMedia(ctx); err != nil {
-		return closeOnErr(err)
-	}
-	// Consume any one-launch marker left by RestoreBackup so post-backup media
-	// belonging to Recovery/ is not purged immediately on first reopen.
-	markerPath := filepath.Join(s.root, restoredMarker)
+
+	markerPath := restoredMarkerPath(s.root)
 	_, restErr := os.Stat(markerPath)
 	restored := restErr == nil
 	if restored {
 		_ = os.Remove(markerPath)
 	}
-	// A sweep that cannot finish tries again at the next launch: it never
-	// stops the notebook opening. A notebook just repaired or restored is not
-	// swept: the prior database moved to Recovery may still name newer pictures.
 	if !s.Recovery.Repaired() && !restored {
 		_ = s.sweepMedia(ctx, time.Now())
 	}
 	return nil
 }
 
-// openDatabase opens a notebook file with the durability it relies on:
-// a write-ahead log, a commit counting only once it is synced, a full
-// flush to the platter on macOS, and foreign keys enforced.
+// openCache opens <root>/.nosync/cache.sqlite. Because the cache is 100%
+// rebuildable from plain files, any missing, 0-byte, corrupt, or mismatched
+// cache file is discarded and recreated cleanly.
+func (s *Store) openCache(ctx context.Context) (*sql.DB, bool, error) {
+	path := cacheDBPath(s.root)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return nil, false, err
+	}
+	reset := func() {
+		for _, suffix := range []string{"", "-wal", "-shm"} {
+			_ = os.Remove(path + suffix)
+		}
+	}
+
+	info, statErr := os.Stat(path)
+	if statErr == nil && info.Size() == 0 {
+		reset()
+	}
+
+	db, err := openDatabase(path)
+	if err == nil {
+		err = check(ctx, db)
+	}
+	var created bool
+	if err == nil {
+		created, err = initCacheSchema(ctx, db)
+	}
+	if err != nil && (damaged(err) || errors.Is(err, errCacheRebuild)) {
+		if db != nil {
+			_ = db.Close()
+		}
+		reset()
+		db, err = openDatabase(path)
+		if err == nil {
+			created, err = initCacheSchema(ctx, db)
+		}
+		return db, true, err
+	}
+	if err != nil {
+		if db != nil {
+			_ = db.Close()
+		}
+		return nil, false, err
+	}
+	return db, created, nil
+}
+
+// openDatabase opens the local cache SQLite file with WAL mode and durability.
 func openDatabase(path string) (*sql.DB, error) {
 	pragmas := []string{
 		"busy_timeout(5000)",
 		"journal_mode(WAL)",
 		"synchronous(FULL)",
-		"fullfsync(1)",
-		"checkpoint_fullfsync(1)",
 		"foreign_keys(1)",
 	}
 	var query strings.Builder
@@ -208,8 +278,6 @@ func openDatabase(path string) (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	// One connection: the Saver is the one writer, and loading happens
-	// before it starts.
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
 	db.SetConnMaxLifetime(0)
@@ -219,10 +287,8 @@ func openDatabase(path string) (*sql.DB, error) {
 	return db, nil
 }
 
-// errDamaged reports a database whose check found faults.
-var errDamaged = errors.New("storage: the notebook is damaged")
+var errDamaged = errors.New("storage: cache database is damaged")
 
-// check runs SQLite's structural check over the whole file.
 func check(ctx context.Context, db *sql.DB) error {
 	rows, err := db.QueryContext(ctx, `PRAGMA quick_check`)
 	if err != nil {
@@ -248,9 +314,6 @@ func check(ctx context.Context, db *sql.DB) error {
 	return nil
 }
 
-// damaged reports whether an error says the file itself is broken, as
-// opposed to unreadable for now (permissions, a full disk, a held lock),
-// which must never send a notebook to recovery.
 func damaged(err error) bool {
 	if errors.Is(err, errDamaged) {
 		return true
@@ -265,40 +328,88 @@ func damaged(err error) bool {
 	return false
 }
 
-// recover moves the damaged notebook, its log and its index into a
-// Recovery folder, then installs the newest backup that checks out.
-func (s *Store) recover(ctx context.Context) (*sql.DB, error) {
+// recoverWorkspace moves a corrupted .incipit/workspace.toml aside into
+// Recovery/ and restores from the newest verified backup when available.
+func (s *Store) recoverWorkspace(ctx context.Context) error {
 	backups, err := s.backups()
 	if err != nil {
-		return nil, err
+		return err
 	}
-	for _, backup := range backups {
-		if err := verifyFile(ctx, backup.path); err != nil {
+	for _, b := range backups {
+		if err := verifyBackupArchive(b.path); err != nil {
 			continue
 		}
-		folder, err := swapDatabase(ctx, s.root, backup.path)
+		folder, err := restoreArchiveInto(s.root, b.path)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		s.Recovery.Damaged = folder
-		s.Recovery.Restored = backup.path
-		break
+		s.Recovery.Restored = b.path
+		return nil
 	}
-	if s.Recovery.Restored == "" {
-		folder, _, err := moveDBAside(s.root)
-		if err != nil {
-			return nil, err
-		}
-		s.Recovery.Damaged = folder
-		if err := syncDir(s.root); err != nil {
-			return nil, err
-		}
-	}
-	db, err := openDatabase(s.path())
+	folder, err := uniqueSubdir(filepath.Join(s.root, recoveryDir), time.Now().Format("20060102-150405"))
 	if err != nil {
-		return db, err
+		return err
 	}
-	return db, check(ctx, db)
+	src := WorkspaceMetaPath(s.root)
+	if err := os.Rename(src, filepath.Join(folder, workspaceMetaFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	s.Recovery.Damaged = folder
+	_ = syncDir(filepath.Dir(src))
+	return nil
+}
+
+// replayWALDrafts flushes any in-flight draft saved before a crash to its
+// target plain file and clears the wal_drafts row.
+func (s *Store) replayWALDrafts(ctx context.Context) error {
+	rows, err := s.db.QueryContext(ctx, `SELECT page_key, rel_path, bytes FROM wal_drafts`)
+	if err != nil {
+		return err
+	}
+	type draft struct {
+		key  PageKey
+		rel  string
+		data []byte
+	}
+	var drafts []draft
+	for rows.Next() {
+		var d draft
+		if err := rows.Scan(&d.key, &d.rel, &d.data); err != nil {
+			rows.Close()
+			return err
+		}
+		drafts = append(drafts, d)
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if len(drafts) == 0 {
+		return nil
+	}
+	for _, d := range drafts {
+		if d.rel == "" {
+			continue
+		}
+		target := filepath.Join(s.root, filepath.FromSlash(d.rel))
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return err
+		}
+		data := d.data
+		if err := writePreparedFile(target, func(w io.Writer) error {
+			if len(data) == 0 {
+				return nil
+			}
+			_, err := w.Write(data)
+			return err
+		}, nil); err != nil {
+			return err
+		}
+		if _, err := s.db.ExecContext(ctx, `DELETE FROM wal_drafts WHERE page_key = ?`, d.key); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Close finishes the notebook's upkeep and lets another process take it.
@@ -327,8 +438,6 @@ func (s *Store) Close() error {
 	return err
 }
 
-// maintain folds the log into the file, refreshes the planner's
-// statistics, and hands freed pages back once they are a quarter of it.
 func (s *Store) maintain(ctx context.Context) error {
 	if _, err := s.db.ExecContext(ctx, `PRAGMA optimize`); err != nil {
 		return err

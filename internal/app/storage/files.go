@@ -1,11 +1,16 @@
 package storage
 
 import (
+	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/caelyreth/incipit/internal/editor/doc"
@@ -13,6 +18,15 @@ import (
 	"github.com/caelyreth/incipit/internal/editor/syntax"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 )
+
+var (
+	// ErrFormat reports a file encoded in a format this build does not read.
+	ErrFormat = errors.New("storage: unknown page format")
+	// ErrCorrupt reports serialized page content that failed round-trip verification.
+	ErrCorrupt = errors.New("storage: corrupt page content")
+)
+
+const metaScanPrefixBytes = 512
 
 // Plain-text document formats supported as notebook file truth.
 const (
@@ -264,4 +278,247 @@ func rebindSourceFile(p doc.Provenance, f *doc.SourceFile) doc.Provenance {
 		p.TrailTrivia = &c
 	}
 	return p
+}
+
+// ScanMetaOnly reads at most the first ~512 bytes of a .in file and scans its
+// byte-0 /meta block without reading or parsing the body. If /meta is present
+// and extends past 512 bytes, it reads up to 4 KiB to complete the header.
+func ScanMetaOnly(path string) (*syntax.MetaHeader, bool, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, false, err
+	}
+	defer f.Close()
+	var buf [metaScanPrefixBytes]byte
+	n, err := io.ReadFull(f, buf[:])
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return nil, false, err
+	}
+	head := buf[:n]
+	if hdr, ok := syntax.ParseMetaOnly(head); ok {
+		return hdr, true, nil
+	}
+	// If the file starts with "/meta" (or BOM + "/meta") and reached 512 bytes
+	// without closing, read a larger header prefix (up to 4 KiB).
+	trimmed := head
+	if len(trimmed) >= 3 && trimmed[0] == 0xEF && trimmed[1] == 0xBB && trimmed[2] == 0xBF {
+		trimmed = trimmed[3:]
+	}
+	if n == len(buf) && bytes.HasPrefix(trimmed, []byte("/meta")) {
+		more := make([]byte, 4096)
+		copy(more, head)
+		n2, rerr := io.ReadFull(f, more[n:])
+		if rerr != nil && !errors.Is(rerr, io.EOF) && !errors.Is(rerr, io.ErrUnexpectedEOF) {
+			return nil, false, rerr
+		}
+		if hdr, ok := syntax.ParseMetaOnly(more[:n+n2]); ok {
+			return hdr, true, nil
+		}
+	}
+	return nil, false, nil
+}
+
+// verifyContent checks that serialized plain-text bytes round-trip cleanly.
+func verifyContent(format syntax.FormatID, _, next *doc.Snapshot, raw []byte) error {
+	var schema *doc.Schema
+	if next != nil {
+		schema = next.Schema()
+	}
+	var back *doc.Snapshot
+	var err error
+	if format == FormatMarkdown {
+		back, err = syntax.ParseMDWith(raw, schema)
+	} else {
+		back, err = syntax.ParseInWith(raw, schema)
+	}
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrCorrupt, err)
+	}
+	again, err := emitPlainBytes(back, format)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrCorrupt, err)
+	}
+	if !bytes.Equal(again, raw) {
+		return fmt.Errorf("%w: round-trip mismatch", ErrCorrupt)
+	}
+	return nil
+}
+
+func encodeNodeIDs(root *doc.Node) []byte {
+	var out []byte
+	var walk func(n *doc.Node)
+	walk = func(n *doc.Node) {
+		out = binary.AppendUvarint(out, uint64(n.ID()))
+		for _, sl := range n.Slots() {
+			if sl.IsInline() {
+				sl.Content().Nodes(func(_ int, child *doc.Node) bool {
+					walk(child)
+					return true
+				})
+				continue
+			}
+			for _, child := range sl.Children() {
+				walk(child)
+			}
+		}
+	}
+	walk(root)
+	return out
+}
+
+func decodeNodeIDs(b []byte) []doc.ID {
+	var ids []doc.ID
+	for len(b) > 0 {
+		v, n := binary.Uvarint(b)
+		if n <= 0 {
+			return nil
+		}
+		ids = append(ids, doc.ID(v))
+		b = b[n:]
+	}
+	return ids
+}
+
+// reapplyNodeIDs maps a freshly parsed snapshot onto cached pre-order node IDs
+// (local UI selection hint in .nosync/cache.sqlite), preserving detached
+// provenance on the remapped IDs.
+func reapplyNodeIDs(snap *doc.Snapshot, ids []doc.ID, seed uint64) (*doc.Snapshot, error) {
+	if len(ids) == 0 {
+		return snap, nil
+	}
+	count := 0
+	var countWalk func(n *doc.Node)
+	countWalk = func(n *doc.Node) {
+		count++
+		for _, sl := range n.Slots() {
+			if sl.IsInline() {
+				sl.Content().Nodes(func(_ int, child *doc.Node) bool {
+					countWalk(child)
+					return true
+				})
+				continue
+			}
+			for _, child := range sl.Children() {
+				countWalk(child)
+			}
+		}
+	}
+	countWalk(snap.Root())
+	if count != len(ids) {
+		return snap, nil
+	}
+	idx := 0
+	provEntries := map[doc.ID]doc.Provenance{}
+	var rebuild func(n *doc.Node) *doc.Node
+	rebuild = func(n *doc.Node) *doc.Node {
+		id := ids[idx]
+		idx++
+		if p, ok := snap.Provenance(n.ID()); ok {
+			provEntries[id] = p
+		}
+		slots := make([]doc.Slot, n.NumSlots())
+		for i, sl := range n.Slots() {
+			if sl.IsInline() {
+				var items []doc.Item
+				sl.Content().Each(func(_ int, it doc.Item) bool {
+					if it.Node != nil {
+						it.Node = rebuild(it.Node)
+					}
+					items = append(items, it)
+					return true
+				})
+				slots[i] = doc.InlineSlot(items...)
+				continue
+			}
+			kids := make([]*doc.Node, sl.Len())
+			for j, child := range sl.Children() {
+				kids[j] = rebuild(child)
+			}
+			slots[i] = doc.BlockSlot(kids...)
+		}
+		return doc.NewNodeWithID(id, n.Kind(), n.Attrs(), n.Ord(), slots...)
+	}
+	rebuilt := rebuild(snap.Root())
+	if seed == 0 {
+		seed = snap.Seed()
+	}
+	next, err := doc.NewSnapshot(snap.Schema(), snap.Marks(), rebuilt, seed)
+	if err != nil {
+		return nil, err
+	}
+	if sf := snap.SourceFile(); sf != nil {
+		next = next.WithProvenance(sf, provEntries)
+	}
+	return next, nil
+}
+
+// CachedTask is one task item extracted from a sheet and keyed by its
+// deterministic structural block path (e.g. "0.1.0"), independent of node IDs.
+type CachedTask struct {
+	Anchor string
+	Text   string
+	Done   bool
+}
+
+func collectTasks(root *doc.Node) []CachedTask {
+	var out []CachedTask
+	var path []int
+	var walk func(n *doc.Node)
+	walk = func(n *doc.Node) {
+		if n.Kind() == profile.Item {
+			if state := profile.TaskOf(n); state != profile.NoTask {
+				var b strings.Builder
+				for i, idx := range path {
+					if i > 0 {
+						b.WriteByte('.')
+					}
+					b.WriteString(strconv.Itoa(idx))
+				}
+				text := ""
+				if n.NumSlots() > 0 && n.Slot(0).IsInline() {
+					text = strings.Join(strings.Fields(n.Slot(0).Content().Text()), " ")
+				}
+				out = append(out, CachedTask{
+					Anchor: b.String(),
+					Text:   text,
+					Done:   state == profile.TaskDone,
+				})
+			}
+		}
+		for si, sl := range n.Slots() {
+			if sl.IsInline() {
+				continue
+			}
+			for ci, c := range sl.Children() {
+				path = append(path, si, ci)
+				walk(c)
+				path = path[:len(path)-2]
+			}
+		}
+	}
+	walk(root)
+	return out
+}
+
+func collectMediaRefs(root *doc.Node) []string {
+	var refs []string
+	var walk func(n *doc.Node)
+	walk = func(n *doc.Node) {
+		if n.Kind() == profile.Figure {
+			if m := profile.ShapeOf(n).Media; m != "" {
+				refs = append(refs, m)
+			}
+		}
+		for _, sl := range n.Slots() {
+			if sl.IsInline() {
+				continue
+			}
+			for _, c := range sl.Children() {
+				walk(c)
+			}
+		}
+	}
+	walk(root)
+	slices.Sort(refs)
+	return refs
 }

@@ -39,16 +39,16 @@ type Saver struct {
 
 	mu      sync.Mutex
 	pending map[PageKey]Summary
-	// content is each page's newest snapshot to save; saved is the last
-	// one on disk, which the next save diffs against.
+	// content is each page's newest snapshot to save; formats holds optional
+	// explicit format overrides; saved is the last snapshot on disk.
 	content  map[PageKey]*doc.Snapshot
+	formats  map[PageKey]syntax.FormatID
 	saved    map[PageKey]*doc.Snapshot
 	deleted  map[PageKey]bool
 	library  *library.Records
 	layout   *Layout
 	settings []byte
-	// written is the words written on each day changed since the last
-	// write.
+	// written is the words written on each day changed since the last write.
 	written map[string]int
 	// viewed is when the pages looked at since the last write were.
 	viewed  map[PageKey]time.Time
@@ -56,20 +56,23 @@ type Saver struct {
 	last    time.Time
 	flushes []chan error
 	err     error
-	// backupErr is the last backup's failure: the notebook itself is
-	// saved, only its copy is behind.
+	// backupErr is the last backup's failure: the notebook itself is saved,
+	// only its copy is behind.
 	backupErr error
 	// watch is told after each attempt to write.
-	watch   func()
-	closing bool
-	wake    chan struct{}
-	done    chan struct{}
+	watch func()
+	// onCompacted is called with post-save compacted snapshots (zero *doc.Node
+	// churn via WithProvenance) so open engines can swap provenance cleanly.
+	onCompacted func(PageKey, *doc.Snapshot)
+	closing     bool
+	wake        chan struct{}
+	done        chan struct{}
 
 	// wrote is whether anything was written since the last backup.
 	wrote      bool
 	lastBackup time.Time
 	now        func() time.Time
-	// verify checks a page's save before it is written.
+	// verify checks serialized bytes before writing to disk.
 	verify func(prev, next *doc.Snapshot, raw []byte) error
 }
 
@@ -79,6 +82,7 @@ func (s *Store) Autosave() *Saver {
 		store:      s,
 		pending:    map[PageKey]Summary{},
 		content:    map[PageKey]*doc.Snapshot{},
+		formats:    map[PageKey]syntax.FormatID{},
 		saved:      map[PageKey]*doc.Snapshot{},
 		deleted:    map[PageKey]bool{},
 		viewed:     map[PageKey]time.Time{},
@@ -86,10 +90,21 @@ func (s *Store) Autosave() *Saver {
 		done:       make(chan struct{}),
 		lastBackup: time.Now(),
 		now:        time.Now,
-		verify:     verifyContent,
+		verify: func(prev, next *doc.Snapshot, raw []byte) error {
+			return verifyContent(FormatIn, prev, next, raw)
+		},
 	}
 	go saver.run()
 	return saver
+}
+
+// OnCompacted registers fn to be called (on the saver's goroutine) after each
+// successful plain-file save with the post-save compacted snapshot sharing all
+// *doc.Node pointers with the saved snapshot.
+func (v *Saver) OnCompacted(fn func(key PageKey, compacted *doc.Snapshot)) {
+	v.mu.Lock()
+	v.onCompacted = fn
+	v.mu.Unlock()
 }
 
 // Page asks for a page's record to be saved with its summary. A later call
@@ -111,8 +126,18 @@ func (v *Saver) Content(key PageKey, summary Summary, snap *doc.Snapshot) {
 	v.mu.Unlock()
 }
 
-// Loaded tells the saver what is on disk for a page, so its next save is a
-// diff against it.
+// ContentWithFormat asks for a page's content to be saved in an explicit
+// plain-text format (FormatIn or FormatMarkdown).
+func (v *Saver) ContentWithFormat(key PageKey, format syntax.FormatID, summary Summary, snap *doc.Snapshot) {
+	v.mu.Lock()
+	v.pending[key] = summary
+	v.content[key] = snap
+	v.formats[key] = format
+	v.touch()
+	v.mu.Unlock()
+}
+
+// Loaded tells the saver what is on disk for a page.
 func (v *Saver) Loaded(key PageKey, snap *doc.Snapshot) {
 	v.mu.Lock()
 	v.saved[key] = snap
@@ -125,6 +150,7 @@ func (v *Saver) Delete(key PageKey) {
 	v.mu.Lock()
 	delete(v.pending, key)
 	delete(v.content, key)
+	delete(v.formats, key)
 	delete(v.viewed, key)
 	v.deleted[key] = true
 	v.touch()
@@ -183,7 +209,6 @@ func (v *Saver) Viewed(key PageKey, at time.Time) {
 	v.mu.Unlock()
 }
 
-// touch marks a change; the caller holds the lock.
 func (v *Saver) touch() {
 	now := v.now()
 	if v.first.IsZero() {
@@ -308,46 +333,57 @@ func (v *Saver) run() {
 	}
 }
 
-// writePending takes what is pending and writes it in one transaction. On
-// failure it goes back, unless something newer of the same kind arrived.
 func (v *Saver) writePending() error {
 	v.mu.Lock()
 	pending, deleted, records, layout, settings, written := v.pending, v.deleted, v.library, v.layout, v.settings, v.written
-	content, viewed := v.content, v.viewed
+	content, formats, viewed := v.content, v.formats, v.viewed
 	saved := maps.Clone(v.saved)
+	onCompacted := v.onCompacted
 	v.pending, v.deleted, v.library, v.layout, v.settings, v.written = map[PageKey]Summary{}, map[PageKey]bool{}, nil, nil, nil, nil
-	v.content, v.viewed = map[PageKey]*doc.Snapshot{}, map[PageKey]time.Time{}
+	v.content, v.formats, v.viewed = map[PageKey]*doc.Snapshot{}, map[PageKey]syntax.FormatID{}, map[PageKey]time.Time{}
 	v.first = time.Time{}
 	v.mu.Unlock()
 	if len(pending) == 0 && len(deleted) == 0 && records == nil && layout == nil && settings == nil && written == nil && len(viewed) == 0 {
 		return nil
 	}
 	work := change{library: records, layout: layout, settings: settings, written: written, viewed: viewed}
-	// A page whose save would not load back as it is in memory is held:
-	// its disk keeps the last good save, and the rest is written.
 	held := map[PageKey]error{}
 	for key, summary := range pending {
-		w := pageWrite{key: key, summary: summary}
+		w := pageWrite{key: key, summary: summary, format: formats[key]}
 		if snap, ok := content[key]; ok {
-			raw, err := syntax.EmitInBytes(snap)
+			format := w.format
+			if format == 0 {
+				if _, existingFmt, found := v.store.PagePath(key); found && existingFmt != 0 {
+					format = existingFmt
+				} else {
+					format = FormatIn
+				}
+			}
+			w.format = format
+			raw, err := emitPlainBytes(snap, format)
 			if err != nil {
 				held[key] = fmt.Errorf("%w: page %d: %w", ErrHeld, key, err)
 				continue
 			}
-			if err := v.verify(saved[key], snap, raw); err != nil {
-				held[key] = fmt.Errorf("%w: page %d: %w", ErrHeld, key, err)
+			var verifyErr error
+			if format == FormatMarkdown {
+				verifyErr = verifyContent(FormatMarkdown, saved[key], snap, raw)
+			} else {
+				verifyErr = v.verify(saved[key], snap, raw)
+			}
+			if verifyErr != nil {
+				held[key] = fmt.Errorf("%w: page %d: %w", ErrHeld, key, verifyErr)
 				continue
 			}
-			w.content = &contentWrite{root: snap.Root().ID(), seed: snap.Seed(), raw: raw, ids: encodeNodeIDs(snap.Root())}
+			w.snap = snap
 		}
 		work.pages = append(work.pages, w)
 	}
 	for key := range deleted {
 		work.deleted = append(work.deleted, key)
 	}
-	err := v.store.write(context.Background(), work, v.now())
+	compacted, err := v.store.write(context.Background(), work, v.now())
 	v.mu.Lock()
-	defer v.mu.Unlock()
 	if err != nil {
 		for key, summary := range pending {
 			if _, newer := v.pending[key]; !newer && !v.deleted[key] {
@@ -356,6 +392,9 @@ func (v *Saver) writePending() error {
 			if _, newer := v.content[key]; !newer && !v.deleted[key] {
 				if snap, ok := content[key]; ok {
 					v.content[key] = snap
+				}
+				if f, ok := formats[key]; ok {
+					v.formats[key] = f
 				}
 			}
 		}
@@ -389,11 +428,16 @@ func (v *Saver) writePending() error {
 		}
 		v.last = v.now()
 		v.err = err
+		v.mu.Unlock()
 		return err
 	}
 	for key, snap := range content {
 		if held[key] == nil {
-			v.saved[key] = snap
+			if comp := compacted[key]; comp != nil {
+				v.saved[key] = comp
+			} else {
+				v.saved[key] = snap
+			}
 		}
 	}
 	for key := range deleted {
@@ -401,31 +445,36 @@ func (v *Saver) writePending() error {
 	}
 	v.wrote = true
 	v.err = nil
-	if len(held) == 0 {
-		return nil
-	}
-	// A held page waits for its next change, or a retry, to be checked
-	// again.
-	var errs []error
-	for key, err := range held {
-		if _, newer := v.pending[key]; !newer && !v.deleted[key] {
-			v.pending[key] = pending[key]
+	if len(held) > 0 {
+		var errs []error
+		for key, herr := range held {
+			if _, newer := v.pending[key]; !newer && !v.deleted[key] {
+				v.pending[key] = pending[key]
+			}
+			if _, newer := v.content[key]; !newer && !v.deleted[key] {
+				v.content[key] = content[key]
+			}
+			errs = append(errs, herr)
 		}
-		if _, newer := v.content[key]; !newer && !v.deleted[key] {
-			v.content[key] = content[key]
+		if v.first.IsZero() {
+			v.first = v.now()
 		}
-		errs = append(errs, err)
+		v.last = v.now()
+		v.err = errors.Join(errs...)
 	}
-	if v.first.IsZero() {
-		v.first = v.now()
+	retErr := v.err
+	v.mu.Unlock()
+
+	if onCompacted != nil {
+		for key, comp := range compacted {
+			if comp != nil {
+				onCompacted(key, comp)
+			}
+		}
 	}
-	v.last = v.now()
-	v.err = errors.Join(errs...)
-	return v.err
+	return retErr
 }
 
-// backup takes the periodic backup while the notebook changes, and the
-// closing one when it changed at all.
 func (v *Saver) backup(closing bool) {
 	now := v.now()
 	if !v.wrote || !closing && now.Sub(v.lastBackup) < backupInterval {

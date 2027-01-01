@@ -101,15 +101,17 @@ func TestBindNotebookSettingsPopulatesRootAndBackups(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Copy the verified closed database into Backups/ and reopen.
-	dbBytes, err := os.ReadFile(filepath.Join(root, "notebook.db"))
+	// Copy the closing verified backup into Backups/ under an explicit name and reopen.
+	initialBackups, err := storage.ListBackups(root)
+	if err != nil || len(initialBackups) == 0 {
+		t.Fatalf("initial backups = %+v, %v", initialBackups, err)
+	}
+	bakBytes, err := os.ReadFile(initialBackups[0].Path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(filepath.Join(root, "Backups"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "Backups", "notebook-20261126-120000.db"), dbBytes, 0o644); err != nil {
+	seededName := "notebook-20261126-120000.tar.gz"
+	if err := os.WriteFile(filepath.Join(root, "Backups", seededName), bakBytes, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -126,7 +128,7 @@ func TestBindNotebookSettingsPopulatesRootAndBackups(t *testing.T) {
 	}
 	hasSeeded := false
 	for _, b := range reopened.Settings.Backups {
-		if filepath.Base(b.Path) == "notebook-20261126-120000.db" {
+		if filepath.Base(b.Path) == seededName {
 			hasSeeded = true
 			break
 		}
@@ -154,15 +156,19 @@ func TestPerformBackupRestoreFlushesBeforeClosingAndAbortsOnFlushError(t *testin
 	if err := app.Close(); err != nil {
 		t.Fatal(err)
 	}
-	dbBytes, err := os.ReadFile(filepath.Join(root, "notebook.db"))
+	initialBackups, err := storage.ListBackups(root)
+	if err != nil || len(initialBackups) == 0 {
+		t.Fatalf("initial backups = %+v, %v", initialBackups, err)
+	}
+	bakBytes, err := os.ReadFile(initialBackups[0].Path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	backupPath := filepath.Join(root, "Backups", "notebook-20261126-120001.db")
+	backupPath := filepath.Join(root, "Backups", "notebook-20261126-120001.tar.gz")
 	if err := os.MkdirAll(filepath.Dir(backupPath), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(backupPath, dbBytes, 0o644); err != nil {
+	if err := os.WriteFile(backupPath, bakBytes, 0o644); err != nil {
 		t.Fatal(err)
 	}
 

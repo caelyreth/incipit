@@ -2,10 +2,8 @@ package manifest
 
 import (
 	"fmt"
-	"io"
 	"math/rand/v2"
 	"os"
-	"path/filepath"
 	"strconv"
 	"testing"
 
@@ -182,10 +180,8 @@ func TestANotebooksPagesKeepTheInvariants(t *testing.T) {
 		t.Skip("INCIPIT_NOTEBOOK names no notebook")
 	}
 	dir := t.TempDir()
-	for _, name := range []string{"notebook.db", "notebook.db-wal", "notebook.db-shm"} {
-		if err := copyFile(filepath.Join(src, name), filepath.Join(dir, name)); err != nil && !os.IsNotExist(err) {
-			t.Fatal(err)
-		}
+	if err := os.CopyFS(dir, os.DirFS(src)); err != nil {
+		t.Fatal(err)
 	}
 	store, err := storage.Open(dir)
 	if err != nil {
@@ -212,21 +208,4 @@ func TestANotebooksPagesKeepTheInvariants(t *testing.T) {
 			})
 		}
 	}
-}
-
-func copyFile(from, to string) error {
-	in, err := os.Open(from)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	out, err := os.Create(to)
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		out.Close()
-		return err
-	}
-	return out.Close()
 }

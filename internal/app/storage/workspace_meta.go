@@ -285,9 +285,15 @@ func UnmarshalWorkspaceMeta(data []byte) (*WorkspaceMeta, error) {
 		}
 		key := strings.TrimSpace(line[:eq])
 		val := strings.TrimSpace(line[eq+1:])
+		if !isValidTOMLKey(key) {
+			return nil, fmt.Errorf("workspace.toml:%d: invalid key %q", lineNo+1, key)
+		}
 		if err := assignWorkspaceField(meta, section, key, val); err != nil {
 			return nil, fmt.Errorf("workspace.toml:%d: %w", lineNo+1, err)
 		}
+	}
+	if meta.Version > workspaceMetaVer {
+		return nil, fmt.Errorf("%w: workspace.toml version %d is newer than %d", ErrNewer, meta.Version, workspaceMetaVer)
 	}
 	return meta, nil
 }
@@ -303,6 +309,9 @@ func assignWorkspaceField(meta *WorkspaceMeta, section, key, val string) error {
 			meta.Version = int(n)
 		}
 	case "smart_folders":
+		if len(meta.SmartFolders) == 0 {
+			return fmt.Errorf("key %q outside [[smart_folders]] entry", key)
+		}
 		s := &meta.SmartFolders[len(meta.SmartFolders)-1]
 		switch key {
 		case "id":
@@ -361,6 +370,9 @@ func assignWorkspaceField(meta *WorkspaceMeta, section, key, val string) error {
 			s.Listed = b
 		}
 	case "folders":
+		if len(meta.Folders) == 0 {
+			return fmt.Errorf("key %q outside [[folders]] entry", key)
+		}
 		f := &meta.Folders[len(meta.Folders)-1]
 		switch key {
 		case "path":
@@ -407,6 +419,9 @@ func assignWorkspaceField(meta *WorkspaceMeta, section, key, val string) error {
 			f.Listed = b
 		}
 	case "sheets":
+		if len(meta.Sheets) == 0 {
+			return fmt.Errorf("key %q outside [[sheets]] entry", key)
+		}
 		s := &meta.Sheets[len(meta.Sheets)-1]
 		switch key {
 		case "path":
@@ -435,6 +450,9 @@ func assignWorkspaceField(meta *WorkspaceMeta, section, key, val string) error {
 			s.Pinned = b
 		}
 	case "trash":
+		if len(meta.Trash) == 0 {
+			return fmt.Errorf("key %q outside [[trash]] entry", key)
+		}
 		tr := &meta.Trash[len(meta.Trash)-1]
 		switch key {
 		case "trash_path":
@@ -570,4 +588,17 @@ func parseTOMLBool(val string) (bool, error) {
 	default:
 		return false, fmt.Errorf("invalid bool %q", val)
 	}
+}
+
+func isValidTOMLKey(k string) bool {
+	if k == "" {
+		return false
+	}
+	for i := 0; i < len(k); i++ {
+		c := k[i]
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
 }

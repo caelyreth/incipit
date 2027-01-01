@@ -3,11 +3,11 @@ package window
 import (
 	"errors"
 	"os"
-	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/caelyreth/incipit/internal/app/storage"
 	"github.com/caelyreth/incipit/locales"
 )
 
@@ -140,11 +140,8 @@ func TestARepairedNotebookSaysSo(t *testing.T) {
 	if err := app.Close(); err != nil {
 		t.Fatal(err)
 	}
-	garbage := make([]byte, 8192)
-	for index := range garbage {
-		garbage[index] = byte(index * 31)
-	}
-	if err := os.WriteFile(filepath.Join(root, "notebook.db"), garbage, 0o644); err != nil {
+	garbage := []byte("not valid toml ===\n")
+	if err := os.WriteFile(storage.WorkspaceMetaPath(root), garbage, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	app = openNotebookApp(t, root)

@@ -106,7 +106,7 @@ func TestASharedPictureGoesWithItsLastFigure(t *testing.T) {
 	two := withFigures(t, emptyPage(t, 2), shared.Hash)
 	saveContent(t, saver, 1, one)
 	saveContent(t, saver, 2, two)
-	if uses, err := mediaUses(context.Background(), s.db); err != nil || uses[shared.Hash] != 3 {
+	if uses, err := s.mediaUses(context.Background()); err != nil || uses[shared.Hash] != 3 {
 		t.Fatalf("uses %v (%v), want 3", uses, err)
 	}
 
@@ -215,7 +215,7 @@ func TestAnUnreadablePageKeepsEveryPicture(t *testing.T) {
 	if err := saver.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.Exec(`UPDATE pages SET format = 99`); err != nil {
+	if _, err := s.db.Exec(`UPDATE files SET format = 99`); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.RemoveAll(filepath.Join(s.root, backupDir)); err != nil {

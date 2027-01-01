@@ -1,31 +1,27 @@
 package storage
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 
 	"golang.org/x/sys/unix"
 )
 
-// noSyncName marks a folder iCloud Drive leaves alone.
+// noSyncName is the local-only cache directory inside a notebook that iCloud
+// Drive and File Provider leave unsynced while the user's plain .in/.md files
+// remain freely syncable.
 const noSyncName = ".nosync"
 
-// fileProviderIgnore is the attribute that tells the File Provider, which
-// syncs Desktop & Documents to iCloud, to skip a folder; the "#P" keeps it
-// with the folder when it is copied or moved.
+// fileProviderIgnore tells macOS File Provider to skip syncing .nosync.
 const fileProviderIgnore = "com.apple.fileprovider.ignore#P"
 
-// keepLocal keeps the notebook out of iCloud's Desktop & Documents sync,
-// which can upload a database mid-write or evict it to save space. Syncing
-// a notebook deliberately is for native code to do, not the folder's luck.
-// It is best effort: a folder that cannot be marked still works.
+// keepLocal ensures <root>/.nosync exists as a directory and marks it local to
+// this machine on macOS. Best effort: failures never prevent opening.
 func keepLocal(root string) {
-	marker := filepath.Join(root, noSyncName)
-	if _, err := os.Stat(marker); errors.Is(err, os.ErrNotExist) {
-		if file, err := os.OpenFile(marker, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644); err == nil {
-			_ = file.Close()
-		}
+	dir := filepath.Join(root, noSyncName)
+	if info, err := os.Stat(dir); err == nil && !info.IsDir() {
+		_ = os.Remove(dir)
 	}
-	_ = unix.Setxattr(root, fileProviderIgnore, []byte{1}, 0)
+	_ = os.MkdirAll(dir, 0o755)
+	_ = unix.Setxattr(dir, fileProviderIgnore, []byte{1}, 0)
 }

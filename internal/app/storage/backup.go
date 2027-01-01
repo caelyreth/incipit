@@ -1,10 +1,13 @@
 package storage
 
 import (
+	"archive/tar"
+	"compress/gzip"
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,23 +16,13 @@ import (
 )
 
 const (
-	// backupInterval is how old the newest backup may grow while the
-	// notebook changes.
 	backupInterval = 30 * time.Minute
-	// recentBackups are kept whatever their age.
-	recentBackups = 12
-	// dailyBackups is how many days keep their newest backup beyond the
-	// recent ones.
-	dailyBackups = 30
-
-	// pinnedName names, in the backups' folder, the backup pinned: the one
-	// a launch took of what it opened, kept by the session that then
-	// closed whole. Pruning never lets it go, so launches that crash, as
-	// many as they are, never rotate out the last state known to open.
-	pinnedName = "pinned"
+	recentBackups  = 12
+	dailyBackups   = 30
+	pinnedName     = "pinned"
 
 	backupPrefix = "notebook-"
-	backupSuffix = ".db"
+	backupSuffix = ".tar.gz"
 	backupLayout = "20060102-150405"
 )
 
@@ -46,16 +39,15 @@ type BackupInfo struct {
 	Size  int64
 }
 
-// ListBackups returns all verified notebook backups in root newest first.
+// ListBackups returns all verified plain-file notebook backups in root newest first.
 func ListBackups(root string) ([]BackupInfo, error) {
-	ctx := context.Background()
 	raw, err := (&Store{root: root}).backups()
 	if err != nil {
 		return nil, err
 	}
 	var out []BackupInfo
 	for _, b := range raw {
-		if err := verifyFile(ctx, b.path); err != nil {
+		if err := verifyBackupArchive(b.path); err != nil {
 			continue
 		}
 		info, err := os.Stat(b.path)
@@ -72,68 +64,75 @@ func ListBackups(root string) ([]BackupInfo, error) {
 	return out, nil
 }
 
-// RestoreBackup locks root, moves existing database files aside into Recovery/,
-// and transactionally installs backupPath. If copying fails, any moved files
-// are rolled back from Recovery/ so root is never left without notebook.db.
+// RestoreBackup locks root, moves existing plain notebook files and .incipit/
+// aside into Recovery/, and atomically extracts backupPath. If extraction
+// fails, moved files are rolled back from Recovery/.
 func RestoreBackup(root, backupPath string) error {
-	ctx := context.Background()
 	lock, err := acquireLock(root)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = releaseLock(lock) }()
 
-	if _, err := swapDatabase(ctx, root, backupPath); err != nil {
+	if _, err := restoreArchiveInto(root, backupPath); err != nil {
 		return err
 	}
 	// Mark so the immediate reopen skips purging media referenced only by
-	// the pre-restore database preserved in Recovery/.
-	_ = os.WriteFile(filepath.Join(root, restoredMarker), nil, 0o644)
+	// pre-restore files preserved in Recovery/.
+	_ = os.WriteFile(restoredMarkerPath(root), nil, 0o644)
 	_ = syncDir(root)
 	return nil
 }
 
-// swapDatabase verifies backupPath, moves existing DB files aside into
-// Recovery/, and copies backupPath to notebook.db, rolling back on failure.
-func swapDatabase(ctx context.Context, root, backupPath string) (string, error) {
-	if err := verifyFile(ctx, backupPath); err != nil {
+func restoreArchiveInto(root, backupPath string) (string, error) {
+	if err := verifyBackupArchive(backupPath); err != nil {
 		return "", err
 	}
-	folder, moved, err := moveDBAside(root)
+	folder, moved, err := moveNotebookAside(root)
 	if err != nil {
 		return "", err
 	}
 	if err := syncDir(root); err != nil {
-		rollbackDBAside(root, folder, moved)
+		rollbackNotebookAside(root, folder, moved)
 		return "", err
 	}
-	dbPath := filepath.Join(root, databaseName)
-	if err := copyDurably(backupPath, dbPath); err != nil {
-		_ = os.Remove(dbPath)
-		rollbackDBAside(root, folder, moved)
+	if err := extractBackupArchive(root, backupPath); err != nil {
+		rollbackNotebookAside(root, folder, moved)
 		return "", err
+	}
+	// Remove rebuildable cache so next Open rebuilds cleanly from restored files.
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		_ = os.Remove(cacheDBPath(root) + suffix)
 	}
 	return folder, nil
 }
 
-func moveDBAside(root string) (folder string, moved []string, err error) {
+func isReservedTopEntry(name string) bool {
+	switch name {
+	case noSyncName, mediaDir, backupDir, recoveryDir, "Search Index", "search":
+		return true
+	}
+	return false
+}
+
+func moveNotebookAside(root string) (folder string, moved []string, err error) {
 	folder, err = uniqueSubdir(filepath.Join(root, recoveryDir), time.Now().Format("20060102-150405"))
 	if err != nil {
 		return "", nil, err
 	}
-	for _, suffix := range []string{"", "-wal", "-shm"} {
-		name := databaseName + suffix
-		from := filepath.Join(root, name)
-		if _, statErr := os.Stat(from); statErr != nil {
-			if errors.Is(statErr, os.ErrNotExist) {
-				continue
-			}
-			rollbackDBAside(root, folder, moved)
-			return "", nil, statErr
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		_ = os.Remove(folder)
+		return "", nil, err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if isReservedTopEntry(name) {
+			continue
 		}
-		if renameErr := os.Rename(from, filepath.Join(folder, name)); renameErr != nil {
-			rollbackDBAside(root, folder, moved)
-			return "", nil, renameErr
+		if err := os.Rename(filepath.Join(root, name), filepath.Join(folder, name)); err != nil {
+			rollbackNotebookAside(root, folder, moved)
+			return "", nil, err
 		}
 		moved = append(moved, name)
 	}
@@ -144,9 +143,17 @@ func moveDBAside(root string) (folder string, moved []string, err error) {
 	return folder, moved, nil
 }
 
-func rollbackDBAside(root, folder string, moved []string) {
+func rollbackNotebookAside(root, folder string, moved []string) {
 	if folder == "" {
 		return
+	}
+	// Clean any partially extracted non-reserved entries before restoring.
+	if entries, err := os.ReadDir(root); err == nil {
+		for _, entry := range entries {
+			if !isReservedTopEntry(entry.Name()) {
+				_ = os.RemoveAll(filepath.Join(root, entry.Name()))
+			}
+		}
 	}
 	for i := len(moved) - 1; i >= 0; i-- {
 		_ = os.Rename(filepath.Join(folder, moved[i]), filepath.Join(root, moved[i]))
@@ -175,7 +182,6 @@ func uniqueSubdir(parent, base string) (string, error) {
 	}
 }
 
-// backups lists the notebook's backups, newest first.
 func (s *Store) backups() ([]backup, error) {
 	entries, err := os.ReadDir(filepath.Join(s.root, backupDir))
 	if errors.Is(err, os.ErrNotExist) {
@@ -205,7 +211,6 @@ func (s *Store) backups() ([]backup, error) {
 	return found, nil
 }
 
-// backupIfStale takes a backup when the newest is older than the interval.
 func (s *Store) backupIfStale(ctx context.Context, now time.Time) error {
 	backups, err := s.backups()
 	if err != nil {
@@ -222,8 +227,6 @@ func (s *Store) backupIfStale(ctx context.Context, now time.Time) error {
 	return nil
 }
 
-// pinBackup pins the backup this launch took, as the session closes
-// whole: what it opened, it opened and kept working with.
 func (s *Store) pinBackup() error {
 	if s.launched == "" {
 		return nil
@@ -233,12 +236,9 @@ func (s *Store) pinBackup() error {
 	if err := os.WriteFile(partial, []byte(s.launched), 0o644); err != nil {
 		return err
 	}
-	// Synced before it is named, as a backup is: a crash leaves the pin as
-	// it was or as written, never empty, so pruning keeps what it names.
 	return completePreparedFile(filepath.Join(folder, pinnedName), partial, nil)
 }
 
-// pinned is the name of the backup pinned, "" for none.
 func (s *Store) pinned() string {
 	data, err := os.ReadFile(filepath.Join(s.root, backupDir, pinnedName))
 	if err != nil {
@@ -247,42 +247,32 @@ func (s *Store) pinned() string {
 	return strings.TrimSpace(string(data))
 }
 
-// backup writes a consistent copy of the notebook, checks it, and only
-// then gives it a backup's name, so a listed backup is always a sound one.
 func (s *Store) backup(ctx context.Context, now time.Time) error {
 	_, err := s.backupNamed(ctx, now)
 	return err
 }
 
-func (s *Store) backupNamed(ctx context.Context, now time.Time) (string, error) {
+func (s *Store) backupNamed(_ context.Context, now time.Time) (string, error) {
 	folder := filepath.Join(s.root, backupDir)
 	if err := os.MkdirAll(folder, 0o755); err != nil {
 		return "", err
 	}
-	// Sweep orphaned .partial files from prior interrupted backup runs.
 	if entries, err := os.ReadDir(folder); err == nil {
 		for _, entry := range entries {
 			if entry.IsDir() {
 				continue
 			}
 			name := entry.Name()
-			if strings.HasPrefix(name, backupPrefix) && strings.HasSuffix(name, backupSuffix+".partial") {
+			if strings.HasPrefix(name, backupPrefix) && strings.HasSuffix(name, ".partial") {
 				_ = os.Remove(filepath.Join(folder, name))
 			}
 		}
 	}
 	name, _ := uniqueBackupPath(folder, now)
-	partial := name + ".partial"
-	_ = os.Remove(partial)
-	if _, err := s.db.ExecContext(ctx, `VACUUM INTO ?`, partial); err != nil {
-		if removeErr := os.Remove(partial); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
-			return "", errors.Join(err, removeErr)
-		}
-		return "", err
-	}
-	if err := completePreparedFile(name, partial, func(path string) error {
-		return verifyFile(ctx, path)
-	}); err != nil {
+	err := writePreparedFile(name, func(w io.Writer) error {
+		return writeBackupArchive(s.root, w)
+	}, verifyBackupArchive)
+	if err != nil {
 		return "", err
 	}
 	if err := s.prune(); err != nil {
@@ -303,8 +293,6 @@ func uniqueBackupPath(folder string, now time.Time) (string, time.Time) {
 	return filepath.Join(folder, backupPrefix+t.Format(backupLayout)+backupSuffix), t
 }
 
-// prune keeps the recent backups, then the newest of each day, and the
-// one pinned whatever its age.
 func (s *Store) prune() error {
 	backups, err := s.backups()
 	if err != nil {
@@ -325,29 +313,186 @@ func (s *Store) prune() error {
 	return nil
 }
 
-// verifyFile opens a database file read-only and checks it is a sound
-// notebook compatible with this build's schema.
-func verifyFile(ctx context.Context, path string) error {
-	db, err := sql.Open("sqlite", sqliteFileDSN(path, "_pragma=query_only(1)&_pragma=busy_timeout(5000)"))
+// writeBackupArchive packs all plain-file notebook truth (.in, .md, folders,
+// .trash/, .incipit/workspace.toml, .incipit/settings.json) into a tar.gz stream.
+func writeBackupArchive(root string, w io.Writer) error {
+	gz := gzip.NewWriter(w)
+	tw := tar.NewWriter(gz)
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if path == root {
+			return nil
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		slash := filepath.ToSlash(rel)
+		top := slash
+		if i := strings.IndexByte(top, '/'); i >= 0 {
+			top = top[:i]
+		}
+		if isReservedTopEntry(top) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if strings.HasPrefix(d.Name(), ".") && d.Name() != workspaceMetaDir && d.Name() != trashDir {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			hdr := &tar.Header{
+				Name:     slash + "/",
+				Mode:     0o755,
+				Typeflag: tar.TypeDir,
+				ModTime:  info.ModTime(),
+			}
+			return tw.WriteHeader(hdr)
+		}
+		if !info.Mode().IsRegular() {
+			return nil
+		}
+		// Include .in/.md documents and .incipit metadata files.
+		_, isDoc := DetectFormat(path)
+		isMeta := top == workspaceMetaDir
+		if !isDoc && !isMeta {
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		hdr := &tar.Header{
+			Name:     slash,
+			Mode:     int64(info.Mode().Perm()),
+			Size:     int64(len(data)),
+			Typeflag: tar.TypeReg,
+			ModTime:  info.ModTime(),
+		}
+		if err := tw.WriteHeader(hdr); err != nil {
+			return err
+		}
+		if len(data) > 0 {
+			if _, err := tw.Write(data); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		_ = tw.Close()
+		_ = gz.Close()
+		return err
+	}
+	if err := tw.Close(); err != nil {
+		_ = gz.Close()
+		return err
+	}
+	return gz.Close()
+}
+
+func verifyBackupArchive(path string) error {
+	f, err := os.Open(path)
 	if err != nil {
 		return err
 	}
-	defer db.Close()
-	if err := check(ctx, db); err != nil {
+	defer f.Close()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrForeign, err)
+	}
+	defer gz.Close()
+	tr := tar.NewReader(gz)
+	for {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("%w: %v", ErrForeign, err)
+		}
+		clean := filepath.Clean(hdr.Name)
+		if strings.HasPrefix(clean, "..") || filepath.IsAbs(clean) {
+			return fmt.Errorf("%w: invalid archive path %q", ErrForeign, hdr.Name)
+		}
+		if hdr.Name == workspaceMetaDir+"/"+workspaceMetaFile {
+			data, rerr := io.ReadAll(tr)
+			if rerr != nil {
+				return rerr
+			}
+			if _, uerr := UnmarshalWorkspaceMeta(data); uerr != nil {
+				return uerr
+			}
+			continue
+		}
+		if _, err := io.Copy(io.Discard, tr); err != nil {
+			return err
+		}
+	}
+}
+
+func extractBackupArchive(root, path string) error {
+	f, err := os.Open(path)
+	if err != nil {
 		return err
 	}
-	var identity, version int64
-	if err := db.QueryRowContext(ctx, `PRAGMA application_id`).Scan(&identity); err != nil {
+	defer f.Close()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
 		return err
 	}
-	if identity != applicationID {
-		return ErrForeign
+	defer gz.Close()
+	tr := tar.NewReader(gz)
+	for {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		clean := filepath.Clean(hdr.Name)
+		if clean == "." || strings.HasPrefix(clean, "..") || filepath.IsAbs(clean) {
+			continue
+		}
+		target := filepath.Join(root, filepath.FromSlash(clean))
+		if hdr.Typeflag == tar.TypeDir {
+			if err := os.MkdirAll(target, 0o755); err != nil {
+				return err
+			}
+			continue
+		}
+		if hdr.Typeflag != tar.TypeReg {
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return err
+		}
+		data, err := io.ReadAll(tr)
+		if err != nil {
+			return err
+		}
+		if err := writePreparedFile(target, func(w io.Writer) error {
+			if len(data) == 0 {
+				return nil
+			}
+			_, werr := w.Write(data)
+			return werr
+		}, nil); err != nil {
+			return err
+		}
+		if !hdr.ModTime.IsZero() {
+			_ = os.Chtimes(target, hdr.ModTime, hdr.ModTime)
+		}
 	}
-	if err := db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
-		return err
-	}
-	if version > int64(len(migrations)) {
-		return fmt.Errorf("%w: backup schema %d is newer than this build's %d", ErrNewer, version, len(migrations))
-	}
-	return nil
 }

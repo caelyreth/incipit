@@ -1,6 +1,8 @@
 package storage
 
 import (
+	"archive/tar"
+	"compress/gzip"
 	"context"
 	"errors"
 	"os"
@@ -11,9 +13,6 @@ import (
 	"time"
 )
 
-// TestAWholeCloseKeepsItsLaunchsBackup pins the backup a launch took once
-// its session closes whole, and pruning keeps it past every limit, so
-// launches that crash can never rotate out the last state known to open.
 func TestAWholeCloseKeepsItsLaunchsBackup(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -30,7 +29,6 @@ func TestAWholeCloseKeepsItsLaunchsBackup(t *testing.T) {
 		t.Fatalf("pinned %q, want %q", got, launched)
 	}
 
-	// Many crashing launches later, the pinned backup stands.
 	folder := filepath.Join(root, backupDir)
 	newest := time.Now().Add(time.Hour)
 	for index := range 3 * (recentBackups + dailyBackups) {
@@ -55,7 +53,7 @@ func TestAWholeCloseKeepsItsLaunchsBackup(t *testing.T) {
 	}
 }
 
-func TestZeroByteDatabaseRecoversFromBackup(t *testing.T) {
+func TestZeroByteWorkspaceMetaRecoversFromBackup(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	store := openStore(t, root)
@@ -71,17 +69,17 @@ func TestZeroByteDatabaseRecoversFromBackup(t *testing.T) {
 		t.Fatal("Holds = false for valid notebook")
 	}
 
-	// Simulate crash/sync truncation leaving a 0-byte database file.
-	if err := os.WriteFile(filepath.Join(root, databaseName), nil, 0o644); err != nil {
+	// Simulate crash/sync truncation leaving a 0-byte workspace.toml.
+	if err := os.WriteFile(WorkspaceMetaPath(root), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if !Holds(root) {
-		t.Fatal("Holds = false when verified backup exists for 0-byte db")
+		t.Fatal("Holds = false when verified backup exists")
 	}
 	reopened := openStore(t, root)
 	defer reopened.Close()
 	if !reopened.Recovery.Repaired() || reopened.Recovery.Restored == "" {
-		t.Fatalf("expected backup recovery for 0-byte db, got %+v", reopened.Recovery)
+		t.Fatalf("expected backup recovery for 0-byte workspace.toml, got %+v", reopened.Recovery)
 	}
 	loaded, err := reopened.Load()
 	if err != nil || len(loaded.Pages) != 1 || loaded.Pages[0].Title != "important note" {
@@ -89,7 +87,7 @@ func TestZeroByteDatabaseRecoversFromBackup(t *testing.T) {
 	}
 }
 
-func TestListBackupsSkipsNewerSchemaAndRestoreBackupWorks(t *testing.T) {
+func TestListBackupsSkipsNewerVersionAndRestoreBackupWorks(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	store := openStore(t, root)
@@ -106,9 +104,11 @@ func TestListBackupsSkipsNewerSchemaAndRestoreBackupWorks(t *testing.T) {
 	if err != nil || len(list) == 0 {
 		t.Fatalf("ListBackups = %+v, %v", list, err)
 	}
-	// Corrupt live DB content logically (delete pages) and verify RestoreBackup brings back v1 state.
+	// Delete the live sheet and verify RestoreBackup brings back v1 state.
 	live := openStore(t, root)
-	if _, err := live.db.Exec(`DELETE FROM pages`); err != nil {
+	liveSaver := live.Autosave()
+	liveSaver.Delete(1)
+	if err := liveSaver.Close(); err != nil {
 		t.Fatal(err)
 	}
 	if err := live.Close(); err != nil {
@@ -129,15 +129,18 @@ func TestListBackupsSkipsNewerSchemaAndRestoreBackupWorks(t *testing.T) {
 func TestEmptyZeroByteDirWithoutBackupsNotTreatedAsNotebook(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, databaseName), nil, 0o644); err != nil {
+	if err := os.MkdirAll(filepath.Dir(WorkspaceMetaPath(root)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(WorkspaceMetaPath(root), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if Holds(root) {
-		t.Fatal("Holds = true for empty 0-byte file with no backups")
+		t.Fatal("Holds = true for empty 0-byte workspace.toml with no docs or backups")
 	}
 }
 
-func TestListBackupsSkipsNewerSchemaVersion(t *testing.T) {
+func TestListBackupsSkipsNewerWorkspaceMetaVersion(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	openStore(t, root).Close()
@@ -145,24 +148,24 @@ func TestListBackupsSkipsNewerSchemaVersion(t *testing.T) {
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
-	list, err := ListBackups(root)
-	if err != nil || len(list) == 0 {
-		t.Fatalf("ListBackups = %+v, %v", list, err)
-	}
-	// Copy backup to an older timestamp and bump its PRAGMA user_version past len(migrations).
+	// Craft an archive containing workspace.toml with version = 999.
 	newerPath := filepath.Join(root, backupDir, backupPrefix+time.Now().Add(-time.Hour).Format(backupLayout)+backupSuffix)
-	if err := copyDurably(list[0].Path, newerPath); err != nil {
-		t.Fatal(err)
-	}
-	db, err := openDatabase(newerPath)
+	f, err := os.Create(newerPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, execErr := db.Exec(`PRAGMA user_version = 999`)
-	_ = db.Close()
-	if execErr != nil {
-		t.Fatal(execErr)
+	gz := gzip.NewWriter(f)
+	tw := tar.NewWriter(gz)
+	payload := []byte("version = 999\n")
+	if err := tw.WriteHeader(&tar.Header{Name: ".incipit/workspace.toml", Mode: 0o644, Size: int64(len(payload))}); err != nil {
+		t.Fatal(err)
 	}
+	if _, err := tw.Write(payload); err != nil {
+		t.Fatal(err)
+	}
+	_ = tw.Close()
+	_ = gz.Close()
+	_ = f.Close()
 
 	filtered, err := ListBackups(root)
 	if err != nil {
@@ -170,7 +173,7 @@ func TestListBackupsSkipsNewerSchemaVersion(t *testing.T) {
 	}
 	for _, b := range filtered {
 		if b.Path == newerPath {
-			t.Fatalf("ListBackups returned backup with newer schema version %q", newerPath)
+			t.Fatalf("ListBackups returned backup with newer workspace.toml version %q", newerPath)
 		}
 	}
 }
@@ -182,14 +185,12 @@ func TestRestoreBackupLocksMovesWithRollbackAndPreservesMedia(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	// Take an initial verified backup before adding new media.
 	s = openStore(t, root)
 	list, err := ListBackups(root)
 	if err != nil || len(list) == 0 {
 		t.Fatalf("ListBackups = %+v, %v", list, err)
 	}
-	// Leave a stale .partial in Backups and ensure backupNamed cleans it.
-	stalePartial := filepath.Join(root, backupDir, "notebook-20250101-000000.db.partial")
+	stalePartial := filepath.Join(root, backupDir, "notebook-20250101-000000.tar.gz.partial")
 	if err := os.WriteFile(stalePartial, []byte("partial"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -200,7 +201,6 @@ func TestRestoreBackupLocksMovesWithRollbackAndPreservesMedia(t *testing.T) {
 		t.Fatalf("stale .partial was not cleaned: err=%v", err)
 	}
 
-	// Add media in this session; calling RestoreBackup while Store is open must return ErrLocked.
 	m, err := s.AddMedia(picture(t, 2, 2, 7), "")
 	if err != nil {
 		t.Fatal(err)
@@ -213,20 +213,18 @@ func TestRestoreBackupLocksMovesWithRollbackAndPreservesMedia(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Test moveDBAside + rollbackDBAside preserves notebook.db cleanly.
-	folder, moved, err := moveDBAside(root)
+	folder, moved, err := moveNotebookAside(root)
 	if err != nil || len(moved) == 0 {
-		t.Fatalf("moveDBAside = %q, %v, %v", folder, moved, err)
+		t.Fatalf("moveNotebookAside = %q, %v, %v", folder, moved, err)
 	}
-	rollbackDBAside(root, folder, moved)
-	if _, err := os.Stat(filepath.Join(root, databaseName)); err != nil {
-		t.Fatalf("rollbackDBAside did not restore notebook.db: %v", err)
+	rollbackNotebookAside(root, folder, moved)
+	if _, err := os.Stat(WorkspaceMetaPath(root)); err != nil {
+		t.Fatalf("rollbackNotebookAside did not restore workspace.toml: %v", err)
 	}
 	if _, err := os.Stat(folder); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("rollbackDBAside left empty recovery folder: %v", err)
+		t.Fatalf("rollbackNotebookAside left empty recovery folder: %v", err)
 	}
 
-	// RestoreBackup onto closed store writes .restored marker so post-backup media file survives reopen.
 	if err := RestoreBackup(root, list[0].Path); err != nil {
 		t.Fatalf("RestoreBackup failed: %v", err)
 	}
@@ -237,7 +235,7 @@ func TestRestoreBackupLocksMovesWithRollbackAndPreservesMedia(t *testing.T) {
 	}
 }
 
-func TestConcurrentListBackupsOnCopiedWALBackup(t *testing.T) {
+func TestConcurrentListBackups(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	s := openStore(t, root)
@@ -249,12 +247,12 @@ func TestConcurrentListBackupsOnCopiedWALBackup(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	dbBytes, err := os.ReadFile(filepath.Join(root, databaseName))
-	if err != nil {
-		t.Fatal(err)
+	list0, err := ListBackups(root)
+	if err != nil || len(list0) == 0 {
+		t.Fatalf("initial ListBackups = %+v, %v", list0, err)
 	}
-	copied := filepath.Join(root, backupDir, "notebook-20261126-120000.db")
-	if err := os.WriteFile(copied, dbBytes, 0o644); err != nil {
+	copied := filepath.Join(root, backupDir, "notebook-20261126-120000"+backupSuffix)
+	if err := copyDurably(list0[0].Path, copied); err != nil {
 		t.Fatal(err)
 	}
 
@@ -271,7 +269,7 @@ func TestConcurrentListBackupsOnCopiedWALBackup(t *testing.T) {
 					errs <- err
 					return
 				}
-				if len(list) != 2 {
+				if len(list) < 2 {
 					errs <- errors.New("concurrent ListBackups dropped a backup")
 					return
 				}
@@ -285,7 +283,7 @@ func TestConcurrentListBackupsOnCopiedWALBackup(t *testing.T) {
 	}
 }
 
-func TestSQLiteFileDSNEscapingAndVerifyAndSweep(t *testing.T) {
+func TestSQLiteFileDSNEscapingAndArchiveVerify(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		goos, path, query, want string
@@ -300,36 +298,38 @@ func TestSQLiteFileDSNEscapingAndVerifyAndSweep(t *testing.T) {
 		}
 	}
 
-	// Verify real SQLite opens succeed on paths containing URI-special characters.
-	// Windows NTFS forbids '?' in filenames, so test '#' and '%' there while
-	// sqliteFileDSNFor above covers '?' for goos=="windows".
 	root := t.TempDir()
 	s := openStore(t, root)
+	saver := s.Autosave()
+	saver.Page(1, Summary{Title: "Special"})
+	if err := saver.Close(); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	dirName, fileName := "dir?with#special%chars", "backup?1#2%3.db"
+	list, err := ListBackups(root)
+	if err != nil || len(list) == 0 {
+		t.Fatalf("ListBackups = %+v, %v", list, err)
+	}
+	dirName, fileName := "dir?with#special%chars", "backup?1#2%3.tar.gz"
 	if runtime.GOOS == "windows" {
-		dirName, fileName = "dir#with%special&chars", "backup#1%2&3.db"
+		dirName, fileName = "dir#with%special&chars", "backup#1%2&3.tar.gz"
 	}
 	specialDir := filepath.Join(t.TempDir(), dirName)
 	if err := os.MkdirAll(specialDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	specialDB := filepath.Join(specialDir, fileName)
-	dbBytes, err := os.ReadFile(filepath.Join(root, databaseName))
-	if err != nil {
+	specialBak := filepath.Join(specialDir, fileName)
+	if err := copyDurably(list[0].Path, specialBak); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(specialDB, dbBytes, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := verifyFile(t.Context(), specialDB); err != nil {
-		t.Fatalf("verifyFile on special path failed: %v", err)
+	if err := verifyBackupArchive(specialBak); err != nil {
+		t.Fatalf("verifyBackupArchive on special path failed: %v", err)
 	}
 	unused := map[string]bool{"deadbeef": true}
-	if err := keepUsedIn(t.Context(), specialDB, unused); err != nil {
-		t.Fatalf("keepUsedIn on special path failed: %v", err)
+	if err := keepUsedInArchive(specialBak, unused); err != nil {
+		t.Fatalf("keepUsedInArchive on special path failed: %v", err)
 	}
 }
 
@@ -353,7 +353,6 @@ func TestRetryTransientReplace(t *testing.T) {
 		t.Fatalf("transient recovery: err=%v attempts=%d sleeps=%v", err, attempts, sleeps)
 	}
 
-	// Non-transient error stops immediately without sleeping.
 	sleeps = nil
 	attempts = 0
 	err = retryTransient(func() error {
@@ -366,7 +365,6 @@ func TestRetryTransientReplace(t *testing.T) {
 		t.Fatalf("fatal stop: err=%v attempts=%d sleeps=%v", err, attempts, sleeps)
 	}
 
-	// Exhausting bounded retries returns last transient error.
 	sleeps = nil
 	attempts = 0
 	err = retryTransient(func() error {

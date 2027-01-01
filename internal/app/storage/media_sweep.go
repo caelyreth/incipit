@@ -1,93 +1,69 @@
 package storage
 
 import (
+	"archive/tar"
+	"compress/gzip"
 	"context"
-	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
-
-	"github.com/caelyreth/incipit/internal/editor/doc"
-	"github.com/caelyreth/incipit/internal/editor/profile"
-	"github.com/caelyreth/incipit/internal/editor/syntax"
 )
 
-// A picture is let go only at launch, before any page is open: then no
-// history, tray, clipboard of this session or unsaved page can name it,
-// and the saved pages are all there is. While the app runs no picture
-// goes, so undoing a figure's deletion, pasting it again or putting back
-// a sheet always finds its picture.
-//
-// What names a picture is counted afresh from the pages' rows each time,
-// never kept beside them, so the counts cannot drift from the pages: one
-// use per figure showing it, in every page the notebook keeps, sheets in
-// the trash included. A picture goes once nothing names it, nor any
-// backup kept (a backup restored finds every picture it shows), and once
-// it is older than mediaGrace, which covers a figure a past session left
-// on the clipboard. Its row goes first, then its file, so a crash between
-// leaves only a file without a row, which the same sweep removes.
-//
-// A sweep that cannot read a page or a backup removes no picture: what
-// it cannot read may name any of them.
-
-// mediaGrace is how long a picture is kept after it was added, used or
-// not.
+// mediaGrace is how long a picture is kept after it was added, used or not.
 const mediaGrace = 7 * 24 * time.Hour
 
 // errUnreadable reports a page whose content a sweep cannot read.
 var errUnreadable = errors.New("storage: a page's content cannot be read for its pictures")
 
-// mediaUses counts, by media, the figures a notebook's pages show it in.
-func mediaUses(ctx context.Context, db *sql.DB) (map[string]int, error) {
+// mediaUses counts, by hash, every figure referencing a managed picture across
+// all plain .in/.md files (including .trash/) using the synced summaries cache.
+func (s *Store) mediaUses(ctx context.Context) (map[string]int, error) {
+	if _, err := s.syncIndex(ctx); err != nil {
+		return nil, err
+	}
 	var foreign int
-	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM pages WHERE format NOT IN (0, ?)`,
-		pageContentFormat).Scan(&foreign); err != nil {
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT count(*) FROM files WHERE format NOT IN (?, ?)`,
+		int(FormatIn), int(FormatMarkdown)).Scan(&foreign); err != nil {
 		return nil, err
 	}
 	if foreign > 0 {
 		return nil, fmt.Errorf("%w: %d pages in another format", errUnreadable, foreign)
 	}
-	rows, err := db.QueryContext(ctx, `SELECT text FROM nodes WHERE id = 0 AND text != ''`)
+	rows, err := s.db.QueryContext(ctx, `SELECT media_refs FROM summaries`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	uses := map[string]int{}
-	var walk func(n *doc.Node)
-	walk = func(n *doc.Node) {
-		if n.Kind() == profile.Figure {
-			if media, ok := n.Attrs().Get(profile.FieldMedia); ok && media.Text() != "" {
-				uses[media.Text()]++
-			}
-		}
-		for _, sl := range n.Slots() {
-			if sl.IsInline() {
-				continue
-			}
-			for _, child := range sl.Children() {
-				walk(child)
-			}
-		}
-	}
 	for rows.Next() {
-		var raw string
-		if err := rows.Scan(&raw); err != nil {
+		var encoded string
+		if err := rows.Scan(&encoded); err != nil {
 			return nil, err
 		}
-		snap, err := syntax.ParseIn([]byte(raw))
-		if err != nil {
-			return nil, fmt.Errorf("%w: %v", errUnreadable, err)
+		if encoded == "" || encoded == "[]" {
+			continue
 		}
-		walk(snap.Root())
+		var refs []string
+		if err := json.Unmarshal([]byte(encoded), &refs); err != nil {
+			return nil, err
+		}
+		for _, hash := range refs {
+			if hash != "" {
+				uses[hash]++
+			}
+		}
 	}
 	return uses, rows.Err()
 }
 
-// sweepMedia lets go of the pictures nothing names any more, then of the
-// files no picture's row names.
+// sweepMedia lets go of pictures nothing names any more, then removes stray
+// files in Media/ with no media_meta row.
 func (s *Store) sweepMedia(ctx context.Context, now time.Time) error {
 	if err := s.dropUnusedMedia(ctx, now); err != nil {
 		return err
@@ -95,10 +71,8 @@ func (s *Store) sweepMedia(ctx context.Context, now time.Time) error {
 	return s.sweepMediaFiles()
 }
 
-// dropUnusedMedia removes the rows of the pictures no page and no backup
-// names, older than mediaGrace.
 func (s *Store) dropUnusedMedia(ctx context.Context, now time.Time) error {
-	uses, err := mediaUses(ctx, s.db)
+	uses, err := s.mediaUses(ctx)
 	if err != nil {
 		return err
 	}
@@ -116,7 +90,7 @@ func (s *Store) dropUnusedMedia(ctx context.Context, now time.Time) error {
 		return err
 	}
 	for _, backup := range backups {
-		if err := keepUsedIn(ctx, backup.path, unused); err != nil {
+		if err := keepUsedInArchive(backup.path, unused); err != nil {
 			return err
 		}
 		if len(unused) == 0 {
@@ -129,7 +103,7 @@ func (s *Store) dropUnusedMedia(ctx context.Context, now time.Time) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 	for hash := range unused {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM media WHERE hash = ?`, hash); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM media_meta WHERE hash = ?`, hash); err != nil {
 			return err
 		}
 	}
@@ -142,33 +116,52 @@ func (s *Store) dropUnusedMedia(ctx context.Context, now time.Time) error {
 	return nil
 }
 
-// keepUsedIn takes out of unused the pictures a backup's pages name.
-func keepUsedIn(ctx context.Context, path string, unused map[string]bool) error {
-	db, err := sql.Open("sqlite", sqliteFileDSN(path, "_pragma=query_only(1)"))
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	// A backup from before pages were kept as rows shows no figure.
-	var rowed int
-	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name = 'nodes'`).Scan(&rowed); err != nil {
-		return err
-	}
-	if rowed == 0 {
-		return nil
-	}
-	uses, err := mediaUses(ctx, db)
+// keepUsedInArchive removes from unused any media hash referenced by a plain
+// document inside a .tar.gz notebook backup.
+func keepUsedInArchive(path string, unused map[string]bool) error {
+	f, err := os.Open(path)
 	if err != nil {
 		return fmt.Errorf("storage: backup %s: %w", filepath.Base(path), err)
 	}
-	for hash := range uses {
-		delete(unused, hash)
+	defer f.Close()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		return fmt.Errorf("storage: backup %s: %w", filepath.Base(path), err)
 	}
-	return nil
+	defer gz.Close()
+	tr := tar.NewReader(gz)
+	for {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("storage: backup %s: %w", filepath.Base(path), err)
+		}
+		if hdr.Typeflag != tar.TypeReg {
+			continue
+		}
+		format, ok := DetectFormat(hdr.Name)
+		if !ok {
+			continue
+		}
+		raw, err := io.ReadAll(tr)
+		if err != nil {
+			return fmt.Errorf("storage: backup %s: %w", filepath.Base(path), err)
+		}
+		snap, err := parsePlainBytes(raw, format, 0)
+		if err != nil {
+			return fmt.Errorf("storage: backup %s: %w", filepath.Base(path), err)
+		}
+		for _, hash := range collectMediaRefs(snap.Root()) {
+			delete(unused, hash)
+		}
+		if len(unused) == 0 {
+			return nil
+		}
+	}
 }
 
-// sweepMediaFiles removes the files the notebook has no row for: a
-// picture let go, a crash between a file and its row, or a partial file.
 func (s *Store) sweepMediaFiles() error {
 	folders, err := os.ReadDir(filepath.Join(s.root, mediaDir))
 	if errors.Is(err, os.ErrNotExist) {

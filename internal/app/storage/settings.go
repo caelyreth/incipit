@@ -1,28 +1,39 @@
 package storage
 
 import (
-	"context"
-	"database/sql"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
 )
 
-// settingsKey is the layout table's key for the app's settings record. It
-// sits beside the workspace layout instead of in a schema of its own: the
-// notebook already has a durable key-value row for a small record, and a
-// notebook without it simply starts from defaults.
-const settingsKey = "settings"
+const settingsFileName = "settings.json"
 
-// LoadSettings returns the settings record, or nil for a notebook that
-// has never saved one.
+// SettingsPath returns <root>/.incipit/settings.json.
+func SettingsPath(root string) string {
+	return filepath.Join(root, workspaceMetaDir, settingsFileName)
+}
+
+// LoadSettings returns the portable settings record from
+// <root>/.incipit/settings.json, or nil for a notebook that has never saved one.
 func (s *Store) LoadSettings() ([]byte, error) {
-	var encoded string
-	err := s.db.QueryRowContext(context.Background(),
-		`SELECT value FROM layout WHERE key = ?`, settingsKey).Scan(&encoded)
-	switch err {
-	case nil:
-		return []byte(encoded), nil
-	case sql.ErrNoRows:
+	data, err := os.ReadFile(SettingsPath(s.root))
+	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
-	default:
+	}
+	if err != nil {
 		return nil, err
 	}
+	return data, nil
+}
+
+func (s *Store) saveSettings(data []byte) error {
+	target := SettingsPath(s.root)
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		return err
+	}
+	return writePreparedFile(target, func(w io.Writer) error {
+		_, err := w.Write(data)
+		return err
+	}, nil)
 }

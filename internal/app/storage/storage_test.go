@@ -140,8 +140,8 @@ func TestACrashKeepsWhatWasWritten(t *testing.T) {
 	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
 		t.Fatalf("crashing process: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(root, databaseName+"-wal")); err != nil {
-		t.Fatalf("the crash left no log to replay: %v", err)
+	if _, err := os.Stat(cacheDBPath(root) + "-wal"); err != nil {
+		t.Fatalf("the crash left no cache WAL: %v", err)
 	}
 	store := openStore(t, root)
 	defer store.Close()
@@ -170,11 +170,8 @@ func TestADamagedNotebookIsReplacedByItsBackup(t *testing.T) {
 		t.Fatalf("no backup on close: %v", err)
 	}
 
-	garbage := make([]byte, 8192)
-	for index := range garbage {
-		garbage[index] = byte(index * 31)
-	}
-	if err := os.WriteFile(filepath.Join(root, databaseName), garbage, 0o644); err != nil {
+	garbage := []byte("not valid toml ===\n")
+	if err := os.WriteFile(WorkspaceMetaPath(root), garbage, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	store = openStore(t, root)
@@ -182,8 +179,8 @@ func TestADamagedNotebookIsReplacedByItsBackup(t *testing.T) {
 	if !store.Recovery.Repaired() || store.Recovery.Restored == "" {
 		t.Fatalf("recovery %+v", store.Recovery)
 	}
-	if moved, err := os.ReadFile(filepath.Join(store.Recovery.Damaged, databaseName)); err != nil || len(moved) != len(garbage) {
-		t.Fatalf("the damaged notebook was not kept: %v", err)
+	if moved, err := os.ReadFile(filepath.Join(store.Recovery.Damaged, workspaceMetaDir, workspaceMetaFile)); err != nil || len(moved) != len(garbage) {
+		t.Fatalf("the damaged notebook metadata was not kept: %v", err)
 	}
 	notebook, err := store.Load()
 	if err != nil {
@@ -194,10 +191,20 @@ func TestADamagedNotebookIsReplacedByItsBackup(t *testing.T) {
 	}
 }
 
-func TestAnotherApplicationsDatabaseIsLeftAlone(t *testing.T) {
+func TestCorruptCacheSQLiteRebuildsCleanly(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	db, err := sql.Open("sqlite", filepath.Join(root, databaseName))
+	store := openStore(t, root)
+	saver := store.Autosave()
+	saver.Page(1, Summary{Title: "plain file survives"})
+	if err := saver.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store.Close()
+
+	// Replace .nosync/cache.sqlite with a foreign SQLite database; Open must
+	// discard and rebuild the cache cleanly from plain files on disk.
+	db, err := sql.Open("sqlite", cacheDBPath(root))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,8 +212,17 @@ func TestAnotherApplicationsDatabaseIsLeftAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	db.Close()
-	if _, err := Open(root); !errors.Is(err, ErrForeign) {
-		t.Fatalf("open: %v", err)
+	if err := os.WriteFile(cacheDBPath(root), []byte("not a sqlite db"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	store = openStore(t, root)
+	defer store.Close()
+	nb, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(nb.Pages) != 1 || nb.Pages[0].Title != "plain file survives" {
+		t.Fatalf("rebuilt pages = %+v", nb.Pages)
 	}
 }
 
@@ -252,7 +268,7 @@ func TestChangesAreWrittenWithoutBeingAsked(t *testing.T) {
 	for time.Now().Before(deadline) {
 		saver.Page(1, Summary{Title: "typed"})
 		var rows int
-		if err := store.db.QueryRow(`SELECT count(*) FROM pages`).Scan(&rows); err != nil {
+		if err := store.db.QueryRow(`SELECT count(*) FROM files`).Scan(&rows); err != nil {
 			t.Fatal(err)
 		}
 		if rows == 1 {
@@ -270,11 +286,13 @@ func TestTheNotebookFolderIsMarkedLocal(t *testing.T) {
 	}
 	root := t.TempDir()
 	openStore(t, root).Close()
-	if _, err := os.Stat(filepath.Join(root, ".nosync")); err != nil {
-		t.Fatalf("no .nosync marker: %v", err)
+	noSyncDir := filepath.Join(root, ".nosync")
+	info, err := os.Stat(noSyncDir)
+	if err != nil || !info.IsDir() {
+		t.Fatalf("no .nosync cache dir: %v", err)
 	}
-	if output, err := exec.Command("xattr", "-p", "com.apple.fileprovider.ignore#P", root).CombinedOutput(); err != nil {
-		t.Fatalf("the folder is not ignored by the File Provider: %v %s", err, output)
+	if output, err := exec.Command("xattr", "-p", "com.apple.fileprovider.ignore#P", noSyncDir).CombinedOutput(); err != nil {
+		t.Fatalf("the .nosync folder is not ignored by the File Provider: %v %s", err, output)
 	}
 }
 
