@@ -24,6 +24,42 @@ type ItemMarker struct {
 	Data Marker
 }
 
+// Marker is the semantic metadata of a block's structure before its text: a
+// heading's level, an item's list style, ordinal and task state, or a code
+// block's info string. Concrete spelling belongs to internal/editor/syntax.
+type Marker struct {
+	Kind    doc.Kind
+	Level   int
+	Style   ListStyle
+	Ordinal int
+	Task    Task
+	// Info is a code block's info string, its language first.
+	Info string
+}
+
+// MarkerOf returns the semantic Marker of block n when its structure has one.
+func MarkerOf(r doc.Reader, n *doc.Node) (Marker, bool) {
+	switch n.Kind() {
+	case Heading:
+		return Marker{Kind: Heading, Level: HeadingLevel(n)}, true
+	case Code:
+		return Marker{Kind: Code, Info: CodeInfo(n)}, true
+	case Item:
+		m := Marker{Kind: Item, Task: TaskOf(n)}
+		list, slot, index, ok := vocab.Index(r, n.ID())
+		if !ok {
+			return Marker{}, false
+		}
+		ln, _ := r.Node(list)
+		if ln.Slot(slot).IsInline() {
+			return Marker{}, false
+		}
+		m.Style, m.Ordinal = ListStyleOf(ln), ListStart(ln)+index
+		return m, true
+	}
+	return Marker{}, false
+}
+
 // ContainerOf extracts the profile's Container from an opaque vocab.Container.
 func ContainerOf(c vocab.Container) Container {
 	v, _ := c.(Container)

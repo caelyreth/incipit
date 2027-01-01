@@ -161,7 +161,7 @@ func nodeRole(r doc.Reader, n *doc.Node, role vocab.RoleID, rolesOf func(doc.Kin
 		}
 	case vocab.RoleCloser.ID:
 		if n.Kind() == Formula {
-			return spelled(FormulaSpelling), true
+			return spelled("$"), true
 		}
 	case vocab.RoleLeavable.ID:
 		if r.Schema().IsObject(n.Kind()) && n.Kind() != OpaqueInline {
@@ -229,7 +229,7 @@ func (i itemLevel) Step(dir vocab.Direction) vocab.Edit {
 }
 
 // spelled is a scope its spelling closes, as "$" closes a formula.
-type spelled Spelling
+type spelled vocab.Spelling
 
 func (s spelled) Closes(text string) bool { return text == string(s) }
 

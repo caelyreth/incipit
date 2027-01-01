@@ -7,6 +7,7 @@ import (
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/policy"
 	"github.com/caelyreth/incipit/internal/editor/profile"
+	"github.com/caelyreth/incipit/internal/editor/syntax"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 )
 
@@ -55,7 +56,6 @@ type fenceKind uint8
 const (
 	fenceCode fenceKind = iota + 1
 	fenceDivider
-	fenceMath
 	fenceTable
 )
 
@@ -257,7 +257,7 @@ func bindSyntax[T any](policy.At[T]) vocab.Syntax { return struct{}{} }
 
 // blockConfig is which block prefixes the analyzer recognises.
 type blockConfig struct {
-	Headings, Lists, Quotes, Code, Math, Rules, Tables bool
+	Headings, Lists, Quotes, Code, Rules, Tables bool
 }
 
 // analyzeBlocks finds a paragraph's block marker and fence.
@@ -272,16 +272,16 @@ func analyzeBlocks(cfg blockConfig, mk *policy.FactKind[marker], fk *policy.Fact
 				return
 			}
 			switch {
-			case strings.HasPrefix(t, string(profile.TaskOpenSpelling)):
-				e.Fact(mk.Span(0, len(profile.TaskOpenSpelling), marker{Kind: markTaskOpen, Task: profile.TaskOpen}))
-			case strings.HasPrefix(t, string(profile.TaskDoneSpelling)),
-				strings.HasPrefix(t, string(profile.TaskDoneAltSpelling)):
-				e.Fact(mk.Span(0, len(profile.TaskDoneSpelling), marker{Kind: markTaskDone, Task: profile.TaskDone}))
+			case strings.HasPrefix(t, string(syntax.TaskOpenSpelling)):
+				e.Fact(mk.Span(0, len(syntax.TaskOpenSpelling), marker{Kind: markTaskOpen, Task: profile.TaskOpen}))
+			case strings.HasPrefix(t, string(syntax.TaskDoneSpelling)),
+				strings.HasPrefix(t, string(syntax.TaskDoneAltSpelling)):
+				e.Fact(mk.Span(0, len(syntax.TaskDoneSpelling), marker{Kind: markTaskDone, Task: profile.TaskDone}))
 			}
 			return
 		}
-		headingChar := profile.HeadingMarker[0]
-		quoteChar := profile.QuoteSpelling[0]
+		headingChar := syntax.HeadingMarker[0]
+		quoteChar := syntax.QuoteSpelling[0]
 		switch {
 		case cfg.Headings && t[0] == headingChar:
 			n := 0
@@ -297,26 +297,24 @@ func analyzeBlocks(cfg blockConfig, mk *policy.FactKind[marker], fk *policy.Fact
 			}
 		case cfg.Quotes && t[0] == quoteChar:
 			e.Fact(mk.Span(0, 1, marker{Kind: markQuote}))
-		case cfg.Lists && (t[0] == profile.BulletSpellings[0][0] || t[0] == profile.BulletSpellings[1][0] || t[0] == profile.BulletSpellings[2][0]):
+		case cfg.Lists && (t[0] == syntax.BulletSpellings[0][0] || t[0] == syntax.BulletSpellings[1][0] || t[0] == syntax.BulletSpellings[2][0]):
 			e.Fact(mk.Span(0, 1, marker{Kind: markBullet, Char: t[0]}))
 		case cfg.Lists && t[0] >= '0' && t[0] <= '9':
 			n := 0
 			for n < len(t) && n < 9 && t[n] >= '0' && t[n] <= '9' {
 				n++
 			}
-			if n < len(t) && (t[n] == profile.OrderedDelimiters[0] || t[n] == profile.OrderedDelimiters[1]) {
-				start, _ := profile.ParseOrdered(t[:n] + ".")
+			if n < len(t) && (t[n] == syntax.OrderedDelimiters[0] || t[n] == syntax.OrderedDelimiters[1]) {
+				start, _ := syntax.ParseOrdered(t[:n] + ".")
 				e.Fact(mk.Span(0, n+1, marker{Kind: markOrdered, Level: start, Char: t[n]}))
 			}
 		}
 		switch {
-		case cfg.Code && strings.HasPrefix(t, string(profile.FenceSpelling)) && !strings.Contains(t[3:], "`"):
+		case cfg.Code && strings.HasPrefix(t, string(syntax.FenceSpelling)) && !strings.Contains(t[3:], "`"):
 			e.Fact(fk.Span(0, len(t), fence{Kind: fenceCode, Info: strings.TrimSpace(t[3:])}))
-		case cfg.Math && t == string(profile.MathSpelling):
-			e.Fact(fk.Span(0, len(t), fence{Kind: fenceMath}))
 		case cfg.Rules && len(t) >= 3 && ruleLineOf(t):
 			e.Fact(fk.Span(0, len(t), fence{Kind: fenceDivider}))
-		case cfg.Tables && profile.TableRow(t) != nil:
+		case cfg.Tables && syntax.TableRow(t) != nil:
 			e.Fact(fk.Span(0, len(t), fence{Kind: fenceTable, Info: t}))
 		}
 		if cfg.Rules && len(t) >= 2 && ruleLineOf(t) {
@@ -327,5 +325,5 @@ func analyzeBlocks(cfg blockConfig, mk *policy.FactKind[marker], fk *policy.Fact
 
 // ruleLineOf reports a line of one rule character.
 func ruleLineOf(t string) bool {
-	return strings.Count(t, t[:1]) == len(t) && strings.ContainsRune(profile.RuleChars, rune(t[0]))
+	return strings.Count(t, t[:1]) == len(t) && strings.ContainsRune(syntax.RuleChars, rune(t[0]))
 }

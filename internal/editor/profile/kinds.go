@@ -598,3 +598,26 @@ func EmptyPage(root doc.ID, seed uint64, marks *doc.Interner) (*doc.Snapshot, er
 func NewParagraph(items ...doc.Item) *doc.Node {
 	return doc.NewNode(Paragraph, doc.Attrs{}, doc.InlineSlot(items...))
 }
+
+// CodeInfo is a code block's info string.
+func CodeInfo(n *doc.Node) string {
+	return Schema().Attr(n, FieldInfo).Text()
+}
+
+// CodeLanguage is the language a code block's info string names: its
+// first word, lower-cased.
+func CodeLanguage(info string) string {
+	lang, _, _ := strings.Cut(strings.TrimSpace(info), " ")
+	return strings.ToLower(lang)
+}
+
+// ValidInfo reports text a code block's info string may take: one line,
+// and no backtick, which would end its fence.
+func ValidInfo(text string) bool {
+	for _, r := range text {
+		if r == '`' || r < ' ' || r == 0x7f {
+			return false
+		}
+	}
+	return true
+}

@@ -111,3 +111,14 @@ func TestTheClosingFenceFollowsTheLastLine(t *testing.T) {
 		t.Fatalf("last item %+v, want the closing fence after b", last)
 	}
 }
+
+func TestCodeFenceDynamicallySizesWhenBodyContainsBackticks(t *testing.T) {
+	t.Parallel()
+	p := open(t)
+	p.typeText("```md")
+	p.do(vocab.Break{})
+	p.typeText("```")
+	if got, want := p.ghosts(), []string{"````md\n", "\n````"}; !slices.Equal(got, want) {
+		t.Fatalf("ghosts %q, want %q", got, want)
+	}
+}

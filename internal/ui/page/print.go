@@ -276,7 +276,7 @@ func (el *Element) paintMarker(p components.VectorPainter, u *unitLayout, ux, uy
 	label := "•"
 	switch {
 	case marker.Style == profile.Ordered:
-		label = strings.TrimSpace(string(marker.Spelling()))
+		label = strconv.Itoa(marker.Ordinal) + "."
 	case ctx.Depth%2 == 0:
 		label = "–"
 	}

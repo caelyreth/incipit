@@ -124,6 +124,16 @@ func TestGlobalDialectAppliesToNewlyCreatedFormulasAndBlocks(t *testing.T) {
 	if m == nil || profile.MathDialectOf(m) != profile.DialectTypst {
 		t.Fatalf("configured math block dialect = %v, want Typst", m)
 	}
+
+	// Enter after "$$" is unified under formulas and honors DialectTypst too.
+	typstBreak := newHarness(t, policy.Values{"formulas.dialect": DialectTypst})
+	typstBreak.typeText("$$")
+	typstBreak.do(vocab.Input{Intent: vocab.Break{}})
+	typstBreak.typeText("y")
+	m = findNode(typstBreak.e.Snapshot(), profile.Math)
+	if m == nil || profile.MathDialectOf(m) != profile.DialectTypst {
+		t.Fatalf("math block created via Break has dialect = %v, want Typst", m)
+	}
 }
 
 func TestToggleAndSetMathDialectPreserveCaretAndSiblingDialects(t *testing.T) {

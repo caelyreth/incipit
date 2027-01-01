@@ -6,10 +6,11 @@ import (
 	"unicode/utf8"
 
 	"github.com/caelyreth/incipit/internal/editor/doc"
+	"github.com/caelyreth/incipit/internal/editor/vocab"
 )
 
 // TagSpelling opens a tag written in text.
-const TagSpelling Spelling = "#"
+const TagSpelling vocab.Spelling = "#"
 
 // Tag is a tag written in text: its extent, its "#" included, and its
 // name, the text after the "#".

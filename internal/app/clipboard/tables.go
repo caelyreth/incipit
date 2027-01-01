@@ -5,6 +5,7 @@ import (
 
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/profile"
+	"github.com/caelyreth/incipit/internal/editor/syntax"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 )
 
@@ -17,14 +18,14 @@ func TableText(text string) (vocab.Slice, bool) {
 	var rows [][]string
 	var aligns []profile.Align
 	switch {
-	case len(lines) >= 2 && profile.TableRow(lines[0]) != nil:
+	case len(lines) >= 2 && syntax.TableRow(lines[0]) != nil:
 		var ok bool
-		if aligns, ok = profile.TableAligns(lines[1]); !ok {
+		if aligns, ok = syntax.TableAligns(lines[1]); !ok {
 			return vocab.Slice{}, false
 		}
-		rows = append(rows, profile.TableRow(lines[0]))
+		rows = append(rows, syntax.TableRow(lines[0]))
 		for _, l := range lines[2:] {
-			row := profile.TableRow(l)
+			row := syntax.TableRow(l)
 			if row == nil {
 				return vocab.Slice{}, false
 			}

@@ -42,7 +42,7 @@ func TestEditorPageTurnsAPolicyOff(t *testing.T) {
 	if product.Policy["markdown.enabled"] != false {
 		t.Fatalf("policy values %v", product.Policy)
 	}
-	if !tester.HasText("Turn on to adjust 10 options.") {
+	if !tester.HasText("Turn on to adjust 9 options.") {
 		t.Fatalf("texts %#v", tester.Texts())
 	}
 }

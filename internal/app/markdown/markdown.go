@@ -79,10 +79,10 @@ func (w writer) formatNode(n *doc.Node, openStart int) string {
 			return text
 		}
 		level := min(max(profile.HeadingLevel(n), 1), 6)
-		return strings.Repeat(string(profile.HeadingMarker), level) + " " + text
+		return strings.Repeat("#", level) + " " + text
 	case profile.Quote:
 		inner := w.joinBlocks(n.Slot(0).Children(), childOpen, "\n\n")
-		return prefixLines(inner, string(profile.QuoteSpelling)+" ", string(profile.QuoteSpelling))
+		return prefixLines(inner, "> ", ">")
 	case profile.List:
 		return w.formatList(n, openStart)
 	case profile.Code:
@@ -104,7 +104,7 @@ func (w writer) formatNode(n *doc.Node, openStart int) string {
 	case profile.Math:
 		body := n.Text()
 		var b strings.Builder
-		b.WriteString(string(profile.MathSpelling))
+		b.WriteString("$$")
 		b.WriteByte('\n')
 		if body != "" {
 			b.WriteString(body)
@@ -112,10 +112,10 @@ func (w writer) formatNode(n *doc.Node, openStart int) string {
 				b.WriteByte('\n')
 			}
 		}
-		b.WriteString(string(profile.MathSpelling))
+		b.WriteString("$$")
 		return b.String()
 	case profile.Divider:
-		return string(profile.DividerSpelling)
+		return "---"
 	case profile.Figure:
 		shape := profile.ShapeOf(n)
 		caption := altReplacer.Replace(formatInlineSlot(n.Slot(0)))
@@ -165,16 +165,16 @@ func (w writer) formatList(n *doc.Node, openStart int) string {
 }
 
 func (w writer) formatItem(item *doc.Node, style profile.ListStyle, ordinal, openStart int) string {
-	marker := string(profile.BulletSpellings[0]) + " "
+	marker := "- "
 	if style == profile.Ordered {
 		marker = strconv.Itoa(ordinal) + ". "
 	}
 	indent := strings.Repeat(" ", len(marker))
 	switch profile.TaskOf(item) {
 	case profile.TaskOpen:
-		marker += string(profile.TaskOpenSpelling) + " "
+		marker += "[ ] "
 	case profile.TaskDone:
-		marker += string(profile.TaskDoneSpelling) + " "
+		marker += "[x] "
 	}
 	var b strings.Builder
 	b.WriteString(marker)
@@ -281,11 +281,11 @@ var (
 func markOpenClose(k doc.MarkKind) string {
 	switch k {
 	case profile.Strong:
-		return string(profile.StrongSpellings[0])
+		return "**"
 	case profile.Emphasis:
-		return string(profile.EmphasisSpellings[0])
+		return "*"
 	case profile.Strike:
-		return string(profile.StrikeMarkdownSpelling)
+		return "~~"
 	default:
 		return ""
 	}
@@ -356,9 +356,9 @@ func formatInlineLine(b *strings.Builder, items []doc.Item) {
 		if p.node != nil {
 			closeTo(0)
 			if p.node.Kind() == profile.Formula {
-				b.WriteString(string(profile.FormulaSpelling))
+				b.WriteByte('$')
 				b.WriteString(p.node.Text())
-				b.WriteString(string(profile.FormulaSpelling))
+				b.WriteByte('$')
 			} else {
 				b.WriteString(p.node.Text())
 			}

@@ -51,12 +51,12 @@ type mathBlockParser struct{}
 
 var defaultMathBlockParser = &mathBlockParser{}
 
-func (b *mathBlockParser) Trigger() []byte { return []byte{profile.MathSpelling[0]} }
+func (b *mathBlockParser) Trigger() []byte { return []byte{'$'} }
 
 func (b *mathBlockParser) Open(parent ast.Node, reader text.Reader, pc parser.Context) (ast.Node, parser.State) {
 	line, _ := reader.PeekLine()
 	pos := pc.BlockOffset()
-	dollar := profile.MathSpelling[0]
+	const dollar = '$'
 	if pos < 0 || pos >= len(line) || line[pos] != dollar {
 		return nil, parser.NoChildren
 	}
@@ -64,7 +64,7 @@ func (b *mathBlockParser) Open(parent ast.Node, reader text.Reader, pc parser.Co
 	for i := pos; i < len(line) && line[i] == dollar; i++ {
 		fenceLen++
 	}
-	if fenceLen < len(profile.MathSpelling) {
+	if fenceLen < 2 {
 		return nil, parser.NoChildren
 	}
 	rest := bytes.TrimSpace(line[pos+fenceLen:])
@@ -97,7 +97,7 @@ func (b *mathBlockParser) Continue(node ast.Node, reader text.Reader, pc parser.
 		return parser.Close
 	}
 	line, segment := reader.PeekLine()
-	dollar := profile.MathSpelling[0]
+	const dollar = '$'
 	w, pos := util.IndentWidth(line, reader.LineOffset())
 	if w < 4 {
 		i := pos
@@ -133,11 +133,11 @@ type inlineFormulaParser struct{}
 
 var defaultInlineFormulaParser = &inlineFormulaParser{}
 
-func (s *inlineFormulaParser) Trigger() []byte { return []byte{profile.FormulaSpelling[0]} }
+func (s *inlineFormulaParser) Trigger() []byte { return []byte{'$'} }
 
 func (s *inlineFormulaParser) Parse(parent ast.Node, block text.Reader, pc parser.Context) ast.Node {
 	line, _ := block.PeekLine()
-	dollar := profile.FormulaSpelling[0]
+	const dollar = '$'
 	if block.PrecendingCharacter() == '\\' || len(line) < 2 || line[0] != dollar || line[1] == dollar {
 		return nil
 	}

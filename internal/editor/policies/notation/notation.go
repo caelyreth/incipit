@@ -34,6 +34,7 @@ import (
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/policy"
 	"github.com/caelyreth/incipit/internal/editor/profile"
+	"github.com/caelyreth/incipit/internal/editor/syntax"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 )
 
@@ -97,9 +98,14 @@ var Policy = policy.Define(ID, func(p *policy.P) {
 	p.Paint(vocab.NewGroup("pair.match", 0), k.spans.Inside())
 	// A code block's text is literal: notation spells only its fences,
 	// drawn whatever the reveal mode, as every block's marker is.
-	p.Analyze(policy.Lines, analyze(sp, k), k.all(), policy.Config(sp),
+	p.Analyze(policy.Lines, analyzeMarks(sp, k), []policy.FactID{k.signs.Kind(), k.spans.Kind()}, policy.Config(sp),
 		policy.Where(func(u *policy.Unit) bool {
-			return (!u.Spec.Literal && u.Spec.Marks != nil) || u.Owner.Kind() == profile.Code
+			return !u.Spec.Literal && u.Spec.Marks != nil
+		}))
+	p.Analyze(policy.Slots, analyzeMarkersAndFences(sp, k), []policy.FactID{k.markers.Kind(), k.fences.Kind()}, policy.Config(sp),
+		policy.Where(func(u *policy.Unit) bool {
+			k := u.Owner.Kind()
+			return k == profile.Heading || k == profile.Item || k == profile.Code
 		}))
 
 	// Backspace or Delete inside a sign or a marker, between its glyphs,
@@ -117,11 +123,16 @@ var Policy = policy.Define(ID, func(p *policy.P) {
 	// one-delimiter opening sign it spells the mark one level up; among a
 	// sign's glyphs it steps over them a delimiter at a time. At the run's
 	// end the span is a Closer, which navigation steps over.
-	for _, m := range profile.SpelledMarks {
+	ns := syntax.DefaultNotation(syntax.NotationOptions{
+		Underscores: sp.Underscores,
+		Hidden:      sp.Hidden,
+		BulletDot:   sp.BulletDot,
+	})
+	for _, m := range ns.SpelledMarks() {
 		span, sign := k.spans.Key(m), k.signs.Key(m)
-		for _, c := range delimiters(m) {
-			typed, name := policy.Typed(c), string(profile.MarkSpellings(m)[0])+c
-			if _, ok := profile.MarkStep(m, vocab.Forward); ok {
+		for _, c := range delimiters(ns, m) {
+			typed, name := policy.Typed(c), string(ns.MarkSpellings(m)[0])+c
+			if _, ok := ns.MarkStep(m, vocab.Forward); ok {
 				policy.On(p, "step-up"+name, typed, span.AtStart(), stepUp)
 				policy.On(p, "step-up-after"+name, typed, span.Behind(), stepUpAfter)
 				policy.On(p, "step-up-before"+name, typed, span.Ahead(), stepUpBefore).
@@ -212,10 +223,14 @@ type kinds struct {
 	fences *policy.FactKind[closingFence]
 }
 
+// defaultSpec is the shared Markdown NotationSpec used by rules that step or
+// match mark delimiters regardless of display preference.
+var defaultSpec = syntax.DefaultNotation(syntax.NotationOptions{})
+
 // delimiters are the characters a mark kind's spellings are written in.
-func delimiters(m doc.MarkKind) []string {
+func delimiters(ns vocab.NotationSpec, m doc.MarkKind) []string {
 	var out []string
-	for _, sp := range profile.MarkSpellings(m) {
+	for _, sp := range ns.MarkSpellings(m) {
 		if c := string(sp[:1]); !slices.Contains(out, c) {
 			out = append(out, c)
 		}
@@ -223,23 +238,30 @@ func delimiters(m doc.MarkKind) []string {
 	return out
 }
 
-func (k kinds) all() []policy.FactID {
-	return []policy.FactID{k.signs.Kind(), k.spans.Kind(), k.markers.Kind(), k.fences.Kind()}
-}
-
-// analyzeFences spells a code block's fences, each on a line of its own:
-// its marker, the opening fence with its info string, before its first
-// line, and the closing fence after its last.
-func analyzeFences(k kinds) func(u *policy.Unit, e *policy.Emit) {
+// analyzeMarkersAndFences runs at slot granularity so a code block's opening
+// and closing fences always size together dynamically from the full block body
+// (matching Emit 1:1 without stale cross-line cache entries), and block markers
+// for headings and items emit cleanly at offset 0.
+func analyzeMarkersAndFences(sp spelling, k kinds) func(u *policy.Unit, e *policy.Emit) {
 	ghost := []vocab.Group{profile.GroupGhost}
 	return func(u *policy.Unit, e *policy.Emit) {
-		if m, ok := u.Context.(profile.Marker); ok && u.From == 0 && m.Kind == profile.Code {
-			k.markers.Glyph(e, 0, policy.Glyph{Spelling: m.Spelling(), Attach: policy.AttachBefore, Groups: ghost, Block: true},
-				markerGhost{Marker: m})
+		if u.Owner.Kind() == profile.Code {
+			body := u.Text()
+			if m, ok := u.Context.(profile.Marker); ok && m.Kind == profile.Code {
+				open, _, prefixLen := syntax.CodeFence(body, m.Info, '`', 3)
+				k.markers.Glyph(e, 0, policy.Glyph{Spelling: open, Attach: policy.AttachBefore, Groups: ghost, Block: true},
+					markerGhost{Marker: m, FenceLen: prefixLen})
+			}
+			_, closeFence, _ := syntax.CodeFence(body, "", '`', 3)
+			k.fences.Glyph(e, u.To, policy.Glyph{Spelling: closeFence, Attach: policy.AttachAfter, Groups: ghost}, closingFence{})
+			return
 		}
-		// The last line is the one no line break ends.
-		if u.To == u.Content.Len() && (u.To == u.From || u.Content.FlatRange(u.To-1, u.To) != "\n") {
-			k.fences.Glyph(e, u.To, policy.Glyph{Spelling: profile.ClosingFence, Attach: policy.AttachAfter, Groups: ghost}, closingFence{})
+		if m, ok := u.Context.(profile.Marker); ok {
+			// A marker attaches to its block's start, before the text:
+			// a stop before its first glyph and after each, then its
+			// separator, then the text's own stop.
+			k.markers.Glyph(e, 0, policy.Glyph{Spelling: sp.markerSpelling(m, u.Enclosing), Attach: policy.AttachBefore,
+				Groups: ghost, Block: true}, markerGhost{Marker: m})
 		}
 	}
 }
@@ -277,41 +299,42 @@ func (s spelling) markerSpelling(m profile.Marker, enclosing []doc.Kind) vocab.S
 			return "▪ "
 		}
 	}
-	return m.Spelling()
+	return syntax.MarkerSpelling(m)
 }
 
-// of is the spelling of a mark kind, or false for marks notation does not
-// spell.
-func (s spelling) of(k doc.MarkKind) (vocab.Spelling, bool) {
-	sps := profile.MarkSpellings(k)
-	if len(sps) == 0 {
+// of is the spelling of a mark run under ns, or false for marks notation does
+// not spell. Code spans size their backtick delimiter dynamically to match
+// Emit 1:1.
+func (s spelling) of(ns vocab.NotationSpec, m doc.Mark, runText string) (vocab.Spelling, bool) {
+	if m.Kind == profile.CodeMark {
+		return syntax.CodeSpanDelim(runText), true
+	}
+	open, _ := ns.MarkDelims(m)
+	if open == "" {
 		return "", false
 	}
-	if s.Underscores && len(sps) > 1 {
-		return sps[1], true
-	}
-	return sps[0], true
+	return open, true
 }
 
 // depth orders marks that start or end at one offset with equal runs:
 // lower is inner.
-func depth(k doc.MarkKind) int {
-	if i := slices.Index(profile.SpelledMarks, k); i >= 0 {
+func depth(ns vocab.NotationSpec, k doc.MarkKind) int {
+	marks := ns.SpelledMarks()
+	if i := slices.Index(marks, k); i >= 0 {
 		return i
 	}
-	return len(profile.SpelledMarks)
+	return len(marks)
 }
 
-// analyze emits each line's signs and markers, and the spans between
-// signs. A line break is unmarked, so marks spanning lines are spelled on
-// each line they cover.
-func analyze(sp spelling, k kinds) func(u *policy.Unit, e *policy.Emit) {
-	fences := analyzeFences(k)
+// analyzeMarks emits each line's mark signs and the spans between them. A line
+// break is unmarked, so marks spanning lines are spelled on each line they cover.
+func analyzeMarks(sp spelling, k kinds) func(u *policy.Unit, e *policy.Emit) {
+	ns := syntax.DefaultNotation(syntax.NotationOptions{
+		Underscores: sp.Underscores,
+		Hidden:      sp.Hidden,
+		BulletDot:   sp.BulletDot,
+	})
 	return func(u *policy.Unit, e *policy.Emit) {
-		if u.Owner.Kind() == profile.Code {
-			fences(u, e)
-			return
-		}
 		end := u.To
 		if end > u.From && u.Content.FlatRange(end-1, end) == "\n" {
 			end--
@@ -336,9 +359,8 @@ func analyze(sp spelling, k kinds) func(u *policy.Unit, e *policy.Emit) {
 		has := func(i int, m doc.Mark) bool {
 			return i >= 0 && i < len(runs) && slices.ContainsFunc(runs[i].marks, func(x doc.Mark) bool { return sameMark(x, m) })
 		}
-		var marker *profile.Marker
-		if m, ok := u.Context.(profile.Marker); ok && u.From == 0 {
-			marker = &m
+		if len(runs) == 0 {
+			return
 		}
 		// opens are the opening signs put so far, by mark kind and the
 		// offset where their run ends, for the span its closer completes.
@@ -348,12 +370,6 @@ func analyze(sp spelling, k kinds) func(u *policy.Unit, e *policy.Emit) {
 		}
 		opens := map[signKey]policy.GlyphRef{}
 		boundaries := len(runs) + 1
-		if len(runs) == 0 {
-			boundaries = 0
-			if marker != nil {
-				boundaries = 1
-			}
-		}
 		for i := range boundaries {
 			at := u.From
 			switch {
@@ -372,13 +388,13 @@ func analyze(sp spelling, k kinds) func(u *policy.Unit, e *policy.Emit) {
 					if has(i, m) {
 						continue
 					}
-					s, ok := sp.of(m.Kind)
-					if !ok {
-						continue
-					}
 					j := i - 1
 					for has(j-1, m) {
 						j--
+					}
+					s, ok := sp.of(ns, m, u.Content.FlatRange(runs[j].from, at))
+					if !ok {
+						continue
 					}
 					back := at - runs[j].from
 					closing = append(closing, ghostSide{markGhost{Side: sideClose, Mark: m, Spelling: s, Back: back}, back})
@@ -389,13 +405,13 @@ func analyze(sp spelling, k kinds) func(u *policy.Unit, e *policy.Emit) {
 					if has(i-1, m) {
 						continue
 					}
-					s, ok := sp.of(m.Kind)
-					if !ok {
-						continue
-					}
 					j := i
 					for has(j+1, m) {
 						j++
+					}
+					s, ok := sp.of(ns, m, u.Content.FlatRange(at, runs[j].to))
+					if !ok {
+						continue
 					}
 					ahead := runs[j].to - at
 					opening = append(opening, ghostSide{markGhost{Side: sideOpen, Mark: m, Spelling: s, Ahead: ahead}, ahead})
@@ -406,13 +422,13 @@ func analyze(sp spelling, k kinds) func(u *policy.Unit, e *policy.Emit) {
 				if a.reach != b.reach {
 					return a.reach - b.reach
 				}
-				return depth(a.g.Mark.Kind) - depth(b.g.Mark.Kind)
+				return depth(ns, a.g.Mark.Kind) - depth(ns, b.g.Mark.Kind)
 			})
 			slices.SortStableFunc(opening, func(a, b ghostSide) int {
 				if a.reach != b.reach {
 					return b.reach - a.reach
 				}
-				return depth(b.g.Mark.Kind) - depth(a.g.Mark.Kind)
+				return depth(ns, b.g.Mark.Kind) - depth(ns, a.g.Mark.Kind)
 			})
 			// Closing signs attach to the run before them, so they stand
 			// below the boundary, stop 0; opening signs above it.
@@ -434,13 +450,6 @@ func analyze(sp spelling, k kinds) func(u *policy.Unit, e *policy.Emit) {
 			}
 			for _, c := range closing {
 				put(c.g)
-			}
-			if marker != nil && at == 0 {
-				// A marker attaches to its block's start, before the text:
-				// a stop before its first glyph and after each, then its
-				// separator, then the text's own stop.
-				k.markers.Glyph(e, 0, policy.Glyph{Spelling: sp.markerSpelling(*marker, u.Enclosing), Attach: policy.AttachBefore,
-					Groups: []vocab.Group{profile.GroupGhost}, Block: true}, markerGhost{Marker: *marker})
 			}
 			for _, o := range opening {
 				put(o.g)
@@ -470,11 +479,10 @@ func (g markGhost) run(at policy.At[markGhost]) []vocab.Span {
 	return []vocab.Span{{Slot: at.Slot, From: off - g.Back, To: off + g.Ahead}}
 }
 
-// stepRun steps a run's mark one level (profile.MarkLevels): strong is
-// one more delimiter than emphasis, and below one delimiter the mark is
-// gone.
+// stepRun steps a run's mark one level: strong is one more delimiter than
+// emphasis, and below one delimiter the mark is gone.
 func stepRun(m doc.Mark, run []vocab.Span, dir vocab.Direction) vocab.Edit {
-	next, ok := profile.MarkStep(m.Kind, dir)
+	next, ok := defaultSpec.MarkStep(m.Kind, dir)
 	switch {
 	case !ok:
 		return vocab.Sequence()
@@ -522,7 +530,9 @@ func (s markSpan) Remove() vocab.Edit { return vocab.ClearMark(s.run(), s.Mark.K
 
 // Closes: any delimiter of the mark's kind closes it, whichever spelling
 // is drawn.
-func (s markSpan) Closes(text string) bool { return slices.Contains(delimiters(s.Mark.Kind), text) }
+func (s markSpan) Closes(text string) bool {
+	return slices.Contains(delimiters(defaultSpec, s.Mark.Kind), text)
+}
 
 // Exit is past the closing sign, where typing is unmarked; Entry is
 // before it, inside the run.
@@ -533,7 +543,8 @@ func (s markSpan) Entry() doc.Caret { return s.close.From.Caret(s.slot) }
 // the marker, so a cache keyed by the item's attributes cannot leave it
 // stale.
 type markerGhost struct {
-	Marker profile.Marker
+	Marker   profile.Marker
+	FenceLen int
 }
 
 // closingFence is a code block's closing fence, after its text.
@@ -542,8 +553,11 @@ type closingFence struct{}
 // infoStops are where a code block's info string stands in its opening
 // fence: the stop after the fence's backticks and the stop before its
 // line's end, so the caret at stop s is (s - from) graphemes into it.
-func infoStops(f *policy.Fact) (from, to int) {
-	return f.Outer.From.Stop + vocab.GraphemeCount(string(profile.FenceSpelling)), f.Outer.To.Stop - 1
+func infoStops(f *policy.Fact, fenceLen int) (from, to int) {
+	if fenceLen <= 0 {
+		fenceLen = vocab.GraphemeCount(string(syntax.FenceSpelling))
+	}
+	return f.Outer.From.Stop + fenceLen, f.Outer.To.Stop - 1
 }
 
 // infoSelection is the part of the info string the selection covers, as
@@ -552,7 +566,7 @@ func infoStops(f *policy.Fact) (from, to int) {
 // stop as the string grows or shrinks before it. False when the selection
 // reaches past the info string.
 func infoSelection(c *policy.Ctx, at policy.At[markerGhost]) (lo, hi, keep int, ok bool) {
-	from, to := infoStops(at.Fact)
+	from, to := infoStops(at.Fact, at.Data.FenceLen)
 	a, b := c.Selection().Ordered(c.Doc())
 	if a.Pos != b.Pos || a.Stop < from || b.Stop > to {
 		return 0, 0, 0, false
@@ -572,9 +586,9 @@ func setInfo(c *policy.Ctx, block *doc.Node, info string, keep int) policy.Resul
 // is selected in it. Among the fence's backticks a typed backtick steps
 // over the next and anything else is kept out, as the fence is not text.
 func writeInfo(c *policy.Ctx, in vocab.Type, at policy.At[markerGhost]) policy.Result {
-	from, _ := infoStops(at.Fact)
+	from, _ := infoStops(at.Fact, at.Data.FenceLen)
 	if sel := c.Selection(); sel.IsCollapsed() && sel.Head.Stop < from {
-		if in.Text == string(profile.FenceSpelling[:1]) {
+		if in.Text == string(syntax.FenceSpelling[:1]) {
 			return stepOver(c, in, at)
 		}
 		return policy.Swallow
@@ -593,7 +607,7 @@ func writeInfo(c *policy.Ctx, in vocab.Type, at policy.At[markerGhost]) policy.R
 // into those is the marker's.
 func deleteInfo(dir vocab.Direction) func(c *policy.Ctx, in vocab.Delete, at policy.At[markerGhost]) policy.Result {
 	return func(c *policy.Ctx, in vocab.Delete, at policy.At[markerGhost]) policy.Result {
-		from, to := infoStops(at.Fact)
+		from, to := infoStops(at.Fact, at.Data.FenceLen)
 		lo, hi, keep, ok := infoSelection(c, at)
 		switch s := c.Head().Stop; {
 		case !ok:
@@ -631,15 +645,16 @@ func selectInFence(k kinds) func(c *policy.Ctx, in vocab.Place, _ policy.At[doc.
 		for _, f := range c.Facts(at.Pos.Ref(), k.markers.Kind()) {
 			if m, ok := f.Data.(markerGhost); !ok || m.Marker.Kind != profile.Code || !f.Outer.Over(at, over) {
 				continue
-			}
-			from, to := infoStops(&f)
-			for _, side := range []vocab.Direction{over, -over} {
-				for _, r := range []policy.Range{
-					{From: policy.Edge{At: at.Pos.Offset, Stop: f.Outer.From.Stop}, To: policy.Edge{At: at.Pos.Offset, Stop: from}},
-					{From: policy.Edge{At: at.Pos.Offset, Stop: from}, To: policy.Edge{At: at.Pos.Offset, Stop: to}},
-				} {
-					if r.Over(at, side) {
-						return policy.Select(doc.TextRange(r.From.Caret(at.Pos.Ref()), r.To.Caret(at.Pos.Ref())))
+			} else {
+				from, to := infoStops(&f, m.FenceLen)
+				for _, side := range []vocab.Direction{over, -over} {
+					for _, r := range []policy.Range{
+						{From: policy.Edge{At: at.Pos.Offset, Stop: f.Outer.From.Stop}, To: policy.Edge{At: at.Pos.Offset, Stop: from}},
+						{From: policy.Edge{At: at.Pos.Offset, Stop: from}, To: policy.Edge{At: at.Pos.Offset, Stop: to}},
+					} {
+						if r.Over(at, side) {
+							return policy.Select(doc.TextRange(r.From.Caret(at.Pos.Ref()), r.To.Caret(at.Pos.Ref())))
+						}
 					}
 				}
 			}
@@ -650,7 +665,7 @@ func selectInFence(k kinds) func(c *policy.Ctx, in vocab.Place, _ policy.At[doc.
 
 // leaveInfo goes on from the fence into the code, at its start.
 func leaveInfo[I vocab.Intent](c *policy.Ctx, _ I, at policy.At[markerGhost]) policy.Result {
-	from, _ := infoStops(at.Fact)
+	from, _ := infoStops(at.Fact, at.Data.FenceLen)
 	if c.Head().Stop < from {
 		return policy.Pass
 	}
@@ -661,7 +676,7 @@ func leaveInfo[I vocab.Intent](c *policy.Ctx, _ I, at policy.At[markerGhost]) po
 // is selected in it taken out first, as typing takes it; among the fence's
 // backticks, where typed text is kept out, it shows nothing.
 func composeInfo(c *policy.Ctx, in vocab.Compose, at policy.At[markerGhost]) policy.Result {
-	from, _ := infoStops(at.Fact)
+	from, _ := infoStops(at.Fact, at.Data.FenceLen)
 	if sel := c.Selection(); sel.IsCollapsed() && sel.Head.Stop < from {
 		return policy.Swallow
 	}
@@ -855,7 +870,7 @@ func stepUpAfter(c *policy.Ctx, _ vocab.Type, at policy.At[markSpan]) policy.Res
 }
 
 func stepUpTo(c *policy.Ctx, at policy.At[markSpan], after doc.Selection) policy.Result {
-	next, ok := profile.MarkStep(at.Data.Mark.Kind, vocab.Forward)
+	next, ok := defaultSpec.MarkStep(at.Data.Mark.Kind, vocab.Forward)
 	if !ok {
 		return policy.Pass
 	}

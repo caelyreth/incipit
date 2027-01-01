@@ -16,6 +16,7 @@ import (
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/policy"
 	"github.com/caelyreth/incipit/internal/editor/profile"
+	"github.com/caelyreth/incipit/internal/editor/syntax"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 )
 
@@ -49,6 +50,7 @@ var Policy = policy.Define(ID, func(p *policy.P) {
 	p.Analyze(policy.Lines, analyze(drafts), []policy.FactID{drafts.Kind()},
 		policy.Where(func(u *policy.Unit) bool { return !u.Spec.Literal && u.Spec.Marks != nil }))
 	policy.On(p, "make", policy.Intent[vocab.Leave](), drafts.AtEnd(), makeOf(dialect)).When(policy.Prose, policy.Takes(profile.Formula))
+	policy.On(p, "make-math-break", policy.Intent[vocab.Break](), drafts.AtEnd(), makeMathBreak(dialect)).When(policy.Prose)
 
 	p.Command("formulas.toggleDialect", "commands.toggleMathDialect", profile.ToggleMathDialect{}, policy.Offer(profile.FormulaOffers, 0, ""))
 	mathNode := policy.Node(profile.Math)
@@ -70,7 +72,7 @@ var Policy = policy.Define(ID, func(p *policy.P) {
 	)
 }, policy.Label("policies.formulas"), policy.Description("policies.formulas.description"))
 
-var spelling = string(profile.FormulaSpelling)
+var spelling = string(syntax.FormulaSpelling)
 
 // analyze finds the line's drafts: each "$" with the word after it, up
 // to a space or another "$", and a paragraph that is "$$" alone. Code and
@@ -147,13 +149,24 @@ func makeOf(dialect profile.MathDialect) func(*policy.Ctx, vocab.Leave, policy.A
 	}
 }
 
+// makeMathBreak turns a "$$" paragraph into a math block on Enter, honoring
+// the formulas policy's active dialect (unifying $$ Enter and Tab ownership).
+func makeMathBreak(dialect profile.MathDialect) func(*policy.Ctx, vocab.Break, policy.At[draft]) policy.Result {
+	return func(c *policy.Ctx, _ vocab.Break, at policy.At[draft]) policy.Result {
+		if !at.Data.Math {
+			return policy.Pass
+		}
+		return toMath(c, at, dialect)
+	}
+}
+
 // toMath makes the paragraph "$$" alone stands in a math block in dialect,
 // the caret in its source.
 func toMath(c *policy.Ctx, at policy.At[draft], dialect profile.MathDialect) policy.Result {
 	r := c.Doc()
 	parent := at.Slot.Node
 	gp, gslot, index, ok := vocab.Index(r, parent)
-	if !ok {
+	if !ok || !vocab.Accepts(r, parent, profile.Math) {
 		return policy.Pass
 	}
 	res := policy.Do(func(tx *doc.Tx) error {
