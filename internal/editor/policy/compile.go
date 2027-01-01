@@ -2,6 +2,7 @@ package policy
 
 import (
 	"fmt"
+	"math/bits"
 	"reflect"
 	"slices"
 	"sort"
@@ -127,8 +128,32 @@ type tableKey struct {
 	scope  Scope
 }
 
-// Program is a compiled, immutable policy program. Its caches (stacks and
-// candidate lists) are internal memos.
+// factMask is a compact, value-comparable bitmask over Program.scopeKinds.
+// Up to 128 scope fact kinds fit without allocation; >128 falls back to all.
+type factMask struct {
+	lo, hi uint64
+	all    bool
+}
+
+func (m factMask) empty() bool { return m.lo == 0 && m.hi == 0 && !m.all }
+
+func (m factMask) or(o factMask) factMask {
+	return factMask{lo: m.lo | o.lo, hi: m.hi | o.hi, all: m.all || o.all}
+}
+
+const (
+	crossDirBack uint8 = 1 << iota
+	crossDirFwd
+)
+
+type factKeyLookup struct {
+	intent vocab.IntentKind
+	fact   FactID
+	key    any
+}
+
+// Program is a compiled, immutable policy program. Its stack cache is an
+// internal memo; all rule dispatch tables are immutable and lock-free.
 type Program struct {
 	version  uint64
 	strict   bool
@@ -138,7 +163,6 @@ type Program struct {
 	rank     map[string]int
 	orders   []Order
 
-	table      map[tableKey][]*rule
 	rules      []*rule
 	phases     map[doc.Phase][]*rewrite
 	observers  []*observer
@@ -147,6 +171,30 @@ type Program struct {
 	analyzing  []string
 	factDecls  map[FactID]*factDecl
 	scopeKinds []FactID
+	scopeIdx   map[FactID]int
+	allMask    factMask
+	paintMask  factMask
+
+	// Precomputed intent/character demand masks for stackAt and crossPhase.
+	neededFacts       []factMask
+	crossFacts        []factMask
+	crossDirs         []uint8
+	typeCharFacts     [128]factMask
+	typeOtherFacts    factMask
+	typeCharCross     [128]factMask
+	typeOtherCross    factMask
+	typeCharCrossDirs [128]uint8
+	typeOtherCrossDir uint8
+
+	// Lock-free dense flat dispatch tables, indexed by [coreInt] (0=feature, 1=core).
+	slotRules    [2][][]*rule
+	nodeRules    [2][][][]*rule
+	factRules    [2][][][]*rule
+	factKeyRules [2]map[factKeyLookup][]*rule
+	annRules     [2][][][]*rule
+	crossRules   [][]*rule
+	nodeKeyTable [][]Scope
+
 	annotation map[annotationKey]AnnotationCheck
 	commands   map[vocab.CommandID]Command
 	catalog    Catalog
@@ -164,8 +212,6 @@ type Program struct {
 
 	stackMu sync.Mutex
 	stacks  map[stackKey]*Stack
-	candMu  sync.Mutex
-	cands   map[candidateKey][]*rule
 }
 
 type annotationKey struct {
@@ -280,16 +326,16 @@ func Compile(m Manifest, values Values) (*Program, error) {
 		caps:           caps,
 		rank:           map[string]int{},
 		orders:         m.Resolve,
-		table:          map[tableKey][]*rule{},
 		phases:         map[doc.Phase][]*rewrite{},
 		analyzerOf:     map[FactID]*analyzer{},
 		factDecls:      map[FactID]*factDecl{},
+		scopeIdx:       map[FactID]int{},
 		annotation:     map[annotationKey]AnnotationCheck{},
 		suppressGuides: map[AnnotationKind]bool{},
-		commands:   map[vocab.CommandID]Command{},
-		stacks:     map[stackKey]*Stack{},
-		cands:      map[candidateKey][]*rule{},
+		commands:       map[vocab.CommandID]Command{},
+		stacks:         map[stackKey]*Stack{},
 	}
+	table := map[tableKey][]*rule{}
 	rep := &Report{}
 	prog.report = rep
 
@@ -434,7 +480,7 @@ func Compile(m Manifest, values Values) (*Program, error) {
 				if s := a.index(); !slices.Contains(indexed, s) {
 					indexed = append(indexed, s)
 					key := tableKey{intent: r.match.kind, scope: s}
-					prog.table[key] = append(prog.table[key], r)
+					table[key] = append(table[key], r)
 				}
 			}
 		}
@@ -448,10 +494,21 @@ func Compile(m Manifest, values Values) (*Program, error) {
 		prog.scopeKinds = append(prog.scopeKinds, k)
 	}
 	slices.Sort(prog.scopeKinds)
-	for key, rs := range prog.table {
-		slices.SortStableFunc(rs, prog.precedes)
-		prog.table[key] = rs
+	for i, k := range prog.scopeKinds {
+		prog.scopeIdx[k] = i
+		prog.allMask = prog.allMask.or(prog.factBit(k))
 	}
+	for _, pt := range prog.paints {
+		for _, a := range pt.alts {
+			prog.paintMask = prog.paintMask.or(prog.scopeFactMask(a.scope))
+		}
+	}
+	for key, rs := range table {
+		slices.SortStableFunc(rs, prog.precedes)
+		table[key] = rs
+	}
+	prog.buildDispatchTables(table)
+	prog.buildDemandTables()
 
 	// Rewrites and observers.
 	for _, p := range prog.policies {
@@ -474,11 +531,335 @@ func Compile(m Manifest, values Values) (*Program, error) {
 			rep.errorf("a guide shows %s, which no enabled policy declares", g.Command)
 		}
 	}
-	prog.check(rep)
+	prog.check(table, rep)
 	if len(rep.Errors) > 0 {
 		return prog, &CompileError{Report: rep}
 	}
 	return prog, nil
+}
+
+func (p *Program) factBit(k FactID) factMask {
+	i, ok := p.scopeIdx[k]
+	if !ok {
+		return factMask{}
+	}
+	switch {
+	case i < 64:
+		return factMask{lo: 1 << uint(i)}
+	case i < 128:
+		return factMask{hi: 1 << uint(i-64)}
+	default:
+		return factMask{all: true}
+	}
+}
+
+func (p *Program) scopeFactMask(s Scope) factMask {
+	var m factMask
+	switch s.Class {
+	case ScopeFact:
+		m = m.or(p.factBit(FactID(s.ID)))
+	case ScopeRole:
+		for k, d := range p.factDecls {
+			if slices.Contains(d.roles, vocab.RoleID(s.ID)) {
+				if _, ok := p.analyzerOf[k]; ok {
+					m = m.or(p.factBit(k))
+				}
+			}
+		}
+	}
+	return m
+}
+
+func (p *Program) buildDemandTables() {
+	maxIntent := vocab.IntentKind(0)
+	for _, k := range vocab.IntentKinds() {
+		if k > maxIntent {
+			maxIntent = k
+		}
+	}
+	for _, r := range p.rules {
+		if r.match.kind > maxIntent {
+			maxIntent = r.match.kind
+		}
+	}
+	nIntents := int(maxIntent) + 1
+	p.neededFacts = make([]factMask, nIntents)
+	p.crossFacts = make([]factMask, nIntents)
+	p.crossDirs = make([]uint8, nIntents)
+
+	for _, r := range p.rules {
+		var stackMask, crossMask factMask
+		var cDirs uint8
+		for _, a := range r.alts {
+			if a.how == placeCross {
+				crossMask = crossMask.or(p.scopeFactMask(a.scope))
+				if a.dir == vocab.Backward {
+					cDirs |= crossDirBack
+				} else if a.dir == vocab.Forward {
+					cDirs |= crossDirFwd
+				}
+			} else {
+				stackMask = stackMask.or(p.scopeFactMask(a.scope))
+			}
+		}
+		ik := r.match.kind
+		p.neededFacts[ik] = p.neededFacts[ik].or(stackMask)
+		p.crossFacts[ik] = p.crossFacts[ik].or(crossMask)
+		p.crossDirs[ik] |= cDirs
+
+		if ik != vocab.IntentType {
+			continue
+		}
+		addASCII := func(b byte) {
+			p.typeCharFacts[b] = p.typeCharFacts[b].or(stackMask)
+			p.typeCharCross[b] = p.typeCharCross[b].or(crossMask)
+			p.typeCharCrossDirs[b] |= cDirs
+		}
+		addOther := func() {
+			p.typeOtherFacts = p.typeOtherFacts.or(stackMask)
+			p.typeOtherCross = p.typeOtherCross.or(crossMask)
+			p.typeOtherCrossDir |= cDirs
+		}
+		switch {
+		case r.match.texts != nil:
+			for _, t := range r.match.texts {
+				if r.match.class != 0 && vocab.FirstClass(t)&r.match.class == 0 {
+					continue
+				}
+				if len(t) == 1 && t[0] < 128 {
+					addASCII(t[0])
+				} else {
+					addOther()
+				}
+			}
+		case r.match.class != 0:
+			for b := range 128 {
+				if vocab.ClassOf(rune(b))&r.match.class != 0 {
+					addASCII(byte(b))
+				}
+			}
+			addOther()
+		default:
+			for b := range 128 {
+				addASCII(byte(b))
+			}
+			addOther()
+		}
+	}
+}
+
+func (p *Program) intentDemand(in vocab.Intent) factMask {
+	if t, ok := in.(vocab.Type); ok {
+		if len(t.Text) == 1 && t.Text[0] < 128 {
+			return p.typeCharFacts[t.Text[0]]
+		}
+		return p.typeOtherFacts
+	}
+	ik := int(in.Kind())
+	if ik < len(p.neededFacts) {
+		return p.neededFacts[ik]
+	}
+	return factMask{}
+}
+
+func (p *Program) crossDemand(in vocab.Intent) (factMask, uint8) {
+	if t, ok := in.(vocab.Type); ok {
+		if len(t.Text) == 1 && t.Text[0] < 128 {
+			return p.typeCharCross[t.Text[0]], p.typeCharCrossDirs[t.Text[0]]
+		}
+		return p.typeOtherCross, p.typeOtherCrossDir
+	}
+	ik := int(in.Kind())
+	if ik < len(p.crossDirs) {
+		return p.crossFacts[ik], p.crossDirs[ik]
+	}
+	return factMask{}, 0
+}
+
+func (p *Program) buildDispatchTables(table map[tableKey][]*rule) {
+	maxIntent := vocab.IntentKind(0)
+	maxKind := doc.Kind(0)
+	maxFact := FactID(0)
+	maxAnn := uint32(0)
+
+	for _, k := range vocab.IntentKinds() {
+		if k > maxIntent {
+			maxIntent = k
+		}
+	}
+	if p.profile != nil {
+		for _, k := range p.profile.Schema().Kinds() {
+			if k > maxKind {
+				maxKind = k
+			}
+		}
+	}
+	for fk := range p.factDecls {
+		if fk > maxFact {
+			maxFact = fk
+		}
+	}
+	for ak := range p.annotation {
+		if ak.kind.ID() > maxAnn {
+			maxAnn = ak.kind.ID()
+		}
+	}
+	for tk := range table {
+		if tk.intent > maxIntent {
+			maxIntent = tk.intent
+		}
+		switch tk.scope.Class {
+		case ScopeNode:
+			if doc.Kind(tk.scope.ID) > maxKind {
+				maxKind = doc.Kind(tk.scope.ID)
+			}
+		case ScopeFact:
+			if FactID(tk.scope.ID) > maxFact {
+				maxFact = FactID(tk.scope.ID)
+			}
+		case ScopeAnnotation:
+			if tk.scope.ID > maxAnn {
+				maxAnn = tk.scope.ID
+			}
+		}
+	}
+
+	nIntents := int(maxIntent) + 1
+	p.crossRules = make([][]*rule, nIntents)
+	for ik := vocab.IntentKind(1); ik <= maxIntent; ik++ {
+		p.crossRules[ik] = table[tableKey{intent: ik, scope: crossScope}]
+	}
+
+	// Precompute nodeKeys per doc.Kind.
+	p.nodeKeyTable = make([][]Scope, int(maxKind)+1)
+	for k := doc.Kind(0); k <= maxKind; k++ {
+		keys := []Scope{nodeScope(k)}
+		for _, r := range p.nodeRoles(k) {
+			keys = append(keys, roleScope(r))
+		}
+		p.nodeKeyTable[k] = keys
+	}
+
+	mergeFor := func(scopes []Scope, ik vocab.IntentKind, core bool) []*rule {
+		var rs []*rule
+		for _, s := range scopes {
+			for _, r := range table[tableKey{intent: ik, scope: s}] {
+				if (r.policy == CoreID) == core && !slices.Contains(rs, r) {
+					rs = append(rs, r)
+				}
+			}
+		}
+		if len(rs) > 1 {
+			slices.SortStableFunc(rs, p.precedes)
+		}
+		return rs
+	}
+
+	for ci := range 2 {
+		core := ci == 1
+
+		// Slot rules.
+		p.slotRules[ci] = make([][]*rule, nIntents)
+		for ik := vocab.IntentKind(1); ik <= maxIntent; ik++ {
+			if rs := mergeFor([]Scope{slotScope}, ik, core); len(rs) > 0 {
+				p.slotRules[ci][ik] = rs
+			}
+		}
+
+		// Node rules (node + its profile roles pre-merged).
+		p.nodeRules[ci] = make([][][]*rule, int(maxKind)+1)
+		for k := doc.Kind(0); k <= maxKind; k++ {
+			var byIntent [][]*rule
+			for ik := vocab.IntentKind(1); ik <= maxIntent; ik++ {
+				if rs := mergeFor(p.nodeKeyTable[k], ik, core); len(rs) > 0 {
+					if byIntent == nil {
+						byIntent = make([][]*rule, nIntents)
+					}
+					byIntent[ik] = rs
+				}
+			}
+			p.nodeRules[ci][k] = byIntent
+		}
+
+		// Fact rules (unkeyed fact + its declared roles pre-merged).
+		p.factRules[ci] = make([][][]*rule, int(maxFact)+1)
+		for fk := FactID(1); fk <= maxFact; fk++ {
+			scopes := []Scope{factScope(fk)}
+			if d, ok := p.factDecls[fk]; ok {
+				for _, r := range d.roles {
+					scopes = append(scopes, roleScope(r))
+				}
+			}
+			var byIntent [][]*rule
+			for ik := vocab.IntentKind(1); ik <= maxIntent; ik++ {
+				if rs := mergeFor(scopes, ik, core); len(rs) > 0 {
+					if byIntent == nil {
+						byIntent = make([][]*rule, nIntents)
+					}
+					byIntent[ik] = rs
+				}
+			}
+			p.factRules[ci][fk] = byIntent
+		}
+
+		// Keyed fact rules (keyed fact + unkeyed fact + declared roles pre-merged).
+		for tk := range table {
+			if tk.scope.Class != ScopeFact || tk.scope.Key == nil {
+				continue
+			}
+			fk := FactID(tk.scope.ID)
+			scopes := []Scope{factScope(fk), tk.scope}
+			if d, ok := p.factDecls[fk]; ok {
+				for _, r := range d.roles {
+					scopes = append(scopes, roleScope(r))
+				}
+			}
+			if rs := mergeFor(scopes, tk.intent, core); len(rs) > 0 {
+				if p.factKeyRules[ci] == nil {
+					p.factKeyRules[ci] = map[factKeyLookup][]*rule{}
+				}
+				p.factKeyRules[ci][factKeyLookup{intent: tk.intent, fact: fk, key: tk.scope.Key}] = rs
+			}
+		}
+
+		// Annotation rules.
+		p.annRules[ci] = make([][][]*rule, int(maxAnn)+1)
+		for id := uint32(1); id <= maxAnn; id++ {
+			sc := []Scope{{Class: ScopeAnnotation, ID: id}}
+			var byIntent [][]*rule
+			for ik := vocab.IntentKind(1); ik <= maxIntent; ik++ {
+				if rs := mergeFor(sc, ik, core); len(rs) > 0 {
+					if byIntent == nil {
+						byIntent = make([][]*rule, nIntents)
+					}
+					byIntent[ik] = rs
+				}
+			}
+			p.annRules[ci][id] = byIntent
+		}
+	}
+}
+
+func (p *Program) factsForMask(store *Store, r doc.Reader, view *View, ref doc.SlotRef, mask factMask) []Fact {
+	if mask.empty() {
+		return nil
+	}
+	if mask.all {
+		return p.scopeFacts(store, r, view, ref)
+	}
+	var all []Fact
+	for m := mask.lo; m != 0; m &= m - 1 {
+		idx := bits.TrailingZeros64(m)
+		all = append(all, p.facts(store, r, view, ref, p.scopeKinds[idx])...)
+	}
+	for m := mask.hi; m != 0; m &= m - 1 {
+		idx := 64 + bits.TrailingZeros64(m)
+		all = append(all, p.facts(store, r, view, ref, p.scopeKinds[idx])...)
+	}
+	if len(all) > 1 {
+		sortFacts(all)
+	}
+	return all
 }
 
 // nodeRoles are the roles a node kind provides in the profile.
@@ -815,7 +1196,7 @@ func interfere(a, b *rewrite) bool {
 
 // --- checks -------------------------------------------------------------------
 
-func (p *Program) check(rep *Report) {
+func (p *Program) check(table map[tableKey][]*rule, rep *Report) {
 	// Rules of two policies that can answer one intent at one level need
 	// the manifest's order; within a policy, declaration order decides.
 	for i, a := range p.rules {
@@ -829,7 +1210,7 @@ func (p *Program) check(rep *Report) {
 		}
 	}
 	// A rule after one that answers wherever it would never runs.
-	for _, rs := range p.table {
+	for _, rs := range table {
 		for i, a := range rs {
 			for _, b := range rs[i+1:] {
 				if (a.policy == CoreID) == (b.policy == CoreID) && p.shadows(a, b) {
@@ -861,7 +1242,7 @@ func (p *Program) check(rep *Report) {
 		return
 	}
 	for _, k := range vocab.IntentKinds() {
-		ok := slices.ContainsFunc(p.table[tableKey{intent: k, scope: slotScope}], func(r *rule) bool {
+		ok := slices.ContainsFunc(table[tableKey{intent: k, scope: slotScope}], func(r *rule) bool {
 			return r.policy == CoreID && r.match.bare() && r.shapes == shapeAny && len(r.conds) == 0 &&
 				slices.ContainsFunc(r.alts, func(a alt) bool { return a.how == placeIn && a.zones == zoneAll && !a.own })
 		})

@@ -113,6 +113,7 @@ type segmentKey struct {
 	program uint64
 	content *doc.Inline
 	slot    doc.SlotRef
+	mask    factMask
 }
 
 type segmentEntry struct {
@@ -600,8 +601,8 @@ func SummaryOf[M any](st *Store, k *SummaryKind[M], n *doc.Node) M {
 // segments returns the slot's segment boundaries: the offsets where the
 // set of facts containing the caret, or its signature, may change. A
 // boundary is a segment of its own.
-func (s *Store) segmentsOf(program uint64, slot doc.SlotRef, content *doc.Inline, facts func() []Fact) []int {
-	key := segmentKey{program: program, content: content, slot: slot}
+func (s *Store) segmentsOf(program uint64, slot doc.SlotRef, mask factMask, content *doc.Inline, facts func() []Fact) []int {
+	key := segmentKey{program: program, content: content, slot: slot, mask: mask}
 	s.mu.Lock()
 	if e, ok := s.segments[key]; ok {
 		e.gen = s.gen

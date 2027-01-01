@@ -41,10 +41,10 @@ type Crossing struct {
 // the boundary past them and the blocks it enters there. Text ends them:
 // past text is content, not structure.
 func (c *Ctx) Crossings(dir vocab.Direction) []Crossing {
-	return c.prog.crossings(c, c.Head(), dir)
+	return c.prog.crossingsFor(c, c.Head(), dir, c.prog.allMask)
 }
 
-func (p *Program) crossings(c *Ctx, caret doc.Caret, dir vocab.Direction) []Crossing {
+func (p *Program) crossingsFor(c *Ctx, caret doc.Caret, dir vocab.Direction, mask factMask) []Crossing {
 	r := c.r
 	back := dir == vocab.Backward
 	pos := caret.Pos
@@ -57,7 +57,7 @@ func (p *Program) crossings(c *Ctx, caret doc.Caret, dir vocab.Direction) []Cros
 		return between(r, nil, owner, pos.Slot, pos.Offset, dir)
 	}
 	ref := pos.Ref()
-	facts := p.scopeFacts(c.store, r, c.view, ref)
+	facts := p.factsForMask(c.store, r, c.view, ref, mask)
 	var out []Crossing
 	left := map[int]bool{}
 	for i := len(facts) - 1; i >= 0; i-- {
@@ -235,17 +235,19 @@ func (a alt) at(x *Crossing, l *Level) bool {
 // What a nearer crossing answers, a farther one never sees.
 func (p *Program) crossPhase(c *Ctx, sel shape, trace *Trace) (Outcome, bool) {
 	intent := c.input.Intent
-	rs := p.table[tableKey{intent: intent.Kind(), scope: crossScope}]
+	crossMask, dirs := p.crossDemand(intent)
+	if dirs == 0 {
+		return Outcome{}, false
+	}
+	ik := intent.Kind()
+	if int(ik) >= len(p.crossRules) {
+		return Outcome{}, false
+	}
+	rs := p.crossRules[ik]
 	if len(rs) == 0 {
 		return Outcome{}, false
 	}
-	var walks [][]Crossing
-	if d, ok := intent.(vocab.Directed); ok {
-		walks = [][]Crossing{c.Crossings(d.Toward())}
-	} else {
-		walks = [][]Crossing{adjacent(c.Crossings(vocab.Backward)), adjacent(c.Crossings(vocab.Forward))}
-	}
-	for _, walk := range walks {
+	runWalk := func(walk []Crossing) (Outcome, bool) {
 		for i := range walk {
 			x := &walk[i]
 			l := p.crossLevel(c.r, x)
@@ -265,13 +267,36 @@ func (p *Program) crossPhase(c *Ctx, sel shape, trace *Trace) (Outcome, bool) {
 					continue
 				}
 				if res.pass {
-					trace.Passed = append(trace.Passed, r.id())
+					if trace != nil {
+						trace.Passed = append(trace.Passed, r.id())
+					}
 					continue
 				}
-				trace.Rule = r.id()
-				trace.Swallowed = res.Empty()
+				if trace != nil {
+					trace.Rule = r.id()
+					trace.Swallowed = res.Empty()
+				}
 				return Outcome{Rule: r.id(), Policy: r.policy, Result: res, Trace: trace}, true
 			}
+		}
+		return Outcome{}, false
+	}
+	head := c.Head()
+	if d, ok := intent.(vocab.Directed); ok {
+		dir := d.Toward()
+		if (dir == vocab.Backward && dirs&crossDirBack == 0) || (dir == vocab.Forward && dirs&crossDirFwd == 0) {
+			return Outcome{}, false
+		}
+		return runWalk(p.crossingsFor(c, head, dir, crossMask))
+	}
+	if dirs&crossDirBack != 0 {
+		if out, ok := runWalk(adjacent(p.crossingsFor(c, head, vocab.Backward, crossMask))); ok {
+			return out, true
+		}
+	}
+	if dirs&crossDirFwd != 0 {
+		if out, ok := runWalk(adjacent(p.crossingsFor(c, head, vocab.Forward, crossMask))); ok {
+			return out, true
 		}
 	}
 	return Outcome{}, false

@@ -28,6 +28,8 @@ type Ctx struct {
 	spanOf doc.Selection
 	// seq is the sequence number of the transaction being processed.
 	seq uint64
+	// tracing enables Trace allocation and formatting during Dispatch.
+	tracing bool
 }
 
 // NewCtx returns a context over a document and view state, whose stop
@@ -39,13 +41,20 @@ func NewCtx(prog *Program, store *Store, r doc.Reader, view *View, input vocab.I
 // Over returns a context reading r instead, as a rewrite reads the
 // transaction so far.
 func (c *Ctx) Over(r doc.Reader, view *View) *Ctx {
-	return &Ctx{prog: c.prog, store: c.store, r: r, view: view, input: c.input, stopsFn: c.stopsFn, seq: c.seq}
+	return &Ctx{prog: c.prog, store: c.store, r: r, view: view, input: c.input, stopsFn: c.stopsFn, seq: c.seq, tracing: c.tracing}
 }
 
 // InTx returns a context processing transaction seq.
 func (c *Ctx) InTx(seq uint64) *Ctx {
 	out := *c
 	out.seq = seq
+	return &out
+}
+
+// Tracing returns a context with trace recording enabled or disabled.
+func (c *Ctx) Tracing(on bool) *Ctx {
+	out := *c
+	out.tracing = on
 	return &out
 }
 
@@ -259,15 +268,19 @@ func (c *Ctx) Facts(ref doc.SlotRef, k FactID) []Fact {
 // innermost level.
 func (c *Ctx) Stack() *Stack {
 	if c.stack == nil {
-		s := c.prog.stackAt(c.store, c.r, c.view, c.Head())
-		if sel := c.view.Selection; sel.Kind == doc.SelectNode {
-			if n, ok := c.r.Node(sel.Node); ok {
-				s = &Stack{Levels: append(slices.Clip(s.Levels), c.prog.nodeLevel(c.r.Schema(), n)), Caret: s.Caret}
-			}
-		}
-		c.stack = s
+		c.stack = c.stackFor(c.prog.allMask)
 	}
 	return c.stack
+}
+
+func (c *Ctx) stackFor(mask factMask) *Stack {
+	s := c.prog.stackFor(c.store, c.r, c.view, c.Head(), mask)
+	if sel := c.view.Selection; sel.Kind == doc.SelectNode {
+		if n, ok := c.r.Node(sel.Node); ok {
+			s = &Stack{Levels: append(slices.Clip(s.Levels), c.prog.nodeLevel(c.r.Schema(), n)), Caret: s.Caret}
+		}
+	}
+	return s
 }
 
 // Preview dispatches an intent against the same state without applying
@@ -293,7 +306,7 @@ func (c *Ctx) Painted() []Painted {
 	if sel := c.view.Selection; sel.Kind != doc.SelectText || !sel.IsCollapsed() {
 		return nil
 	}
-	stack := c.Stack()
+	stack := c.stackFor(c.prog.paintMask)
 	var out []Painted
 	for _, pt := range c.prog.paints {
 		for li := len(stack.Levels) - 1; li >= 0; li-- {

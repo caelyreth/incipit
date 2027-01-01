@@ -473,3 +473,83 @@ func TestInlinePredictionRequiresUnfinishedWordByDefaultAndRespectsNextWordOptio
 		t.Fatalf("expected EffectPredict after space when predictNextWord is enabled")
 	}
 }
+
+type countingChecker struct {
+	calls int
+}
+
+func (c *countingChecker) Check(string, bool) []spelling.Issue {
+	c.calls++
+	return nil
+}
+
+func (c *countingChecker) Correction(string, int, int) string { return "" }
+
+type noopStops struct{}
+
+func (noopStops) Step(c doc.Caret, _ vocab.Direction) (doc.Caret, bool) { return c, false }
+func (noopStops) Edge(vocab.Direction) (doc.Caret, bool)                { return doc.Caret{}, false }
+func (noopStops) Normalize(c doc.Caret) doc.Caret                       { return c }
+func (noopStops) Around(doc.Pos) (int, int)                             { return 0, 0 }
+func (noopStops) Bound(c doc.Caret) doc.Pos                             { return c.Pos }
+
+// Typing ordinary prose characters and moving/undoing/timing must not invoke
+// the spelling analyzer during Dispatch (it is demanded only by presentation
+// or spelling-specific intents).
+func TestTypeAndMoveSkipSpellingAnalyzerDuringDispatch(t *testing.T) {
+	cc := &countingChecker{}
+	spelling.Use(cc)
+	t.Cleanup(func() { spelling.Use(nil) })
+
+	prog, err := Compile(policy.Values{spelling.ID + ".correct": false}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := profile.EmptyPage(1, 7, doc.NewInterner())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref, _ := vocab.FirstTextSlot(snap.Root())
+	tx := snap.Begin(doc.Origin{Class: doc.OriginCommand})
+	if err := tx.Apply(doc.EditText{At: ref, Items: []doc.Item{doc.TextItem("hello world", nil)}}); err != nil {
+		t.Fatal(err)
+	}
+	snap, err = tx.Commit()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	store := policy.NewStore()
+	view := &policy.View{Selection: doc.Collapsed(doc.CaretAt(doc.At(ref, 5)))}
+	now := time.Unix(1000, 0)
+	stops := func(doc.Reader, *policy.View) policy.Stops { return noopStops{} }
+	for _, in := range []vocab.Intent{
+		vocab.Type{Text: "a"},
+		vocab.Move{Unit: vocab.ByGrapheme, Dir: vocab.Backward},
+		vocab.Timer{},
+		vocab.Undo{},
+	} {
+		ctx := policy.NewCtx(prog, store, snap, view, vocab.Input{Intent: in, At: now}, stops)
+		out, err := prog.Dispatch(ctx)
+		if err != nil {
+			t.Fatalf("Dispatch(%T): %v", in, err)
+		}
+		if out.Trace != nil {
+			t.Fatalf("Dispatch(%T): expected nil Trace when tracing disabled", in)
+		}
+	}
+	if cc.calls != 0 {
+		t.Fatalf("spelling analyzer ran %d times during Type/Move/Timer/Undo dispatch, want 0", cc.calls)
+	}
+
+	// Engine with Options.Trace == false also produces nil Trace on Do.
+	e := engine.New(snap, prog, engine.Options{})
+	e.OpenView(1)
+	pub, err := e.Do(1, vocab.Input{Intent: vocab.Move{Unit: vocab.ByGrapheme, Dir: vocab.Forward}, At: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pub.Trace != nil {
+		t.Fatalf("expected nil Trace when Options.Trace is false")
+	}
+}

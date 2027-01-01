@@ -458,7 +458,8 @@ func Behind(s subject) Cond { return besideCond(s.key(), vocab.Backward) }
 
 func besideCond(s Scope, dir vocab.Direction) Cond {
 	return Cond{scopes: []Scope{s}, test: func(c *Ctx) bool {
-		for _, x := range adjacent(c.Crossings(dir)) {
+		mask := c.prog.scopeFactMask(s)
+		for _, x := range adjacent(c.prog.crossingsFor(c, c.Head(), dir, mask)) {
 			if x.Kind == CrossEnter && slices.Contains(c.prog.crossKeys(c.r, x), s) {
 				return true
 			}

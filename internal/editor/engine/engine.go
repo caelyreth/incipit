@@ -299,23 +299,28 @@ func (e *Engine) process(viewID uint64, in vocab.Input, commit bool) (result pro
 	in.Class = class
 	seq := e.seq + 1
 
+	tracing := e.opts.Trace
 	var notes []string
 	if c, ok := in.Intent.(vocab.Command); ok {
 		cmd, found := prog.Command(c.ID)
 		if !found {
 			return processed{}, fmt.Errorf("engine: unknown command %q", c.ID)
 		}
-		notes = append(notes, fmt.Sprintf("command %s resolved to %T", c.ID, cmd.Intent))
+		if tracing {
+			notes = append(notes, fmt.Sprintf("command %s resolved to %T", c.ID, cmd.Intent))
+		}
 		in.Intent = cmd.Intent
 	}
 
-	ctx := policy.NewCtx(prog, e.store, e.snap, &view, in, e.stopsFor(viewID)).InTx(seq)
+	ctx := policy.NewCtx(prog, e.store, e.snap, &view, in, e.stopsFor(viewID)).InTx(seq).Tracing(tracing)
 	out, err := prog.Dispatch(ctx)
 	if err != nil {
 		return processed{}, fmt.Errorf("engine: %w\n%s", err, out.Trace)
 	}
 	trace := out.Trace
-	trace.Notes = append(trace.Notes, notes...)
+	if trace != nil && len(notes) > 0 {
+		trace.Notes = append(trace.Notes, notes...)
+	}
 	res := out.Result
 
 	tx := e.snap.Begin(doc.Origin{Class: class, Phase: doc.PhaseHandler})
@@ -341,7 +346,9 @@ func (e *Engine) process(viewID uint64, in vocab.Input, commit bool) (result pro
 		}
 		if perr != nil {
 			// A plan refused, or carried part way, leaves the page as it was.
-			trace.Notes = append(trace.Notes, perr.Error())
+			if trace != nil {
+				trace.Notes = append(trace.Notes, perr.Error())
+			}
 			effects = append(effects, policy.EffectBeep.Emit())
 			plan = nil
 			tx = e.snap.Begin(doc.Origin{Class: class, Phase: doc.PhaseHandler})
@@ -410,7 +417,7 @@ func (e *Engine) process(viewID uint64, in vocab.Input, commit bool) (result pro
 						return processed{}, err
 					}
 				}
-				if len(recs) > 0 || !rres.Empty() {
+				if trace != nil && (len(recs) > 0 || !rres.Empty()) {
 					trace.Rewrites = append(trace.Rewrites, policy.RewriteTrace{Rule: rw.ID(), Phase: phase, Site: site, Records: len(recs)})
 				}
 				st := doc.Steps(tx.Steps()[stepStart:])
@@ -468,7 +475,9 @@ func (e *Engine) process(viewID uint64, in vocab.Input, commit bool) (result pro
 		e.applyView(&view, ores, o.Policy(), seq)
 		effects = append(effects, ores.Effects...)
 		deadlines = append(deadlines, ores.Deadlines...)
-		trace.Observers = append(trace.Observers, o.ID())
+		if trace != nil {
+			trace.Observers = append(trace.Observers, o.ID())
+		}
 	}
 
 	// Lifetimes and owners' checks.

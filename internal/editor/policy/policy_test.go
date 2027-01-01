@@ -146,9 +146,99 @@ func TestDispatchInnermostOutward(t *testing.T) {
 	}
 	// A rule that passes leaves the intent to the next one: here the same
 	// rule in the outer pair, then core.
+	view := &View{Selection: doc.Collapsed(doc.CaretAt(doc.At(ref, 5)))}
+	out, err = prog.Dispatch(NewCtx(prog, store, snap, view, vocab.Input{Intent: vocab.SoftBreak{}}, positions).Tracing(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Trace == nil || len(out.Trace.Passed) != 2 || out.Rule != "core.fallback-SoftBreak" {
+		t.Fatalf("got %s %v", out.Rule, out.Trace)
+	}
+	// With tracing disabled (default), Dispatch allocates no Trace.
 	out = run(t, prog, store, snap, doc.At(ref, 5), vocab.SoftBreak{})
-	if len(out.Trace.Passed) != 2 || out.Rule != "core.fallback-SoftBreak" {
-		t.Fatalf("got %s %v", out.Rule, out.Trace.Passed)
+	if out.Trace != nil {
+		t.Fatalf("expected nil Trace when tracing disabled, got %+v", out.Trace)
+	}
+}
+
+func TestDemandGatedDispatchAndZeroAnalyzersOnMotion(t *testing.T) {
+	var spellRuns, hashRuns, cjkRuns, crossRuns int
+	pol := Define("gated", func(p *P) {
+		spell := Facts[struct{}](p, "spell")
+		hash := Facts[struct{}](p, "hash")
+		cjk := Facts[struct{}](p, "cjk")
+		cross := Facts[struct{}](p, "cross")
+
+		p.Analyze(Lines, func(u *Unit, e *Emit) {
+			spellRuns++
+			e.Fact(spell.Span(u.From, u.To, struct{}{}))
+		}, []FactID{spell.Kind()})
+		p.Analyze(Lines, func(u *Unit, e *Emit) {
+			hashRuns++
+			e.Fact(hash.Span(u.From, u.To, struct{}{}))
+		}, []FactID{hash.Kind()})
+		p.Analyze(Lines, func(u *Unit, e *Emit) {
+			cjkRuns++
+			e.Fact(cjk.Span(u.From, u.To, struct{}{}))
+		}, []FactID{cjk.Kind()})
+		p.Analyze(Lines, func(u *Unit, e *Emit) {
+			crossRuns++
+			e.Fact(cross.Span(u.From, u.To, struct{}{}))
+		}, []FactID{cross.Kind()})
+
+		// Only needed on Break (never Type/Move/Undo/Timer).
+		On(p, "on-break", Intent[vocab.Break](), spell.Inside(), func(*Ctx, vocab.Break, At[struct{}]) Result { return Swallow })
+		// Only needed on single-byte ASCII '#'.
+		On(p, "on-hash", Typed("#"), hash.Inside(), func(*Ctx, vocab.Type, At[struct{}]) Result { return Swallow })
+		// Needed on CJK (non-ASCII) characters via TypedClass.
+		On(p, "on-cjk", TypedClass(vocab.ClassCJK), cjk.Inside(), func(*Ctx, vocab.Type, At[struct{}]) Result { return Swallow })
+		// Cross rule only on Typed("*").
+		On(p, "on-star", Typed("*"), cross.Behind(), func(*Ctx, vocab.Type, At[struct{}]) Result { return Swallow })
+	})
+	prog, err := Compile(Manifest{Enabled: []*Policy{testCore, pol}, Strict: true}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, ref := testPage(t, "hello")
+	store := NewStore()
+	pos := doc.At(ref, 2)
+
+	// Move, Undo, Timer must run 0 analyzers.
+	for _, in := range []vocab.Intent{vocab.Move{Unit: vocab.ByGrapheme, Dir: vocab.Forward}, vocab.Undo{}, vocab.Timer{}} {
+		run(t, prog, store, snap, pos, in)
+	}
+	if spellRuns+hashRuns+cjkRuns+crossRuns != 0 {
+		t.Fatalf("Move/Undo/Timer ran analyzers: spell=%d hash=%d cjk=%d cross=%d", spellRuns, hashRuns, cjkRuns, crossRuns)
+	}
+
+	// Type("a") must skip spell, hash, cjk, and cross analyzers completely.
+	run(t, prog, store, snap, pos, vocab.Type{Text: "a"})
+	if spellRuns+hashRuns+cjkRuns+crossRuns != 0 {
+		t.Fatalf("Type(\"a\") ran unrelated analyzers: spell=%d hash=%d cjk=%d cross=%d", spellRuns, hashRuns, cjkRuns, crossRuns)
+	}
+
+	// Type("#") runs ONLY hash.
+	out := run(t, prog, store, snap, pos, vocab.Type{Text: "#"})
+	if out.Rule != "gated.on-hash" || hashRuns != 1 || spellRuns != 0 || cjkRuns != 0 || crossRuns != 0 {
+		t.Fatalf("Type(\"#\"): rule=%s runs=(spell:%d hash:%d cjk:%d cross:%d)", out.Rule, spellRuns, hashRuns, cjkRuns, crossRuns)
+	}
+
+	// Non-ASCII / CJK Type("中") runs cjk (not spell).
+	out = run(t, prog, store, snap, pos, vocab.Type{Text: "中"})
+	if out.Rule != "gated.on-cjk" || cjkRuns != 1 || spellRuns != 0 {
+		t.Fatalf("Type(\"中\"): rule=%s runs=(spell:%d cjk:%d)", out.Rule, spellRuns, cjkRuns)
+	}
+
+	// Cross rule on Type("*") runs cross at the end of the fact.
+	out = run(t, prog, store, snap, doc.At(ref, 5), vocab.Type{Text: "*"})
+	if out.Rule != "gated.on-star" || crossRuns != 1 || spellRuns != 0 {
+		t.Fatalf("Type(\"*\"): rule=%s runs=(spell:%d cross:%d)", out.Rule, spellRuns, crossRuns)
+	}
+
+	// Break runs spell.
+	out = run(t, prog, store, snap, pos, vocab.Break{})
+	if out.Rule != "gated.on-break" || spellRuns != 1 {
+		t.Fatalf("Break: rule=%s spellRuns=%d", out.Rule, spellRuns)
 	}
 }
 

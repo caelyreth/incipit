@@ -103,6 +103,7 @@ func (s *Stack) String() string {
 type stackKey struct {
 	root      *doc.Node
 	slot      doc.SlotRef
+	mask      factMask
 	segment   int
 	gap       int
 	ann       AnnotationID
@@ -113,9 +114,16 @@ type stackKey struct {
 	stop int
 }
 
-// stackAt builds the scope stack, memoised per caret segment, so motion
-// within a segment rebuilds nothing.
+var slotScopeKeys = []Scope{slotScope}
+
+// stackAt builds the full scope stack (all scopeKinds).
 func (p *Program) stackAt(store *Store, r doc.Reader, view *View, caret doc.Caret) *Stack {
+	return p.stackFor(store, r, view, caret, p.allMask)
+}
+
+// stackFor builds the scope stack containing only facts in mask, memoised
+// per caret segment, so motion and non-fact intents run zero analyzers.
+func (p *Program) stackFor(store *Store, r doc.Reader, view *View, caret doc.Caret, mask factMask) *Stack {
 	pos := caret.Pos
 	ref := pos.Ref()
 	owner, ok := r.Node(pos.Node)
@@ -124,7 +132,7 @@ func (p *Program) stackAt(store *Store, r doc.Reader, view *View, caret doc.Care
 		pos = doc.Pos{Node: owner.ID()}
 		ref = pos.Ref()
 	}
-	key := stackKey{root: r.Root(), slot: ref, gap: -1, scopedOff: -1, stop: caret.Stop}
+	key := stackKey{root: r.Root(), slot: ref, mask: mask, gap: -1, scopedOff: -1, stop: caret.Stop}
 	if view != nil {
 		key.ann, key.nann = view.Annotations.next, view.Annotations.Len()
 		for _, a := range view.Annotations.All() {
@@ -137,10 +145,12 @@ func (p *Program) stackAt(store *Store, r doc.Reader, view *View, caret doc.Care
 	inline := ref.Slot < owner.NumSlots() && owner.Slot(ref.Slot).IsInline()
 	var facts []Fact
 	if inline {
-		content := owner.Slot(ref.Slot).Content()
-		facts = p.scopeFacts(store, r, view, ref)
-		bounds := store.segmentsOf(p.version, ref, content, func() []Fact { return facts })
-		key.segment = segmentOf(bounds, pos.Offset)
+		if !mask.empty() {
+			content := owner.Slot(ref.Slot).Content()
+			facts = p.factsForMask(store, r, view, ref, mask)
+			bounds := store.segmentsOf(p.version, ref, mask, content, func() []Fact { return facts })
+			key.segment = segmentOf(bounds, pos.Offset)
+		}
 	} else {
 		key.gap = pos.Offset
 	}
@@ -169,7 +179,7 @@ func (p *Program) stackAt(store *Store, r doc.Reader, view *View, caret doc.Care
 		l.Start, l.End = doc.Caret{Pos: start, Stop: doc.StopFirst}, doc.Caret{Pos: end, Stop: doc.StopLast}
 		s.Levels = append(s.Levels, l)
 	}
-	slotLevel := &Level{Class: LevelSlot, Node: owner, Slot: ref, keys: []Scope{slotScope}, prog: p}
+	slotLevel := &Level{Class: LevelSlot, Node: owner, Slot: ref, keys: slotScopeKeys, prog: p}
 	slotLevel.Start = doc.Caret{Pos: doc.At(ref, 0), Stop: doc.StopFirst}
 	slotLevel.End = doc.Caret{Pos: doc.At(ref, 0), Stop: doc.StopLast}
 	if ref.Slot < owner.NumSlots() {
@@ -205,6 +215,9 @@ func (p *Program) stackAt(store *Store, r doc.Reader, view *View, caret doc.Care
 }
 
 func (p *Program) nodeKeys(k doc.Kind) []Scope {
+	if int(k) < len(p.nodeKeyTable) {
+		return p.nodeKeyTable[k]
+	}
 	keys := []Scope{nodeScope(k)}
 	for _, r := range p.nodeRoles(k) {
 		keys = append(keys, roleScope(r))
@@ -447,6 +460,9 @@ type RewriteTrace struct {
 }
 
 func (t *Trace) String() string {
+	if t == nil {
+		return ""
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s at %s", t.Intent, t.Stack)
 	for _, p := range t.Passed {
@@ -480,19 +496,23 @@ var ErrUnhandled = errors.New("policy: no rule handled the intent")
 // nothing, innermost first. A feature's intent no rule answers does
 // nothing: its policy is disabled, or it has nothing to do here.
 func (p *Program) Dispatch(c *Ctx) (Outcome, error) {
-	stack := c.Stack()
 	intent := c.input.Intent
+	ik := intent.Kind()
+	stack := c.stackFor(p.intentDemand(intent))
 	sel := shapeOf(c.view.Selection)
-	trace := &Trace{Stack: stack.String(), Intent: fmt.Sprintf("%T%+v", intent, intent)}
-	for _, core := range []bool{false, true} {
+	var trace *Trace
+	if c.tracing {
+		trace = &Trace{Stack: stack.String(), Intent: fmt.Sprintf("%T%+v", intent, intent)}
+	}
+	for ci := range 2 {
 		for li := len(stack.Levels) - 1; li >= 0; li-- {
-			if !core && stack.Levels[li].Class == LevelSlot {
+			if ci == 0 && stack.Levels[li].Class == LevelSlot {
 				if out, ok := p.crossPhase(c, sel, trace); ok {
 					return out, nil
 				}
 			}
 		rules:
-			for _, r := range p.candidates(stack.Levels[li], intent.Kind(), core) {
+			for _, r := range p.candidates(stack.Levels[li], ik, ci) {
 				if r.shapes&sel == 0 || !r.match.match(intent) {
 					continue
 				}
@@ -510,54 +530,66 @@ func (p *Program) Dispatch(c *Ctx) (Outcome, error) {
 					continue
 				}
 				if res.pass {
-					trace.Passed = append(trace.Passed, r.id())
+					if trace != nil {
+						trace.Passed = append(trace.Passed, r.id())
+					}
 					continue
 				}
-				trace.Rule = r.id()
-				trace.Swallowed = res.Empty()
+				if trace != nil {
+					trace.Rule = r.id()
+					trace.Swallowed = res.Empty()
+				}
 				return Outcome{Rule: r.id(), Policy: r.policy, Result: res, Trace: trace}, nil
 			}
 		}
 	}
-	if !intent.Kind().Primitive() {
-		trace.Notes = append(trace.Notes, "no enabled policy answers "+intent.Kind().String())
-		trace.Swallowed = true
+	if !ik.Primitive() {
+		if trace != nil {
+			trace.Notes = append(trace.Notes, "no enabled policy answers "+ik.String())
+			trace.Swallowed = true
+		}
 		return Outcome{Trace: trace}, nil
+	}
+	if trace == nil {
+		trace = &Trace{Stack: stack.String(), Intent: fmt.Sprintf("%T%+v", intent, intent)}
 	}
 	return Outcome{Trace: trace}, ErrUnhandled
 }
 
-type candidateKey struct {
-	keys   string
-	intent vocab.IntentKind
-	core   bool
-}
-
-// candidates are the rules for a level's keys and an intent kind, in
-// precedence order, memoised per key set.
-func (p *Program) candidates(l *Level, k vocab.IntentKind, core bool) []*rule {
-	var kb strings.Builder
-	for _, s := range l.keys {
-		fmt.Fprintf(&kb, "%d.%d.%v;", s.Class, s.ID, s.Key)
-	}
-	key := candidateKey{keys: kb.String(), intent: k, core: core}
-	p.candMu.Lock()
-	if rs, ok := p.cands[key]; ok {
-		p.candMu.Unlock()
-		return rs
-	}
-	p.candMu.Unlock()
-	var rs []*rule
-	for _, s := range l.keys {
-		for _, r := range p.table[tableKey{intent: k, scope: s}] {
-			if (r.policy == CoreID) == core && !slices.Contains(rs, r) {
-				rs = append(rs, r)
+// candidates returns the pre-compiled, precedence-sorted rules for level l
+// and intent kind ik (ci: 0=feature policies, 1=core). Lock-free and 0-alloc.
+func (p *Program) candidates(l *Level, ik vocab.IntentKind, ci int) []*rule {
+	switch l.Class {
+	case LevelSlot:
+		if int(ik) < len(p.slotRules[ci]) {
+			return p.slotRules[ci][ik]
+		}
+	case LevelNode:
+		k := l.Node.Kind()
+		if int(k) < len(p.nodeRules[ci]) {
+			if byIntent := p.nodeRules[ci][k]; int(ik) < len(byIntent) {
+				return byIntent[ik]
+			}
+		}
+	case LevelFact:
+		fk := l.Fact.Kind
+		if l.Fact.Key != nil && len(p.factKeyRules[ci]) > 0 {
+			if rs, ok := p.factKeyRules[ci][factKeyLookup{intent: ik, fact: fk, key: l.Fact.Key}]; ok {
+				return rs
+			}
+		}
+		if int(fk) < len(p.factRules[ci]) {
+			if byIntent := p.factRules[ci][fk]; int(ik) < len(byIntent) {
+				return byIntent[ik]
+			}
+		}
+	case LevelAnnotation:
+		id := l.Annotation.Kind.ID()
+		if int(id) < len(p.annRules[ci]) {
+			if byIntent := p.annRules[ci][id]; int(ik) < len(byIntent) {
+				return byIntent[ik]
 			}
 		}
 	}
-	slices.SortStableFunc(rs, p.precedes)
-	p.candMu.Lock()
-	p.cands[key] = rs
-	p.candMu.Unlock()
-	return rs
+	return nil
 }
