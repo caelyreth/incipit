@@ -269,22 +269,18 @@ func (n *notationSpec) BlockMarker(r doc.Reader, node *doc.Node) (open, close vo
 		if n.format != FormatIn {
 			return MarkerSpelling(m), "", true
 		}
+		lead := "+"
 		if m.Style == profile.Bullet {
-			if m.Task == profile.TaskOpen {
-				return "-- ", "", true
-			}
-			if m.Task == profile.TaskDone {
-				return "-+ ", "", true
-			}
-			return "- ", "", true
+			lead = "-"
 		}
-		if m.Task == profile.TaskOpen {
-			return "+- ", "", true
+		switch m.Task {
+		case profile.TaskOpen:
+			return vocab.Spelling(lead + "- "), "", true
+		case profile.TaskDone:
+			return vocab.Spelling(lead + "+ "), "", true
+		default:
+			return vocab.Spelling(lead + " "), "", true
 		}
-		if m.Task == profile.TaskDone {
-			return "++ ", "", true
-		}
-		return "+ ", "", true
 	}
 	return "", "", false
 }

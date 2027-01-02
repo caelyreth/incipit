@@ -8,16 +8,9 @@ import (
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 )
 
-// LineScanOptions controls which lexical triggers a compiled LineScanner
-// activates. Disabled triggers have zeroed entries in the [256]uint8 LUT so
-// the hot loop skips them with a single table lookup and zero option branches.
+// LineScanOptions controls which lexical triggers a compiled LineScanner activates.
 type LineScanOptions struct {
-	Tags        bool
-	Asterisks   bool
-	Underscores bool
-	Strike      bool
-	Code        bool
-	Math        bool
+	Tags, Asterisks, Underscores, Strike, Code, Math bool
 }
 
 const (
@@ -27,88 +20,52 @@ const (
 	scanClassMath
 )
 
-// DelimRun is one contiguous run of a markdown inline delimiter byte at prose
-// offsets relative to LineSlice.Raw.
 type DelimRun struct {
 	From, To int
 	Char     byte
 }
 
-// LineScan holds the lexical spans extracted by a single pass of ScanLine over
-// a vocab.LineSlice.
 type LineScan struct {
-	// Tags are inline #tag spans with offsets relative to base.
-	Tags []profile.Tag
-	// Delims are inline delimiter runs (*, _, ~, `) with offsets relative to
-	// LineSlice.Raw.
+	Tags   []profile.Tag
 	Delims []DelimRun
-	// Math are prose '$' byte offsets relative to LineSlice.Raw.
-	Math []int
+	Math   []int
 }
 
-// LineScanner is a compiled [256]uint8 LUT-driven single-pass lexical scanner
-// over vocab.LineSlice.
+// LineScanner is a compiled [256]uint8 LUT-driven single-pass lexical scanner over vocab.LineSlice.
 type LineScanner struct {
 	lut    [256]uint8
 	active bool
 }
 
-// NewLineScanner compiles opts into a [256]uint8 LUT. Disabled triggers leave
-// their LUT entries at 0.
 func NewLineScanner(opts LineScanOptions) LineScanner {
 	var s LineScanner
-	if opts.Tags {
-		s.lut['#'] = scanClassTag
-		s.active = true
+	set := func(on bool, ch, cls byte) {
+		if on {
+			s.lut[ch] = cls
+			s.active = true
+		}
 	}
-	if opts.Asterisks {
-		s.lut['*'] = scanClassDelim
-		s.active = true
-	}
-	if opts.Underscores {
-		s.lut['_'] = scanClassDelim
-		s.active = true
-	}
-	if opts.Strike {
-		s.lut['~'] = scanClassDelim
-		s.active = true
-	}
-	if opts.Code {
-		s.lut['`'] = scanClassDelim
-		s.active = true
-	}
-	if opts.Math {
-		s.lut['$'] = scanClassMath
-		s.active = true
-	}
+	set(opts.Tags, '#', scanClassTag)
+	set(opts.Asterisks, '*', scanClassDelim)
+	set(opts.Underscores, '_', scanClassDelim)
+	set(opts.Strike, '~', scanClassDelim)
+	set(opts.Code, '`', scanClassDelim)
+	set(opts.Math, '$', scanClassMath)
 	return s
 }
 
-// Active reports whether at least one lexical trigger is enabled.
-func (s *LineScanner) Active() bool { return s.active }
-
-// LUT returns a pointer to the compiled 256-byte trigger table.
+func (s *LineScanner) Active() bool    { return s.active }
 func (s *LineScanner) LUT() *[256]uint8 { return &s.lut }
 
-// ScanLine runs a fused single-pass lexical scan over ls, returning all
-// enabled spans. Non-prose bytes (as marked by ls.ProseMask) are skipped.
-// Because every lexical trigger byte is ASCII (< 0x80), UTF-8 multi-byte
-// continuation and lead bytes never match the LUT and require zero rune
-// decoding in the common loop.
 func (s *LineScanner) ScanLine(ls vocab.LineSlice, base int) LineScan {
 	var out LineScan
 	if !s.active || len(ls.Raw) == 0 || ls.ProseMask == nil {
 		return out
 	}
 	raw := ls.Raw
-	n := len(raw)
-	for i := 0; i < n; {
+	for i, n := 0, len(raw); i < n; {
 		cls := s.lut[raw[i]]
-		if cls == scanClassNone {
-			i++
-			continue
-		}
-		if !ls.IsProse(i) {
+		if cls == scanClassNone || !ls.IsProse(i) {
 			i++
 			continue
 		}
@@ -116,19 +73,14 @@ func (s *LineScanner) ScanLine(ls vocab.LineSlice, base int) LineScan {
 		case scanClassTag:
 			if opensWordBefore(ls, i) {
 				if end := scanTagEnd(ls, i+1); end > i+1 {
-					out.Tags = append(out.Tags, profile.Tag{
-						From: base + i,
-						To:   base + end,
-						Name: raw[i+1 : end],
-					})
+					out.Tags = append(out.Tags, profile.Tag{From: base + i, To: base + end, Name: raw[i+1 : end]})
 					i = end
 					continue
 				}
 			}
 			i++
 		case scanClassDelim:
-			c := raw[i]
-			j := i + 1
+			c, j := raw[i], i+1
 			for j < n && raw[j] == c && ls.IsProse(j) {
 				j++
 			}
@@ -147,23 +99,12 @@ var (
 	mathLineScanner = NewLineScanner(LineScanOptions{Math: true})
 )
 
-// ScanLine is a convenience wrapper compiling opts and running one pass over ls.
 func ScanLine(ls vocab.LineSlice, base int, opts LineScanOptions) LineScan {
 	sc := NewLineScanner(opts)
 	return sc.ScanLine(ls, base)
 }
-
-// ScanTags extracts inline #tags from a pre-extracted vocab.LineSlice using
-// the shared compiled LUT scanner.
-func ScanTags(ls vocab.LineSlice, base int) []profile.Tag {
-	return tagLineScanner.ScanLine(ls, base).Tags
-}
-
-// ScanMath extracts prose '$' byte offsets from a pre-extracted vocab.LineSlice
-// using the shared compiled LUT scanner.
-func ScanMath(ls vocab.LineSlice) []int {
-	return mathLineScanner.ScanLine(ls, 0).Math
-}
+func ScanTags(ls vocab.LineSlice, base int) []profile.Tag { return tagLineScanner.ScanLine(ls, base).Tags }
+func ScanMath(ls vocab.LineSlice) []int                   { return mathLineScanner.ScanLine(ls, 0).Math }
 
 func opensWordBefore(ls vocab.LineSlice, i int) bool {
 	if i == 0 {
@@ -172,23 +113,21 @@ func opensWordBefore(ls vocab.LineSlice, i int) bool {
 	if !ls.IsProse(i - 1) {
 		return false
 	}
-	b := ls.Raw[i-1]
-	if b < utf8.RuneSelf {
-		return b == ' ' || b == '\t' || b == '\n' || b == '\v' || b == '\f' || b == '\r' || b == '(' || b == '[' || b == '{'
+	if b := ls.Raw[i-1]; b < utf8.RuneSelf {
+		return mdCharTable[b]&mdChSpace != 0 || b == '(' || b == '[' || b == '{'
 	}
 	r, _ := utf8.DecodeLastRuneInString(ls.Raw[:i])
 	return unicode.IsSpace(r) || unicode.In(r, unicode.Ps, unicode.Pi)
 }
 
 func scanTagEnd(ls vocab.LineSlice, i int) int {
-	raw := ls.Raw
-	n := len(raw)
+	raw, n := ls.Raw, len(ls.Raw)
 	if i >= n || !ls.IsProse(i) {
 		return i
 	}
 	var firstEnd int
 	if b := raw[i]; b < utf8.RuneSelf {
-		if !((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')) {
+		if mdCharTable[b]&mdChAlpha == 0 {
 			return i
 		}
 		firstEnd = i + 1
@@ -199,11 +138,10 @@ func scanTagEnd(ls vocab.LineSlice, i int) int {
 		}
 		firstEnd = i + sz
 	}
-	end, j := firstEnd, firstEnd
-	for j < n && ls.IsProse(j) {
-		b := raw[j]
-		if b < utf8.RuneSelf {
-			if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' {
+	end := firstEnd
+	for j := firstEnd; j < n && ls.IsProse(j); {
+		if b := raw[j]; b < utf8.RuneSelf {
+			if mdCharTable[b]&mdChAlnum != 0 || b == '_' {
 				j++
 				end = j
 				continue

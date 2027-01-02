@@ -156,38 +156,14 @@ func isLineCleanValidUTF8(line []byte) bool {
 		if i >= n {
 			return true
 		}
-		b0 := line[i]
-		if b0 < 0x80 {
+		if line[i] < 0x80 {
 			return false
 		}
-		switch {
-		case b0 >= 0xE0 && b0 < 0xF0:
-			if i+2 >= n {
-				return false
-			}
-			b1, b2 := line[i+1], line[i+2]
-			if (b1&0xC0) != 0x80 || (b2&0xC0) != 0x80 || (b0 == 0xE0 && b1 < 0xA0) || (b0 == 0xED && b1 >= 0xA0) {
-				return false
-			}
-			i += 3
-		case b0 >= 0xC2 && b0 < 0xE0:
-			if i+1 >= n || (line[i+1]&0xC0) != 0x80 {
-				return false
-			}
-			i += 2
-		case b0 >= 0xF0 && b0 <= 0xF4:
-			if i+3 >= n {
-				return false
-			}
-			b1, b2, b3 := line[i+1], line[i+2], line[i+3]
-			if (b1&0xC0) != 0x80 || (b2&0xC0) != 0x80 || (b3&0xC0) != 0x80 ||
-				(b0 == 0xF0 && b1 < 0x90) || (b0 == 0xF4 && b1 >= 0x90) {
-				return false
-			}
-			i += 4
-		default:
+		r, sz := utf8.DecodeRune(line[i:])
+		if r == utf8.RuneError && sz == 1 {
 			return false
 		}
+		i += sz
 	}
 	return true
 }
@@ -218,10 +194,7 @@ func sanitizeInBytes(src []byte) (clean []byte, hasBOM, hasCRLF, modified bool) 
 			dirtyAt = i
 			break
 		}
-		i = lineEnd
-		if i < n && src[i] == '\n' {
-			i++
-		}
+		i = min(lineEnd+1, n)
 	}
 	if dirtyAt < 0 {
 		return src, hasBOM, false, false

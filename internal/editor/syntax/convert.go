@@ -107,7 +107,7 @@ func MDToInSnapshot(mdSnap *doc.Snapshot) (*doc.Snapshot, error) {
 			sb.WriteString(kv.Value)
 		}
 		outBlocks = append(outBlocks, conv.node(profile.OpaqueBlock,
-			[]doc.Field{{Num: profile.FieldFlavor, Value: doc.Text("ref")}}, conv.litSlot(sb.String())))
+			[]doc.Field{{Num: profile.FieldFlavor, Value: doc.Text("ref")}}, literalSlot(marks, sb.String())))
 	}
 	if len(unrefRaw) > 0 {
 		outBlocks = append(outBlocks, conv.rawBlock("refdef", strings.Join(unrefRaw, "\n")))
@@ -132,18 +132,11 @@ func (c *mdToInConverter) node(kind doc.Kind, fields []doc.Field, slots ...doc.S
 	return doc.NewNodeWithID(c.alloc(), kind, c.inSchema.Canonical(kind, a), "", slots...)
 }
 
-func (c *mdToInConverter) litSlot(s string) doc.Slot {
-	if s == "" {
-		return doc.InlineSlot()
-	}
-	return doc.InlineSlot(doc.TextItem(s, c.marks.Empty()))
-}
-
 func (c *mdToInConverter) rawBlock(info, body string) *doc.Node {
 	return c.node(profile.OpaqueBlock, []doc.Field{
 		{Num: profile.FieldFlavor, Value: doc.Text("raw")},
 		{Num: profile.FieldInfo, Value: doc.Text(info)},
-	}, c.litSlot(body))
+	}, literalSlot(c.marks, body))
 }
 
 func (c *mdToInConverter) extInline(flavor, args, body string) doc.Item {
@@ -151,7 +144,7 @@ func (c *mdToInConverter) extInline(flavor, args, body string) doc.Item {
 	if args != "" {
 		fields = append(fields, doc.Field{Num: profile.FieldArgs, Value: doc.Text(args)})
 	}
-	return doc.NodeItem(c.node(profile.ExtInline, fields, c.litSlot(body)))
+	return doc.NodeItem(c.node(profile.ExtInline, fields, literalSlot(c.marks, body)))
 }
 
 func (c *mdToInConverter) convertChildren(nodes []*doc.Node) []*doc.Node {
@@ -178,11 +171,11 @@ func (c *mdToInConverter) convertBlock(n *doc.Node) *doc.Node {
 	case profile.Code:
 		return c.node(profile.Code,
 			[]doc.Field{{Num: profile.FieldInfo, Value: doc.Text(attrText(n, profile.FieldInfo))}},
-			c.litSlot(n.Slot(0).Content().Text()))
+			literalSlot(c.marks, n.Slot(0).Content().Text()))
 	case profile.Math:
 		return c.node(profile.Math,
 			[]doc.Field{{Num: profile.FieldDialect, Value: doc.Int(int64(attrInt(n, profile.FieldDialect, int(profile.DialectTeX))))}},
-			c.litSlot(n.Slot(0).Content().Text()))
+			literalSlot(c.marks, n.Slot(0).Content().Text()))
 	case profile.Figure:
 		return c.node(profile.Figure,
 			[]doc.Field{{Num: profile.FieldMedia, Value: doc.Text(attrText(n, profile.FieldMedia))}},
@@ -225,7 +218,7 @@ func (c *mdToInConverter) convertBlock(n *doc.Node) *doc.Node {
 			return c.node(profile.OpaqueBlock, []doc.Field{
 				{Num: profile.FieldFlavor, Value: doc.Text("footnote")},
 				{Num: profile.FieldInfo, Value: doc.Text(attrText(n, profile.FieldInfo))},
-			}, c.litSlot(body))
+			}, literalSlot(c.marks, body))
 		}
 		return c.rawBlock(flavor, body)
 	}
@@ -245,7 +238,7 @@ func (c *mdToInConverter) convertInline(items []doc.Item, inTable, singleLine bo
 			case profile.Formula:
 				out = append(out, doc.NodeItem(c.node(profile.Formula,
 					[]doc.Field{{Num: profile.FieldDialect, Value: doc.Int(int64(attrInt(n, profile.FieldDialect, int(profile.DialectTeX))))}},
-					c.litSlot(n.Slot(0).Content().Text()))))
+					literalSlot(c.marks, n.Slot(0).Content().Text()))))
 			case profile.OpaqueInline:
 				raw := attrText(n, profile.FieldRaw)
 				if raw == "" && n.NumSlots() > 0 {
@@ -470,43 +463,52 @@ func standaloneImageLine(items []doc.Item) (string, bool) {
 	return attrText(img, profile.FieldRaw), true
 }
 
+func hasFormattedItems(items []doc.Item) bool {
+	for _, it := range items {
+		if it.Node != nil || (it.Marks != nil && !it.Marks.Empty()) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasFormattedInline(in *doc.Inline) bool {
+	if in == nil || in.Len() == 0 {
+		return false
+	}
+	found := false
+	in.Each(func(_ int, it doc.Item) bool {
+		if it.Node != nil || (it.Marks != nil && !it.Marks.Empty()) {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
+}
+
 func adaptPasteNode(schema *doc.Schema, marks *doc.Interner, n *doc.Node, opt MarkdownSliceOptions) ([]*doc.Node, bool) {
 	switch n.Kind() {
 	case profile.Paragraph:
 		if parts, ok := splitParagraphStandaloneImages(n); ok {
-			out := make([]*doc.Node, 0, len(parts))
-			formatted := false
+			out, formatted := make([]*doc.Node, 0, len(parts)), false
 			for _, part := range parts {
 				if part.img != nil {
 					if opt.Picture != nil {
 						if pic, ok := opt.Picture(part.img.Source); ok {
-							out = append(out, profile.NewFigure(schema, pic, part.img.Alt))
-							formatted = true
+							out, formatted = append(out, profile.NewFigure(schema, pic, part.img.Alt)), true
 							continue
 						}
 					}
 					out = append(out, profile.NewParagraph(doc.TextItem(part.raw, marks.Empty())))
 					continue
 				}
-				for _, it := range part.items {
-					if it.Node != nil || (it.Marks != nil && !it.Marks.Empty()) {
-						formatted = true
-						break
-					}
-				}
+				formatted = formatted || hasFormattedItems(part.items)
 				out = append(out, profile.NewParagraph(part.items...))
 			}
 			return out, formatted
 		}
-		hasFmt := false
-		n.Slot(0).Content().Each(func(_ int, it doc.Item) bool {
-			if it.Node != nil || (it.Marks != nil && !it.Marks.Empty()) {
-				hasFmt = true
-				return false
-			}
-			return true
-		})
-		return []*doc.Node{n}, hasFmt
+		return []*doc.Node{n}, hasFormattedInline(n.Slot(0).Content())
 	case profile.Figure:
 		media, alt := attrText(n, profile.FieldMedia), n.Slot(0).Content().Text()
 		if opt.Picture != nil {

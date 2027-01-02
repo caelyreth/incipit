@@ -347,14 +347,41 @@ func coalesceDocItems(items []doc.Item) []doc.Item {
 	return out
 }
 
+func writeRepeat(b *strings.Builder, ch byte, n int) {
+	for range n {
+		b.WriteByte(ch)
+	}
+}
+
+func literalSlot(marks *doc.Interner, s string) doc.Slot {
+	if s == "" {
+		return doc.InlineSlot()
+	}
+	return doc.InlineSlot(doc.TextItem(s, marks.Empty()))
+}
+
+func hasTextItem(items []doc.Item) bool {
+	for _, k := range items {
+		if k.Node == nil && k.Text != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func stripCodeSpanPad(s string) string {
+	if len(s) >= 2 && s[0] == ' ' && s[len(s)-1] == ' ' && hasNonSpace(s) {
+		return s[1 : len(s)-1]
+	}
+	return s
+}
+
 func writeCodeSpan(b *strings.Builder, s string, escapePipe bool) {
 	if escapePipe {
 		s = strings.ReplaceAll(s, "|", `\|`)
 	}
 	n := maxCharRun(s, '`') + 1
-	for range n {
-		b.WriteByte('`')
-	}
+	writeRepeat(b, '`', n)
 	pad := len(s) > 0 && (s[0] == '`' || s[len(s)-1] == '`' || (len(s) >= 2 && s[0] == ' ' && s[len(s)-1] == ' ' && hasNonSpace(s)))
 	if pad {
 		b.WriteByte(' ')
@@ -363,9 +390,7 @@ func writeCodeSpan(b *strings.Builder, s string, escapePipe bool) {
 	if pad {
 		b.WriteByte(' ')
 	}
-	for range n {
-		b.WriteByte('`')
-	}
+	writeRepeat(b, '`', n)
 }
 
 func splitLF(s string) []string {
@@ -434,4 +459,81 @@ func appendLinkKids(out, kids []doc.Item, outer, empty *doc.MarkSet, linkMark do
 		out = append(out, doc.TextItem(kid.Text, ms.With(linkMark)))
 	}
 	return out
+}
+
+type tableColSpec struct {
+	align profile.Align
+	width int
+	fit   bool
+}
+
+func tableColSpecsOf(n *doc.Node) []tableColSpec {
+	v, ok := n.Attrs().Get(profile.FieldColumns)
+	if !ok || v.Kind() != doc.ValueList {
+		return nil
+	}
+	recs := v.Records()
+	cols := make([]tableColSpec, len(recs))
+	for i, rec := range recs {
+		if a, ok := rec.Get(profile.FieldColumnAlign); ok {
+			cols[i].align = profile.Align(a.Int())
+		}
+		if w, ok := rec.Get(profile.FieldColumnWidth); ok {
+			cols[i].width = int(w.Int())
+		}
+		if f, ok := rec.Get(profile.FieldColumnFit); ok {
+			cols[i].fit = f.Bool()
+		}
+	}
+	return cols
+}
+
+func makeTableColRecs(cols []tableColSpec, numCols int) []doc.Attrs {
+	numCols = max(numCols, 1)
+	colRecs := make([]doc.Attrs, numCols)
+	for i := range min(len(cols), numCols) {
+		c := cols[i]
+		var cf [3]doc.Field
+		n := 0
+		if c.align != profile.AlignStart {
+			cf[n] = doc.Field{Num: profile.FieldColumnAlign, Value: doc.Int(int64(c.align))}
+			n++
+		}
+		if c.width > 0 {
+			cf[n] = doc.Field{Num: profile.FieldColumnWidth, Value: doc.Int(int64(c.width))}
+			n++
+		}
+		if c.fit {
+			cf[n] = doc.Field{Num: profile.FieldColumnFit, Value: doc.Bool(true)}
+			n++
+		}
+		if n > 0 {
+			colRecs[i] = doc.MakeAttrs(cf[:n]...)
+		}
+	}
+	return colRecs
+}
+
+// skipTableProtected advances past '\\', backtick code spans, and inline '$...$'
+// inside a table row. Returns the new index and true if s[i] was handled.
+func skipTableProtected[S byteSeq](s S, i int) (int, bool) {
+	switch s[i] {
+	case '\\':
+		return min(i+2, len(s)), true
+	case '`':
+		run := countRun(s, i, '`')
+		if end := findClosingBackticks(s, i+run, run); end >= 0 {
+			return end + run, true
+		}
+		return i + run, true
+	case '$':
+		if run := countRun(s, i, '$'); run > 1 {
+			return i + run, true
+		}
+		if end, _, ok := findClosingDollar(s, i); ok {
+			return end + 1, true
+		}
+		return i + 1, true
+	}
+	return i, false
 }
