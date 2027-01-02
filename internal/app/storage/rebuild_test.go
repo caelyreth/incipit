@@ -267,3 +267,121 @@ func TestSaverOnCompactedZeroNodeChurn(t *testing.T) {
 		t.Fatal("OnCompacted snapshot missing fresh SourceFile")
 	}
 }
+
+func TestMarkdownFrontmatterStubAndFallbackSync(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+
+	createdWant := time.Date(2026, 1, 15, 8, 30, 0, 0, time.UTC)
+	updatedWant := time.Date(2026, 2, 20, 14, 45, 0, 0, time.UTC)
+
+	// 1. YAML frontmatter-only .md stub (no body bytes after closing ---).
+	yamlStub := filepath.Join(root, "stub_yaml.md")
+	if err := os.WriteFile(yamlStub, []byte("---\ntitle: YAML Stub\ncreated: 2026-01-15T08:30:00Z\nupdated: 2026-02-20T14:45:00Z\n---\n\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// 2. TOML frontmatter-only .md stub.
+	tomlStub := filepath.Join(root, "stub_toml.md")
+	if err := os.WriteFile(tomlStub, []byte("+++\ntitle = \"TOML Stub\"\ncreated = \"2026-01-15T08:30:00Z\"\nupdated = \"2026-02-20T14:45:00Z\"\n+++\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// 3. .md body without heading: Title, Created, Updated come from frontmatter.
+	mdBodyNoHeading := filepath.Join(root, "no_heading.md")
+	if err := os.WriteFile(mdBodyNoHeading, []byte("---\ntitle: Frontmatter Fallback\ncreated: 2026-01-15T08:30:00Z\nupdated: 2026-02-20T14:45:00Z\n---\n\nA body paragraph with #harbor.\n\n- [ ] Check mooring\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// 4. .md body WITH heading: Heading wins for Title; Created/Updated come from frontmatter.
+	mdWithHeading := filepath.Join(root, "with_heading.md")
+	if err := os.WriteFile(mdWithHeading, []byte("---\ntitle: Ignored FM Title\ncreated: 2026-01-15T08:30:00Z\nupdated: 2026-02-20T14:45:00Z\n---\n\n# Heading Wins\n\nBody copy.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	s := openStore(t, root)
+	defer s.Close()
+	nb, err := s.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(nb.Pages) != 4 {
+		t.Fatalf("loaded %d pages, want 4: %+v", len(nb.Pages), nb.Pages)
+	}
+
+	byPath := map[string]Page{}
+	for _, p := range nb.Pages {
+		byPath[p.Path] = p
+	}
+
+	for _, tc := range []struct {
+		rel      string
+		wantTit  string
+		wantStub bool
+	}{
+		{"stub_yaml.md", "YAML Stub", true},
+		{"stub_toml.md", "TOML Stub", true},
+		{"no_heading.md", "Frontmatter Fallback", false},
+		{"with_heading.md", "Heading Wins", false},
+	} {
+		p, ok := byPath[tc.rel]
+		if !ok {
+			t.Fatalf("missing indexed page %s", tc.rel)
+		}
+		if p.Format != FormatMarkdown {
+			t.Fatalf("%s: format = %v, want FormatMarkdown", tc.rel, p.Format)
+		}
+		if p.Title != tc.wantTit {
+			t.Fatalf("%s: title = %q, want %q", tc.rel, p.Title, tc.wantTit)
+		}
+		if !p.Created.Equal(createdWant) || !p.Updated.Equal(updatedWant) {
+			t.Fatalf("%s: times = (%v, %v), want (%v, %v)", tc.rel, p.Created, p.Updated, createdWant, updatedWant)
+		}
+		var isStub int
+		if err := s.db.QueryRow(`SELECT is_stub FROM files WHERE page_key = ?`, p.Key).Scan(&isStub); err != nil {
+			t.Fatalf("%s: query is_stub: %v", tc.rel, err)
+		}
+		if (isStub != 0) != tc.wantStub {
+			t.Fatalf("%s: is_stub = %d, want %v", tc.rel, isStub, tc.wantStub)
+		}
+		snap, err := s.LoadPage(p.Key, profile.SchemaFor(vocab.CapsMarkdown), doc.NewInterner())
+		if err != nil {
+			t.Fatalf("%s: LoadPage: %v", tc.rel, err)
+		}
+		if tc.wantStub && snap != nil {
+			t.Fatalf("%s: stub LoadPage returned non-nil snapshot", tc.rel)
+		}
+		if !tc.wantStub && snap == nil {
+			t.Fatalf("%s: non-stub LoadPage returned nil snapshot", tc.rel)
+		}
+	}
+
+	// Verify tasks were extracted on no_heading.md and survive a metadata-only
+	// touch through SyncExternal (same hash, newer mtime).
+	noHeadPage := byPath["no_heading.md"]
+	tasksBefore, err := s.TasksForPage(noHeadPage.Key)
+	if err != nil || len(tasksBefore) != 1 || tasksBefore[0].Text != "Check mooring" {
+		t.Fatalf("tasks before touch = %+v, err = %v", tasksBefore, err)
+	}
+	future := time.Now().Add(2 * time.Second)
+	if err := os.Chtimes(mdBodyNoHeading, future, future); err != nil {
+		t.Fatal(err)
+	}
+	// Also add an external .md frontmatter file to verify SyncExternal uses the
+	// same single-read/single-hash unified indexDiskBytes path.
+	extPath := filepath.Join(root, "external_added.md")
+	if err := os.WriteFile(extPath, []byte("---\ntitle: External MD\ncreated: 2026-01-15T08:30:00Z\nupdated: 2026-02-20T14:45:00Z\n---\n\nExternal body.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	extSync, err := s.SyncExternal(nb.NextKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(extSync.Added) != 1 || extSync.Added[0].Summary.Title != "External MD" || !extSync.Added[0].Created.Equal(createdWant) || !extSync.Added[0].Updated.Equal(updatedWant) {
+		t.Fatalf("SyncExternal Added = %+v", extSync.Added)
+	}
+	if len(extSync.Modified) != 0 {
+		t.Fatalf("metadata-only touch reported as Modified: %+v", extSync.Modified)
+	}
+	tasksAfter, err := s.TasksForPage(noHeadPage.Key)
+	if err != nil || !reflect.DeepEqual(tasksAfter, tasksBefore) {
+		t.Fatalf("metadata-only touch altered cached tasks: got %+v, want %+v", tasksAfter, tasksBefore)
+	}
+}

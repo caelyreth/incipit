@@ -339,8 +339,9 @@ type syncResult struct {
 }
 
 // syncIndex stat-diffs plain files on disk against .nosync/cache.sqlite,
-// using ParseMetaOnly (~512 B) for changed .in files and full parsing when
-// body content is present to keep summaries, tasks, and media_refs up to date.
+// reading and SHA-256 hashing each changed file once, scanning byte-0 metadata
+// uniformly for .in and .md (fast-pathing metadata-only stubs), and full-parsing
+// body content to keep summaries, tasks, and media_refs up to date.
 func (s *Store) syncIndex(ctx context.Context) (syncResult, error) {
 	meta, err := LoadWorkspaceMeta(s.root)
 	if err != nil {
@@ -391,11 +392,13 @@ func (s *Store) syncIndex(ctx context.Context) (syncResult, error) {
 
 	diskSet := make(map[string]bool, len(scan.files))
 	type indexedUpdate struct {
-		row   cachedFileRow
-		tasks []CachedTask
+		row      cachedFileRow
+		tasks    []CachedTask
+		statOnly bool
 	}
 	var updates []indexedUpdate
 	resultByRel := make(map[string]cachedFileRow, len(scan.files))
+	var ms syntax.MetaScanner
 
 	for _, df := range scan.files {
 		diskSet[df.relPath] = true
@@ -404,12 +407,24 @@ func (s *Store) syncIndex(ctx context.Context) (syncResult, error) {
 			resultByRel[df.relPath] = prev
 			continue
 		}
+		fullPath := filepath.Join(s.root, filepath.FromSlash(df.relPath))
+		raw, err := os.ReadFile(fullPath)
+		if err != nil {
+			continue
+		}
+		sum := sha256.Sum256(raw)
+		if hadPrev && bytes.Equal(prev.hash, sum[:]) && !prev.metaOnly {
+			prev.mtimeNS = df.mtimeNS
+			prev.size = df.size
+			updates = append(updates, indexedUpdate{row: prev, statOnly: true})
+			resultByRel[df.relPath] = prev
+			continue
+		}
 		key := prev.key
 		if !hadPrev {
 			key = allocKey(df.relPath)
 		}
-		fullPath := filepath.Join(s.root, filepath.FromSlash(df.relPath))
-		row, tasks, err := indexDiskFile(fullPath, df, key, prev, hadPrev)
+		row, tasks, err := indexDiskBytes(raw, sum, df, key, prev, hadPrev, &ms)
 		if err != nil {
 			continue
 		}
@@ -436,6 +451,12 @@ func (s *Store) syncIndex(ctx context.Context) (syncResult, error) {
 			}
 		}
 		for _, u := range updates {
+			if u.statOnly {
+				if err := refreshCacheFileStatTx(ctx, tx, u.row.key, u.row.mtimeNS, u.row.size); err != nil {
+					return syncResult{}, err
+				}
+				continue
+			}
 			if err := upsertCachePageTx(ctx, tx, u.row, u.tasks); err != nil {
 				return syncResult{}, err
 			}
@@ -556,11 +577,13 @@ func (s *Store) SyncExternal(minNextKey PageKey) (*ExternalSync, error) {
 
 	diskSet := make(map[string]bool, len(scan.files))
 	type indexedUpdate struct {
-		row   cachedFileRow
-		tasks []CachedTask
+		row      cachedFileRow
+		tasks    []CachedTask
+		statOnly bool
 	}
 	var updates []indexedUpdate
 	out := &ExternalSync{}
+	var ms syntax.MetaScanner
 
 	for _, df := range scan.files {
 		diskSet[df.relPath] = true
@@ -581,14 +604,14 @@ func (s *Store) SyncExternal(minNextKey PageKey) (*ExternalSync, error) {
 			// Metadata-only touch (identical content): refresh stat in cache only.
 			prev.mtimeNS = df.mtimeNS
 			prev.size = df.size
-			updates = append(updates, indexedUpdate{row: prev})
+			updates = append(updates, indexedUpdate{row: prev, statOnly: true})
 			continue
 		}
 		key := prev.key
 		if !hadPrev {
 			key = allocKey(df.relPath)
 		}
-		row, tasks, err := indexDiskFile(fullPath, df, key, prev, hadPrev)
+		row, tasks, err := indexDiskBytes(raw, sum, df, key, prev, hadPrev, &ms)
 		if err != nil {
 			continue
 		}
@@ -629,6 +652,12 @@ func (s *Store) SyncExternal(minNextKey PageKey) (*ExternalSync, error) {
 			}
 		}
 		for _, u := range updates {
+			if u.statOnly {
+				if err := refreshCacheFileStatTx(ctx, tx, u.row.key, u.row.mtimeNS, u.row.size); err != nil {
+					return nil, err
+				}
+				continue
+			}
 			if err := upsertCachePageTx(ctx, tx, u.row, u.tasks); err != nil {
 				return nil, err
 			}
@@ -644,30 +673,29 @@ func (s *Store) SyncExternal(minNextKey PageKey) (*ExternalSync, error) {
 	return out, nil
 }
 
-func indexDiskFile(fullPath string, df diskFile, key PageKey, prev cachedFileRow, hadPrev bool) (cachedFileRow, []CachedTask, error) {
+func indexDiskBytes(raw []byte, sum [32]byte, df diskFile, key PageKey, prev cachedFileRow, hadPrev bool, ms *syntax.MetaScanner) (cachedFileRow, []CachedTask, error) {
 	mtimeMS := time.Unix(0, df.mtimeNS).UnixMilli()
 	createdMS := mtimeMS
 	if hadPrev && prev.createdMS > 0 {
 		createdMS = prev.createdMS
 	}
+	updatedMS := mtimeMS
+
 	var hdr *syntax.MetaHeader
 	var hasHdr bool
-	if df.format == FormatIn {
-		hdr, hasHdr, _ = ScanMetaOnly(fullPath)
+	if ms != nil {
+		hdr, hasHdr = ms.Scan(df.format, raw)
+	} else if codec := syntax.CodecFor(df.format); codec != nil {
+		hdr, hasHdr = codec.ScanMeta(raw)
 	}
-	raw, err := os.ReadFile(fullPath)
-	if err != nil {
-		return cachedFileRow{}, nil, err
-	}
-	sum := sha256.Sum256(raw)
 
-	// Fast path: metadata-only stub .in file (no body bytes after /meta).
-	if df.format == FormatIn && hasHdr && len(bytes.TrimSpace(raw[min(hdr.EndByte, len(raw)):])) == 0 {
+	// Fast path: metadata-only stub file (no body bytes after byte-0 header)
+	// for both .in (/meta) and .md (YAML/TOML frontmatter).
+	if hasHdr && isMetaOnlyStub(df.format, raw, hdr.EndByte) {
 		summary := Summary{Title: hdr.Title}
 		if t := parseMetaTime(hdr.Created); !t.IsZero() {
 			createdMS = t.UnixMilli()
 		}
-		updatedMS := mtimeMS
 		if t := parseMetaTime(hdr.Updated); !t.IsZero() {
 			updatedMS = t.UnixMilli()
 		}
@@ -699,6 +727,9 @@ func indexDiskFile(fullPath string, df diskFile, key PageKey, prev cachedFileRow
 		if t := parseMetaTime(hdr.Created); !t.IsZero() {
 			createdMS = t.UnixMilli()
 		}
+		if t := parseMetaTime(hdr.Updated); !t.IsZero() {
+			updatedMS = t.UnixMilli()
+		}
 	}
 	tasks := collectTasks(snap.Root())
 	mediaRefs := collectMediaRefs(snap.Root())
@@ -710,7 +741,7 @@ func indexDiskFile(fullPath string, df diskFile, key PageKey, prev cachedFileRow
 		size:      df.size,
 		hash:      sum[:],
 		createdMS: createdMS,
-		updatedMS: mtimeMS,
+		updatedMS: updatedMS,
 		viewedMS:  prev.viewedMS,
 		isStub:    false,
 		summary:   summary,
@@ -722,16 +753,35 @@ func indexDiskFile(fullPath string, df diskFile, key PageKey, prev cachedFileRow
 	return row, tasks, nil
 }
 
+func isMetaOnlyStub(format syntax.FormatID, raw []byte, endByte int) bool {
+	src := raw
+	if format == FormatIn {
+		src = trimUTF8BOM(src)
+		if bytes.IndexByte(src, '\r') >= 0 {
+			src = bytes.ReplaceAll(src, []byte("\r\n"), []byte("\n"))
+		}
+	}
+	if endByte < 0 {
+		endByte = 0
+	}
+	return len(bytes.TrimSpace(src[min(endByte, len(src)):])) == 0
+}
+
 func parseMetaTime(s string) time.Time {
 	if s == "" {
 		return time.Time{}
 	}
-	for _, layout := range []string{time.RFC3339Nano, time.RFC3339} {
+	for _, layout := range []string{time.RFC3339Nano, time.RFC3339, time.DateOnly} {
 		if t, err := time.Parse(layout, s); err == nil {
 			return t
 		}
 	}
 	return time.Time{}
+}
+
+func refreshCacheFileStatTx(ctx context.Context, tx *sql.Tx, key PageKey, mtimeNS, size int64) error {
+	_, err := tx.ExecContext(ctx, `UPDATE files SET mtime_ns = ?, size = ? WHERE page_key = ?`, mtimeNS, size, key)
+	return err
 }
 
 func deleteCachePageTx(ctx context.Context, tx *sql.Tx, key PageKey) error {
@@ -1156,12 +1206,16 @@ func millisecondsOf(at time.Time) sql.NullInt64 {
 }
 
 // pageWrite is one page's record as it is now, and, when its content
-// changed, the snapshot and format to persist as a plain file.
+// changed, the snapshot, format, and optional pre-emitted/verified artifacts
+// to persist as a plain file.
 type pageWrite struct {
-	key     PageKey
-	summary Summary
-	snap    *doc.Snapshot
-	format  syntax.FormatID
+	key      PageKey
+	summary  Summary
+	snap     *doc.Snapshot
+	format   syntax.FormatID
+	raw      []byte
+	hasRaw   bool
+	reparsed *doc.Snapshot
 }
 
 // change is one batch of writes from the Saver.
@@ -1287,13 +1341,27 @@ func (s *Store) write(ctx context.Context, ch change, now time.Time) (map[PageKe
 		}
 
 		if page.snap != nil {
-			// Record in-flight draft in wal_drafts for crash safety before atomic save.
-			rawDraft, err := emitPlainBytes(page.snap, format)
-			if err != nil {
-				return nil, err
+			// Record in-flight draft in wal_drafts for crash safety before atomic
+			// save, reusing pre-emitted bytes from Saver.writePending when present.
+			rawDraft := page.raw
+			hasRaw := page.hasRaw && page.format == format
+			reparsed := page.reparsed
+			if !hasRaw {
+				if sf, ok := page.snap.UntouchedSource(); ok && sf.Format == uint8(format) {
+					rawDraft = sf.Bytes
+				} else {
+					var err error
+					rawDraft, err = emitPlainBytes(page.snap, format)
+					if err != nil {
+						return nil, err
+					}
+				}
+				hasRaw = true
+				reparsed = nil
 			}
-			if rawDraft == nil {
-				rawDraft = []byte{}
+			walBytes := rawDraft
+			if walBytes == nil {
+				walBytes = []byte{}
 			}
 			if _, err := s.db.ExecContext(ctx, `
 				INSERT INTO wal_drafts (page_key, rel_path, format, bytes, updated)
@@ -1301,11 +1369,11 @@ func (s *Store) write(ctx context.Context, ch change, now time.Time) (map[PageKe
 				ON CONFLICT (page_key) DO UPDATE SET
 					rel_path = excluded.rel_path, format = excluded.format,
 					bytes = excluded.bytes, updated = excluded.updated`,
-				page.key, relPath, int(format), rawDraft, nowMS); err != nil {
+				page.key, relPath, int(format), walBytes, nowMS); err != nil {
 				return nil, err
 			}
 
-			saved, err := SaveFile(fullPath, format, page.snap, s.echo)
+			saved, err := savePreparedFile(fullPath, format, page.snap, rawDraft, hasRaw, reparsed, s.echo)
 			if err != nil {
 				return nil, err
 			}

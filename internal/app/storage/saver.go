@@ -72,7 +72,7 @@ type Saver struct {
 	wrote      bool
 	lastBackup time.Time
 	now        func() time.Time
-	// verify checks serialized bytes before writing to disk.
+	// verify overrides round-trip verification before writing to disk when non-nil (tests).
 	verify func(prev, next *doc.Snapshot, raw []byte) error
 }
 
@@ -90,9 +90,6 @@ func (s *Store) Autosave() *Saver {
 		done:       make(chan struct{}),
 		lastBackup: time.Now(),
 		now:        time.Now,
-		verify: func(prev, next *doc.Snapshot, raw []byte) error {
-			return verifyContent(FormatIn, prev, next, raw)
-		},
 	}
 	go saver.run()
 	return saver
@@ -388,22 +385,34 @@ func (v *Saver) writePending() error {
 				}
 			}
 			w.format = format
-			raw, err := emitPlainBytes(snap, format)
-			if err != nil {
-				held[key] = fmt.Errorf("%w: page %d: %w", ErrHeld, key, err)
-				continue
-			}
-			var verifyErr error
-			if format == FormatMarkdown {
-				verifyErr = verifyContent(FormatMarkdown, saved[key], snap, raw)
+			var raw []byte
+			var err error
+			untouched := false
+			if sf, ok := snap.UntouchedSource(); ok && sf.Format == uint8(format) {
+				raw = sf.Bytes
+				untouched = sf.Hash != ([32]byte{})
 			} else {
+				raw, err = emitPlainBytes(snap, format)
+				if err != nil {
+					held[key] = fmt.Errorf("%w: page %d: %w", ErrHeld, key, err)
+					continue
+				}
+			}
+			var reparsed *doc.Snapshot
+			var verifyErr error
+			if v.verify != nil && format == FormatIn {
 				verifyErr = v.verify(saved[key], snap, raw)
+			} else if !untouched {
+				reparsed, verifyErr = verifyAndParseContent(format, saved[key], snap, raw)
 			}
 			if verifyErr != nil {
 				held[key] = fmt.Errorf("%w: page %d: %w", ErrHeld, key, verifyErr)
 				continue
 			}
 			w.snap = snap
+			w.raw = raw
+			w.hasRaw = true
+			w.reparsed = reparsed
 		}
 		work.pages = append(work.pages, w)
 	}

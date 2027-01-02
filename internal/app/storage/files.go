@@ -25,7 +25,10 @@ var (
 	ErrCorrupt = errors.New("storage: corrupt page content")
 )
 
-const metaScanPrefixBytes = 512
+const (
+	metaScanPrefixBytes = 512
+	metaScanMaxBytes    = 4096
+)
 
 // Plain-text document formats supported as notebook file truth.
 const (
@@ -69,18 +72,19 @@ func LoadFile(path string, caps vocab.CapabilitySet) (*LoadedFile, error) {
 			format = FormatIn
 		}
 	}
-	raw, err := os.ReadFile(path)
+	raw, info, err := readFileWithStat(path)
 	if err != nil {
 		return nil, err
 	}
-	info, err := os.Stat(path)
-	if err != nil {
-		return nil, err
-	}
-	hash := sha256.Sum256(raw)
 	snap, err := parsePlainBytes(raw, format, caps)
 	if err != nil {
 		return nil, fmt.Errorf("storage: load %s: %w", filepath.Base(path), err)
+	}
+	var hash [32]byte
+	if sf := snap.SourceFile(); sf != nil && sf.Hash != ([32]byte{}) && bytes.Equal(sf.Bytes, raw) {
+		hash = sf.Hash
+	} else {
+		hash = sha256.Sum256(raw)
 	}
 	return &LoadedFile{
 		Path:     path,
@@ -90,6 +94,44 @@ func LoadFile(path string, caps vocab.CapabilitySet) (*LoadedFile, error) {
 		Size:     info.Size(),
 		MtimeNS:  info.ModTime().UnixNano(),
 	}, nil
+}
+
+// readFileWithStat opens path once, stats the open descriptor, and reads the
+// full file into a buffer sized from info.Size(), avoiding a second path-lookup
+// os.Stat syscall.
+func readFileWithStat(path string) ([]byte, os.FileInfo, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, nil, err
+	}
+	size := int(info.Size())
+	if int64(size) != info.Size() || size < 0 {
+		size = 0
+	}
+	size++ // one extra byte so the final read observes io.EOF without growing
+	if size < 512 {
+		size = 512
+	}
+	data := make([]byte, 0, size)
+	for {
+		n, rerr := f.Read(data[len(data):cap(data)])
+		data = data[:len(data)+n]
+		if rerr != nil {
+			if errors.Is(rerr, io.EOF) {
+				rerr = nil
+			}
+			return data, info, rerr
+		}
+		if len(data) >= cap(data) {
+			d := append(data[:cap(data)], 0)
+			data = d[:len(data)]
+		}
+	}
 }
 
 // SavedFile is the outcome of an atomic plain-file save, including the
@@ -109,6 +151,22 @@ type SavedFile struct {
 // suppression, and returns a post-save compacted *doc.Snapshot whose detached
 // provenance points at the newly saved bytes with zero *doc.Node churn.
 func SaveFile(path string, format syntax.FormatID, snap *doc.Snapshot, echo *EchoTable) (*SavedFile, error) {
+	saved, err := savePreparedFile(path, format, snap, nil, false, nil, echo)
+	if err != nil {
+		return nil, err
+	}
+	// Copy Bytes when SaveFile borrowed an immutable UntouchedSource backing
+	// slice so callers cannot mutate snap.SourceFile().Bytes through SavedFile.
+	if sf := snap.SourceFile(); sf != nil && len(saved.Bytes) > 0 && &saved.Bytes[0] == &sf.Bytes[0] {
+		saved.Bytes = bytes.Clone(saved.Bytes)
+	}
+	return saved, nil
+}
+
+// savePreparedFile writes a plain-text page atomically, reusing pre-emitted
+// bytes (when hasPrepared is true) and/or a verified reparsed snapshot (when
+// non-nil) to eliminate duplicate emits, hashes, and parses during autosave.
+func savePreparedFile(path string, format syntax.FormatID, snap *doc.Snapshot, prepared []byte, hasPrepared bool, reparsed *doc.Snapshot, echo *EchoTable) (*SavedFile, error) {
 	if snap == nil {
 		return nil, fmt.Errorf("storage: save %s: nil snapshot", filepath.Base(path))
 	}
@@ -119,11 +177,28 @@ func SaveFile(path string, format syntax.FormatID, snap *doc.Snapshot, echo *Ech
 			format = FormatIn
 		}
 	}
-	out, err := emitPlainBytes(snap, format)
-	if err != nil {
-		return nil, fmt.Errorf("storage: emit %s: %w", filepath.Base(path), err)
+	out := prepared
+	if !hasPrepared {
+		if sf, ok := snap.UntouchedSource(); ok && sf.Format == uint8(format) {
+			out = sf.Bytes
+		} else {
+			var err error
+			out, err = emitPlainBytes(snap, format)
+			if err != nil {
+				return nil, fmt.Errorf("storage: emit %s: %w", filepath.Base(path), err)
+			}
+		}
 	}
-	hash := sha256.Sum256(out)
+
+	var hash [32]byte
+	if reparsed != nil && reparsed.SourceFile() != nil && reparsed.SourceFile().Format == uint8(format) && reparsed.SourceFile().Hash != ([32]byte{}) && bytes.Equal(reparsed.SourceFile().Bytes, out) {
+		hash = reparsed.SourceFile().Hash
+	} else if sf, ok := snap.UntouchedSource(); ok && sf.Format == uint8(format) && sf.Hash != ([32]byte{}) && bytes.Equal(sf.Bytes, out) {
+		hash = sf.Hash
+	} else {
+		hash = sha256.Sum256(out)
+	}
+
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, err
 	}
@@ -132,7 +207,7 @@ func SaveFile(path string, format syntax.FormatID, snap *doc.Snapshot, echo *Ech
 	if echo != nil {
 		echo.Record(path, hash)
 	}
-	err = writePreparedFile(path, func(w io.Writer) error {
+	err := writePreparedFile(path, func(w io.Writer) error {
 		if len(out) == 0 {
 			return nil
 		}
@@ -154,7 +229,7 @@ func SaveFile(path string, format syntax.FormatID, snap *doc.Snapshot, echo *Ech
 		size = info.Size()
 		mtimeNS = info.ModTime().UnixNano()
 	}
-	compacted := compactProvenance(snap, out, hash, format)
+	compacted := compactProvenanceWith(snap, out, hash, format, reparsed)
 	return &SavedFile{
 		Path:      path,
 		Format:    format,
@@ -187,14 +262,27 @@ func emitPlainBytes(snap *doc.Snapshot, format syntax.FormatID) ([]byte, error) 
 // releasing any older SourceFile buffers while preserving 100% of *doc.Node
 // pointers and keeping Store/Presenter caches warm.
 func compactProvenance(snap *doc.Snapshot, written []byte, hash [32]byte, format syntax.FormatID) *doc.Snapshot {
-	reparsed, err := parsePlainBytes(written, format, 0)
-	if err != nil || reparsed == nil || reparsed.SourceFile() == nil {
+	return compactProvenanceWith(snap, written, hash, format, nil)
+}
+
+func compactProvenanceWith(snap *doc.Snapshot, written []byte, hash [32]byte, format syntax.FormatID, reparsed *doc.Snapshot) *doc.Snapshot {
+	if sf, ok := snap.UntouchedSource(); ok && sf.Format == uint8(format) && sf.Hash == hash && bytes.Equal(sf.Bytes, written) {
 		return snap
+	}
+	if len(written) == 0 {
+		return snap
+	}
+	if reparsed == nil || reparsed.SourceFile() == nil || reparsed.SourceFile().Format != uint8(format) || !bytes.Equal(reparsed.SourceFile().Bytes, written) {
+		var err error
+		reparsed, err = parsePlainBytes(written, format, 0)
+		if err != nil || reparsed == nil || reparsed.SourceFile() == nil {
+			return snap
+		}
 	}
 	sf := *reparsed.SourceFile()
 	sf.Hash = hash
 	newFile := &sf
-	entries := map[doc.ID]doc.Provenance{}
+	entries := make(map[doc.ID]doc.Provenance, 16)
 	alignProvenance(snap.Root(), reparsed.Root(), reparsed, newFile, entries)
 	return snap.WithProvenance(newFile, entries)
 }
@@ -258,10 +346,48 @@ func rebindSourceFile(p doc.Provenance, f *doc.SourceFile) doc.Provenance {
 	return p
 }
 
-// ScanMetaOnly reads at most the first ~512 bytes of a .in file and scans its
-// byte-0 /meta block without reading or parsing the body. If /meta is present
+func trimUTF8BOM(b []byte) []byte {
+	if len(b) >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF {
+		return b[3:]
+	}
+	return b
+}
+
+func hasMetaHeaderPrefix(format syntax.FormatID, trimmed []byte) bool {
+	switch format {
+	case FormatIn:
+		i := 0
+		for i < len(trimmed) && trimmed[i] == '/' {
+			i++
+		}
+		if i == 0 || !bytes.HasPrefix(trimmed[i:], []byte("meta")) {
+			return false
+		}
+		rest := trimmed[i+len("meta"):]
+		return len(rest) == 0 || rest[0] == '\n' || rest[0] == '\r' || rest[0] == ' ' || rest[0] == '\t'
+	case FormatMarkdown:
+		return bytes.HasPrefix(trimmed, []byte("---\n")) ||
+			bytes.HasPrefix(trimmed, []byte("---\r\n")) ||
+			bytes.HasPrefix(trimmed, []byte("+++\n")) ||
+			bytes.HasPrefix(trimmed, []byte("+++\r\n"))
+	default:
+		return false
+	}
+}
+
+// ScanMetaOnly reads at most the first ~512 bytes of a .in or .md file and
+// scans its byte-0 metadata header (.in /meta or .md YAML/TOML frontmatter)
+// without reading or parsing the body. If a metadata header starts at byte 0
 // and extends past 512 bytes, it reads up to 4 KiB to complete the header.
 func ScanMetaOnly(path string) (*syntax.MetaHeader, bool, error) {
+	format, ok := DetectFormat(path)
+	if !ok {
+		return nil, false, nil
+	}
+	codec := syntax.CodecFor(format)
+	if codec == nil {
+		return nil, false, nil
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, false, err
@@ -273,23 +399,23 @@ func ScanMetaOnly(path string) (*syntax.MetaHeader, bool, error) {
 		return nil, false, err
 	}
 	head := buf[:n]
-	if hdr, ok := syntax.CodecFor(FormatIn).ScanMeta(head); ok {
-		return hdr, true, nil
+	trimmed := trimUTF8BOM(head)
+	if hdr, ok := codec.ScanMeta(head); ok {
+		// FormatIn treats an unclosed /meta at EOF as closed; if the header
+		// reached the end of the 512 B prefix, expand to 4 KiB so long /meta
+		// headers are not truncated.
+		if n < len(buf) || format != FormatIn || hdr.EndByte+bytes.Count(trimmed, []byte{'\r'}) < len(trimmed)-1 {
+			return hdr, true, nil
+		}
 	}
-	// If the file starts with "/meta" (or BOM + "/meta") and reached 512 bytes
-	// without closing, read a larger header prefix (up to 4 KiB).
-	trimmed := head
-	if len(trimmed) >= 3 && trimmed[0] == 0xEF && trimmed[1] == 0xBB && trimmed[2] == 0xBF {
-		trimmed = trimmed[3:]
-	}
-	if n == len(buf) && bytes.HasPrefix(trimmed, []byte("/meta")) {
-		more := make([]byte, 4096)
+	if n == len(buf) && hasMetaHeaderPrefix(format, trimmed) {
+		more := make([]byte, metaScanMaxBytes)
 		copy(more, head)
 		n2, rerr := io.ReadFull(f, more[n:])
 		if rerr != nil && !errors.Is(rerr, io.EOF) && !errors.Is(rerr, io.ErrUnexpectedEOF) {
 			return nil, false, rerr
 		}
-		if hdr, ok := syntax.CodecFor(FormatIn).ScanMeta(more[:n+n2]); ok {
+		if hdr, ok := codec.ScanMeta(more[:n+n2]); ok {
 			return hdr, true, nil
 		}
 	}
@@ -297,7 +423,15 @@ func ScanMetaOnly(path string) (*syntax.MetaHeader, bool, error) {
 }
 
 // verifyContent checks that serialized plain-text bytes round-trip cleanly.
-func verifyContent(format syntax.FormatID, _, next *doc.Snapshot, raw []byte) error {
+func verifyContent(format syntax.FormatID, prev, next *doc.Snapshot, raw []byte) error {
+	_, err := verifyAndParseContent(format, prev, next, raw)
+	return err
+}
+
+// verifyAndParseContent parses serialized plain-text bytes in format, confirms
+// round-trip fidelity, and returns the parsed snapshot so autosave compaction
+// can reuse it without parsing a second time.
+func verifyAndParseContent(format syntax.FormatID, _, next *doc.Snapshot, raw []byte) (*doc.Snapshot, error) {
 	var schema *doc.Schema
 	if next != nil {
 		schema = next.Schema()
@@ -308,16 +442,19 @@ func verifyContent(format syntax.FormatID, _, next *doc.Snapshot, raw []byte) er
 	}
 	back, err := codec.ParseWith(raw, schema)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrCorrupt, err)
+		return nil, fmt.Errorf("%w: %v", ErrCorrupt, err)
 	}
-	again, err := emitPlainBytes(back, format)
+	if sf, ok := back.UntouchedSource(); ok && sf.Format == uint8(format) && bytes.Equal(sf.Bytes, raw) {
+		return back, nil
+	}
+	again, err := codec.EmitBytes(back)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrCorrupt, err)
+		return nil, fmt.Errorf("%w: %v", ErrCorrupt, err)
 	}
 	if !bytes.Equal(again, raw) {
-		return fmt.Errorf("%w: round-trip mismatch", ErrCorrupt)
+		return nil, fmt.Errorf("%w: round-trip mismatch", ErrCorrupt)
 	}
-	return nil
+	return back, nil
 }
 
 // CachedTask is one task item extracted from a sheet and keyed by its

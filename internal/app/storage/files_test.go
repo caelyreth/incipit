@@ -6,11 +6,13 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/caelyreth/incipit/internal/editor/doc"
+	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/editor/syntax"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 )
@@ -275,5 +277,325 @@ func TestWorkspaceMetaTOMLRoundTrip(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("round-trip mismatch:\ngot:  %+v\nwant: %+v\nraw:\n%s", got, want, raw)
+	}
+}
+
+func TestLoadFileSingleOpenSizesAndHashes(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+
+	cases := []struct {
+		name string
+		data []byte
+		caps vocab.CapabilitySet
+		want syntax.FormatID
+	}{
+		{"empty.in", nil, vocab.CapsIn, FormatIn},
+		{"small.in", []byte("= Small\n\nBody.\n"), vocab.CapsIn, FormatIn},
+		{"large.md", []byte("# Large\n\n" + strings.Repeat("Waves across the harbor stones.\n\n", 200)), vocab.CapsMarkdown, FormatMarkdown},
+	}
+	for _, tc := range cases {
+		p := filepath.Join(dir, tc.name)
+		if err := os.WriteFile(p, tc.data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		loaded, err := LoadFile(p, tc.caps)
+		if err != nil {
+			t.Fatalf("%s: LoadFile error: %v", tc.name, err)
+		}
+		if loaded.Format != tc.want {
+			t.Fatalf("%s: format = %v, want %v", tc.name, loaded.Format, tc.want)
+		}
+		if wantHash := sha256.Sum256(tc.data); loaded.Hash != wantHash {
+			t.Fatalf("%s: hash mismatch", tc.name)
+		}
+		if loaded.Size != info.Size() || loaded.MtimeNS != info.ModTime().UnixNano() {
+			t.Fatalf("%s: stat mismatch got (%d, %d) want (%d, %d)", tc.name, loaded.Size, loaded.MtimeNS, info.Size(), info.ModTime().UnixNano())
+		}
+	}
+}
+
+func TestScanMetaOnlyUnifiedInAndMarkdown(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	bigBody := strings.Repeat("The tide rises and falls across the harbor stones.\n\n", 1200)
+
+	// 1. Markdown YAML frontmatter within 512 B + 64 KiB body.
+	yamlShort := filepath.Join(dir, "yaml_short.md")
+	yamlShortContent := "---\ntitle: YAML Short\ncreated: 2026-01-02T03:04:05Z\nupdated: 2026-02-03T04:05:06Z\ntags: [harbor, tide]\n---\n\n" + bigBody
+	if err := os.WriteFile(yamlShort, []byte(yamlShortContent), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	hdr, ok, err := ScanMetaOnly(yamlShort)
+	if err != nil || !ok {
+		t.Fatalf("yamlShort ScanMetaOnly = (%+v, %v, %v)", hdr, ok, err)
+	}
+	if hdr.Title != "YAML Short" || hdr.Created != "2026-01-02T03:04:05Z" || hdr.Updated != "2026-02-03T04:05:06Z" || len(hdr.Tags) != 2 {
+		t.Fatalf("yamlShort hdr = %+v", hdr)
+	}
+
+	// 2. Markdown TOML frontmatter within 512 B + 64 KiB body.
+	tomlShort := filepath.Join(dir, "toml_short.md")
+	tomlShortContent := "+++\ntitle = \"TOML Short\"\ncreated = \"2026-03-01T00:00:00Z\"\nupdated = \"2026-03-05T12:00:00Z\"\ntags = [\"north\", \"south\"]\n+++\n\n" + bigBody
+	if err := os.WriteFile(tomlShort, []byte(tomlShortContent), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	hdr, ok, err = ScanMetaOnly(tomlShort)
+	if err != nil || !ok {
+		t.Fatalf("tomlShort ScanMetaOnly = (%+v, %v, %v)", hdr, ok, err)
+	}
+	if hdr.Title != "TOML Short" || hdr.Created != "2026-03-01T00:00:00Z" || hdr.Updated != "2026-03-05T12:00:00Z" || len(hdr.Tags) != 2 {
+		t.Fatalf("tomlShort hdr = %+v", hdr)
+	}
+
+	// 3. Markdown YAML frontmatter exceeding 512 B (triggers 4 KiB expansion), with UTF-8 BOM & CRLF.
+	yamlLong := filepath.Join(dir, "yaml_long.markdown")
+	var yl bytes.Buffer
+	yl.WriteString("\xEF\xBB\xBF---\r\n")
+	for i := range 16 {
+		yl.WriteString("note_pad_" + string(rune('a'+i)) + ": " + strings.Repeat("x", 36) + "\r\n")
+	}
+	yl.WriteString("title: Expanded YAML\r\ncreated: 2026-04-01T00:00:00Z\r\n---\r\n\r\n")
+	yl.WriteString(bigBody)
+	if err := os.WriteFile(yamlLong, yl.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	hdr, ok, err = ScanMetaOnly(yamlLong)
+	if err != nil || !ok {
+		t.Fatalf("yamlLong ScanMetaOnly = (%+v, %v, %v)", hdr, ok, err)
+	}
+	if hdr.Title != "Expanded YAML" || hdr.Created != "2026-04-01T00:00:00Z" {
+		t.Fatalf("yamlLong hdr = %+v", hdr)
+	}
+
+	// 4. Markdown TOML frontmatter exceeding 512 B (triggers 4 KiB expansion).
+	tomlLong := filepath.Join(dir, "toml_long.md")
+	var tl bytes.Buffer
+	tl.WriteString("+++\n")
+	for i := range 16 {
+		tl.WriteString("pad_" + string(rune('a'+i)) + " = \"" + strings.Repeat("y", 36) + "\"\n")
+	}
+	tl.WriteString("title = \"Expanded TOML\"\nupdated = \"2026-05-01T00:00:00Z\"\n+++\n\n")
+	tl.WriteString(bigBody)
+	if err := os.WriteFile(tomlLong, tl.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	hdr, ok, err = ScanMetaOnly(tomlLong)
+	if err != nil || !ok {
+		t.Fatalf("tomlLong ScanMetaOnly = (%+v, %v, %v)", hdr, ok, err)
+	}
+	if hdr.Title != "Expanded TOML" || hdr.Updated != "2026-05-01T00:00:00Z" {
+		t.Fatalf("tomlLong hdr = %+v", hdr)
+	}
+
+	// 5. .in /meta exceeding 512 B with CRLF (must expand to 4 KiB instead of truncating at 512 B).
+	inLong := filepath.Join(dir, "in_long.in")
+	var il bytes.Buffer
+	il.WriteString("/meta\r\n")
+	for i := range 16 {
+		il.WriteString("/pad_" + string(rune('a'+i)) + " = " + strings.Repeat("z", 36) + "\r\n")
+	}
+	il.WriteString("/title = Expanded In\r\n/created = 2026-06-01T00:00:00Z\r\n/\r\n\r\n")
+	il.WriteString(bigBody)
+	if err := os.WriteFile(inLong, il.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	hdr, ok, err = ScanMetaOnly(inLong)
+	if err != nil || !ok {
+		t.Fatalf("inLong ScanMetaOnly = (%+v, %v, %v)", hdr, ok, err)
+	}
+	if hdr.Title != "Expanded In" || hdr.Created != "2026-06-01T00:00:00Z" {
+		t.Fatalf("inLong hdr = %+v", hdr)
+	}
+
+	// 6. Plain Markdown without frontmatter and unrecognized extension return (nil, false, nil).
+	noMeta := filepath.Join(dir, "plain.md")
+	if err := os.WriteFile(noMeta, []byte("# Just a Heading\n\nBody.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if hdr, ok, err := ScanMetaOnly(noMeta); err != nil || ok || hdr != nil {
+		t.Fatalf("noMeta ScanMetaOnly = (%+v, %v, %v), want (nil, false, nil)", hdr, ok, err)
+	}
+	txtFile := filepath.Join(dir, "notes.txt")
+	if err := os.WriteFile(txtFile, []byte("---\ntitle: Ignored\n---\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if hdr, ok, err := ScanMetaOnly(txtFile); err != nil || ok || hdr != nil {
+		t.Fatalf("txtFile ScanMetaOnly = (%+v, %v, %v), want (nil, false, nil)", hdr, ok, err)
+	}
+}
+
+func TestSaveFileUntouchedSkipAndFormatGuard(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+
+	// Untouched .in snapshot skips re-parsing/compaction and returns the exact same *doc.Snapshot.
+	inSrc := []byte("= Title\n\nParagraph text.\n")
+	inSnap, err := syntax.CodecFor(FormatIn).Parse(inSrc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	echo := NewEchoTable()
+	inPath := filepath.Join(dir, "untouched.in")
+	savedIn, err := SaveFile(inPath, FormatIn, inSnap, echo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if savedIn.Compacted != inSnap {
+		t.Fatal("expected SaveFile on untouched .in snapshot to skip compaction and return input snapshot")
+	}
+	// Mutating SavedFile.Bytes must not corrupt inSnap.SourceFile().Bytes.
+	savedIn.Bytes[0] = 'X'
+	if inSnap.SourceFile().Bytes[0] != '=' {
+		t.Fatal("mutating SavedFile.Bytes corrupted snapshot SourceFile.Bytes")
+	}
+
+	// Untouched .md snapshot saved as FormatMarkdown skips compaction too.
+	mdSrc := []byte("# Heading\n\nSome _em_ text.\n")
+	mdSnap, err := syntax.CodecFor(FormatMarkdown).Parse(mdSrc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mdPath := filepath.Join(dir, "untouched.md")
+	savedMD, err := SaveFile(mdPath, FormatMarkdown, mdSnap, echo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if savedMD.Compacted != mdSnap {
+		t.Fatal("expected SaveFile on untouched .md snapshot to skip compaction and return input snapshot")
+	}
+
+	// Format guard: saving an untouched .md snapshot as FormatIn must NOT reuse raw .md bytes.
+	crossPath := filepath.Join(dir, "cross.in")
+	savedCross, err := SaveFile(crossPath, FormatIn, mdSnap, echo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if savedCross.Compacted == mdSnap {
+		t.Fatal("cross-format save must not reuse source snapshot without re-compacting")
+	}
+	if !bytes.HasPrefix(savedCross.Bytes, []byte("= Heading")) {
+		t.Fatalf("cross-format .md -> .in leaked raw markdown bytes: %q", savedCross.Bytes)
+	}
+}
+
+func TestAutosaveSingleEmitCompactionAndUntouchedSkip(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	s := openStore(t, root)
+	defer s.Close()
+
+	// Test both .in and .md modified -> compacted -> untouched-skip lifecycle.
+	cases := []struct {
+		name   string
+		key    PageKey
+		format syntax.FormatID
+		src    []byte
+		edit   string
+	}{
+		{"in", 1, FormatIn, []byte("= First\n\nOriginal paragraph.\n"), "Edited .in paragraph."},
+		{"md", 2, FormatMarkdown, []byte("# Second\n\nOriginal _markdown_ paragraph.\n"), "Edited .md paragraph."},
+	}
+
+	saver := s.Autosave()
+	defer saver.Close()
+
+	var mu sync.Mutex
+	gotCompacted := map[PageKey]*doc.Snapshot{}
+	saver.OnCompacted(func(key PageKey, compacted *doc.Snapshot) {
+		mu.Lock()
+		gotCompacted[key] = compacted
+		mu.Unlock()
+	})
+
+	for _, tc := range cases {
+		base, err := syntax.CodecFor(tc.format).Parse(tc.src)
+		if err != nil {
+			t.Fatalf("%s: parse: %v", tc.name, err)
+		}
+		// Mutate the second block (paragraph) so UntouchedSource() becomes false.
+		para := base.Root().Slot(0).Child(1)
+		tx := base.Begin(doc.Origin{Class: doc.OriginTyping})
+		if err := tx.Apply(doc.EditText{
+			At:    doc.SlotRef{Node: para.ID()},
+			To:    para.Slot(0).Len(),
+			Items: []doc.Item{doc.TextItem(tc.edit, nil)},
+		}); err != nil {
+			t.Fatalf("%s: edit: %v", tc.name, err)
+		}
+		edited, _ := tx.Commit()
+		if _, ok := edited.UntouchedSource(); ok {
+			t.Fatalf("%s: edited snapshot unexpectedly reports UntouchedSource", tc.name)
+		}
+		ptrsBefore := collectNodePointers(edited.Root())
+
+		saver.ContentWithFormat(tc.key, tc.format, Summarize(edited.Root()), edited)
+		if err := saver.Flush(); err != nil {
+			t.Fatalf("%s: flush edited: %v", tc.name, err)
+		}
+
+		mu.Lock()
+		comp := gotCompacted[tc.key]
+		mu.Unlock()
+		if comp == nil || comp == edited {
+			t.Fatalf("%s: expected fresh compacted snapshot, got %v", tc.name, comp)
+		}
+		if comp.Root() != edited.Root() || comp.Shape() != edited.Shape() {
+			t.Fatalf("%s: compacted snapshot churned Root/Shape", tc.name)
+		}
+		if !reflect.DeepEqual(ptrsBefore, collectNodePointers(comp.Root())) {
+			t.Fatalf("%s: compacted snapshot churned *doc.Node pointers", tc.name)
+		}
+		sf, ok := comp.UntouchedSource()
+		if !ok || sf == nil || sf.Format != uint8(tc.format) {
+			t.Fatalf("%s: compacted snapshot missing untouched SourceFile for format %v", tc.name, tc.format)
+		}
+
+		// Verify disk bytes, SHA-256, and cleared wal_drafts.
+		rel, _, found := s.PagePath(tc.key)
+		if !found {
+			t.Fatalf("%s: PagePath not found", tc.name)
+		}
+		onDisk, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatalf("%s: read disk: %v", tc.name, err)
+		}
+		if !bytes.Equal(onDisk, sf.Bytes) || sf.Hash != sha256.Sum256(onDisk) {
+			t.Fatalf("%s: compacted SourceFile bytes/hash mismatch disk", tc.name)
+		}
+		var walCount int
+		if err := s.db.QueryRow(`SELECT COUNT(*) FROM wal_drafts WHERE page_key = ?`, tc.key).Scan(&walCount); err != nil || walCount != 0 {
+			t.Fatalf("%s: wal_drafts count = %d, err = %v, want 0", tc.name, walCount, err)
+		}
+
+		// Second save with the already-compacted untouched snapshot must skip
+		// compaction and return the exact same *doc.Snapshot pointer.
+		mu.Lock()
+		delete(gotCompacted, tc.key)
+		mu.Unlock()
+		saver.ContentWithFormat(tc.key, tc.format, Summarize(comp.Root()), comp)
+		if err := saver.Flush(); err != nil {
+			t.Fatalf("%s: flush untouched: %v", tc.name, err)
+		}
+		mu.Lock()
+		comp2 := gotCompacted[tc.key]
+		mu.Unlock()
+		if comp2 != comp {
+			t.Fatalf("%s: untouched autosave did not skip compaction (returned new snapshot)", tc.name)
+		}
+
+		// Reloading from disk must preserve edited content.
+		schema := profile.SchemaFor(tc.format.Capabilities())
+		reloaded, err := s.LoadPage(tc.key, schema, doc.NewInterner())
+		if err != nil || reloaded == nil {
+			t.Fatalf("%s: LoadPage: %v, %v", tc.name, reloaded, err)
+		}
+		if got := reloaded.Root().Slot(0).Child(1).Text(); got != tc.edit {
+			t.Fatalf("%s: reloaded text = %q, want %q", tc.name, got, tc.edit)
+		}
 	}
 }
