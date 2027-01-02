@@ -258,10 +258,11 @@ func (h *History) after(e *Entry) []*Entry {
 
 // undoStep is a step's inverse, and the steps its entry made after it.
 type undoStep struct {
-	ops      []Op
-	after    Steps
-	provUndo []provChange
-	provFile *SourceFile
+	ops        []Op
+	after      Steps
+	provUndo   []provChange
+	provFile   *SourceFile
+	provIntact bool
 }
 
 // invert returns the inverse of layers, newest step first, and the steps
@@ -277,7 +278,7 @@ func invert(layers []Layer, later []*Entry) ([]undoStep, Steps) {
 	}
 	undo := make([]undoStep, 0, len(steps))
 	for i := len(steps) - 1; i >= 0; i-- {
-		undo = append(undo, undoStep{ops: steps[i].inverse, after: steps[i+1:], provUndo: steps[i].provUndo, provFile: steps[i].provFile})
+		undo = append(undo, undoStep{ops: steps[i].inverse, after: steps[i+1:], provUndo: steps[i].provUndo, provFile: steps[i].provFile, provIntact: steps[i].provIntact})
 	}
 	return undo, over
 }
@@ -306,11 +307,16 @@ func (p *Plan) Apply(tx *Tx) error {
 				return err
 			}
 		}
-		if len(p.over) == 0 && len(u.provUndo) > 0 && u.provFile == tx.file && (tx.file != nil || tx.prov != nil) && len(tx.steps) > applied {
-			if rev := tx.applyProvChanges(u.provUndo); len(rev) > 0 {
-				last := tx.steps[len(tx.steps)-1]
-				last.provUndo = append(last.provUndo, rev...)
-				last.provFile = tx.file
+		if len(p.over) == 0 && u.provFile == tx.file && (tx.file != nil || tx.prov != nil) && len(tx.steps) > applied {
+			if len(u.provUndo) > 0 {
+				if rev := tx.applyProvChanges(u.provUndo); len(rev) > 0 {
+					last := tx.steps[len(tx.steps)-1]
+					last.provUndo = append(last.provUndo, rev...)
+					last.provFile = tx.file
+				}
+			}
+			if start == 0 && !tx.provDirty && u.provIntact && tx.file != nil {
+				tx.intact = true
 			}
 		}
 	}

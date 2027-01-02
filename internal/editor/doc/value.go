@@ -110,11 +110,31 @@ type Attrs struct {
 // MakeAttrs builds attributes from fields in any order. A later field with
 // the same number replaces an earlier one.
 func MakeAttrs(fields ...Field) Attrs {
-	var a Attrs
-	for _, f := range fields {
-		a = a.With(f.Num, f.Value)
+	switch len(fields) {
+	case 0:
+		return Attrs{}
+	case 1:
+		return Attrs{fields: []Field{fields[0]}}
+	case 2:
+		switch {
+		case fields[0].Num < fields[1].Num:
+			return Attrs{fields: []Field{fields[0], fields[1]}}
+		case fields[0].Num > fields[1].Num:
+			return Attrs{fields: []Field{fields[1], fields[0]}}
+		default:
+			return Attrs{fields: []Field{fields[1]}}
+		}
 	}
-	return a
+	out := make([]Field, 0, len(fields))
+	for _, f := range fields {
+		i, ok := slices.BinarySearchFunc(out, f.Num, func(x Field, n uint16) int { return int(x.Num) - int(n) })
+		if ok {
+			out[i] = f
+		} else {
+			out = slices.Insert(out, i, f)
+		}
+	}
+	return Attrs{fields: out}
 }
 
 func (a Attrs) Len() int        { return len(a.fields) }

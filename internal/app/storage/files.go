@@ -261,20 +261,14 @@ func alignProvenance(dst, src *doc.Node, reparsed *doc.Snapshot, newFile *doc.So
 }
 
 func rebindSourceFile(p doc.Provenance, f *doc.SourceFile) doc.Provenance {
-	if p.Raw != nil {
-		c := *p.Raw
-		c.File = f
-		p.Raw = &c
+	if p.Raw.File != nil {
+		p.Raw.File = f
 	}
-	if p.LeadTrivia != nil {
-		c := *p.LeadTrivia
-		c.File = f
-		p.LeadTrivia = &c
+	if p.LeadTrivia.File != nil {
+		p.LeadTrivia.File = f
 	}
-	if p.TrailTrivia != nil {
-		c := *p.TrailTrivia
-		c.File = f
-		p.TrailTrivia = &c
+	if p.TrailTrivia.File != nil {
+		p.TrailTrivia.File = f
 	}
 	return p
 }

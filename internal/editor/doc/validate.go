@@ -5,6 +5,10 @@ import (
 	"strings"
 )
 
+func nodeInvalid(spec *KindSpec, n *Node, format string, args ...any) error {
+	return fmt.Errorf("%w: %s %s: %s", ErrInvalid, spec.Name, n.id, fmt.Sprintf(format, args...))
+}
+
 // validateNode checks one node's local validity and canonical form: its
 // slots against its kind, the kinds and marks they hold, its attributes,
 // and whatever its kind adds.
@@ -13,11 +17,8 @@ func validateNode(schema *Schema, marks *Interner, n *Node) error {
 	if !ok {
 		return fmt.Errorf("%w: %s has an undeclared kind %d", ErrInvalid, n.id, n.kind)
 	}
-	fail := func(format string, args ...any) error {
-		return fmt.Errorf("%w: %s %s: %s", ErrInvalid, spec.Name, n.id, fmt.Sprintf(format, args...))
-	}
 	if len(n.slots) != len(spec.Slots) {
-		return fail("has %d slots, its kind declares %d", len(n.slots), len(spec.Slots))
+		return nodeInvalid(spec, n, "has %d slots, its kind declares %d", len(n.slots), len(spec.Slots))
 	}
 	if err := validAttrs(spec.Name, spec.Fields, n.attrs); err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalid, err)
@@ -25,14 +26,14 @@ func validateNode(schema *Schema, marks *Interner, n *Node) error {
 	for i, slot := range spec.Slots {
 		s := n.slots[i]
 		if s.inline == slot.Blocks {
-			return fail("slot %s has the wrong type", slot.Name)
+			return nodeInvalid(spec, n, "slot %s has the wrong type", slot.Name)
 		}
 		if slot.Blocks {
 			var err error
 			s.each(func(_ int, child *Node) bool {
 				cspec, ok := schema.Kind(child.kind)
 				if !ok || cspec.Placement != PlaceBlock || slot.Accepts == nil || !slot.Accepts(child.kind) {
-					err = fail("slot %s does not accept a %s", slot.Name, schema.KindName(child.kind))
+					err = nodeInvalid(spec, n, "slot %s does not accept a %s", slot.Name, schema.KindName(child.kind))
 				}
 				return err == nil
 			})
@@ -42,12 +43,12 @@ func validateNode(schema *Schema, marks *Interner, n *Node) error {
 			continue
 		}
 		if err := validInline(schema, marks, slot, s.Content()); err != nil {
-			return fail("slot %s: %v", slot.Name, err)
+			return nodeInvalid(spec, n, "slot %s: %v", slot.Name, err)
 		}
 	}
 	if spec.Check != nil {
 		if err := spec.Check(n); err != nil {
-			return fail("%v", err)
+			return nodeInvalid(spec, n, "%v", err)
 		}
 	}
 	return nil

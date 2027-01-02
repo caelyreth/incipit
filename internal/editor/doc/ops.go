@@ -24,10 +24,11 @@ type Step struct {
 	records []Record
 	origin  Origin
 	// slots and nodes are what the step touched, for rebasing.
-	slots    []SlotRef
-	nodes    []ID
-	provUndo []provChange
-	provFile *SourceFile
+	slots      []SlotRef
+	nodes      []ID
+	provUndo   []provChange
+	provFile   *SourceFile
+	provIntact bool
 }
 
 func (s *Step) Op() Op            { return s.op }

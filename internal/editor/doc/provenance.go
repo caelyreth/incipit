@@ -1,9 +1,12 @@
 package doc
 
 // SourceFile holds the immutable backing bytes of an opened plain file.
+// Format is an opaque codec-defined tag (e.g., syntax.FormatID) used to guard
+// untouched-source fast-path emission across formats.
 type SourceFile struct {
 	Bytes   []byte
 	Hash    [32]byte
+	Format  uint8
 	HasCRLF bool
 	HasBOM  bool
 }
@@ -48,10 +51,11 @@ type StyleToken struct {
 
 // Provenance is a node's source backing and syntax style, stored detached
 // from *Node pointers so autosave compaction never invalidates node caches.
+// A zero SourceSlice (File == nil) means the slice is absent.
 type Provenance struct {
-	Raw         *SourceSlice
-	LeadTrivia  *SourceSlice
-	TrailTrivia *SourceSlice
+	Raw         SourceSlice
+	LeadTrivia  SourceSlice
+	TrailTrivia SourceSlice
 	OrigPrefix  string
 	Style       StyleToken
 }
@@ -71,17 +75,39 @@ func (s *Snapshot) Provenance(id ID) (Provenance, bool) {
 // SourceFile returns the backing file attached to s, if any.
 func (s *Snapshot) SourceFile() *SourceFile { return s.file }
 
+// UntouchedSource returns the snapshot's backing SourceFile and true when the
+// document is completely unmodified since that SourceFile was attached (via
+// WithProvenance or Builder.BuildSnapshot). Any transaction mutation clears
+// this flag; an exact non-rebased undo back to the untouched state restores it.
+func (s *Snapshot) UntouchedSource() (*SourceFile, bool) {
+	if s == nil || !s.intact || s.file == nil {
+		return nil, false
+	}
+	return s.file, true
+}
+
 // WithProvenance returns a new Snapshot sharing the exact same *Node tree,
 // index, and Shape as s, with its detached provenance replaced by file and
 // entries. Untouched node pointers stay identical, so caches remain warm.
+// When file is non-nil, the returned snapshot is marked as untouched relative
+// to file (UntouchedSource returns (file, true)); when file is nil, it is not.
 func (s *Snapshot) WithProvenance(file *SourceFile, entries map[ID]Provenance) *Snapshot {
 	var pt *trie[Provenance]
-	for id, p := range entries {
-		pt = pt.setMut(id, p)
+	if len(entries) > 8 {
+		kvs := make([]trieKV[Provenance], 0, len(entries))
+		for id, p := range entries {
+			kvs = append(kvs, trieKV[Provenance]{key: id, value: p})
+		}
+		pt, _, _ = buildTrie(kvs, false)
+	} else {
+		for id, p := range entries {
+			pt = pt.setMut(id, p)
+		}
 	}
 	c := *s
 	c.file = file
 	c.prov = pt
+	c.intact = file != nil
 	return &c
 }
 
@@ -93,12 +119,20 @@ func (tx *Tx) Provenance(id ID) (Provenance, bool) {
 // SourceFile returns the backing file attached to tx, if any.
 func (tx *Tx) SourceFile() *SourceFile { return tx.file }
 
-// SetSourceFile sets the backing file attached to tx.
-func (tx *Tx) SetSourceFile(file *SourceFile) { tx.file = file }
+// SetSourceFile sets the backing file attached to tx. Changing the backing
+// file clears the untouched-source flag.
+func (tx *Tx) SetSourceFile(file *SourceFile) {
+	if tx.file != file {
+		tx.intact = false
+	}
+	tx.file = file
+}
 
 // SetProvenance stores or replaces the provenance entry for node id in tx.
 func (tx *Tx) SetProvenance(id ID, p Provenance) {
 	tx.prov = tx.prov.set(id, p)
+	tx.intact = false
+	tx.provDirty = true
 }
 
 // ClearRaw clears Provenance.Raw for node id (preserving Style, trivia, and
@@ -107,9 +141,11 @@ func (tx *Tx) ClearRaw(id ID) {
 	if tx.prov == nil {
 		return
 	}
-	if p, ok := tx.prov.get(id); ok && p.Raw != nil {
-		p.Raw = nil
+	if p, ok := tx.prov.get(id); ok && p.Raw.File != nil {
+		p.Raw = SourceSlice{}
 		tx.prov = tx.prov.set(id, p)
+		tx.intact = false
+		tx.provDirty = true
 	}
 }
 
@@ -158,9 +194,9 @@ func (tx *Tx) dirtyProvenance(step *Step) {
 
 func (tx *Tx) clearRawAncestors(id ID, changes *[]provChange) {
 	for cur := id; cur != 0; {
-		if p, ok := tx.prov.get(cur); ok && p.Raw != nil {
+		if p, ok := tx.prov.get(cur); ok && p.Raw.File != nil {
 			*changes = append(*changes, provChange{id: cur, had: true, prev: p})
-			p.Raw = nil
+			p.Raw = SourceSlice{}
 			tx.prov = tx.prov.set(cur, p)
 		}
 		parent, _, ok := tx.Parent(cur)

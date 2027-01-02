@@ -156,7 +156,7 @@ func TestMDMechanicalPrefixRewritingOnContainerMove(t *testing.T) {
 		t.Fatal(err)
 	}
 	// p0's Raw must STILL be intact (doc.Move only dirties parents).
-	if prov, ok := snap1.Provenance(p0.ID()); !ok || prov.Raw == nil {
+	if prov, ok := snap1.Provenance(p0.ID()); !ok || !prov.Raw.Valid() {
 		t.Fatal("Move cleared moved child's Raw!")
 	}
 	got := mustEmitMD(t, snap1)

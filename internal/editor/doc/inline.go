@@ -59,20 +59,37 @@ func NewInline(items ...Item) *Inline {
 	if len(items) == 0 {
 		return emptyInline
 	}
-	var b strings.Builder
-	in := &Inline{runs: make([]run, 0, len(items))}
+	if len(items) == 1 && items[0].Node == nil {
+		it := items[0]
+		return &Inline{
+			text: it.Text,
+			runs: []run{{n: len(it.Text), marks: it.Marks}},
+			size: len(it.Text),
+		}
+	}
+	total := 0
 	for _, it := range items {
+		if it.Node == nil {
+			total += len(it.Text)
+		}
+	}
+	var b strings.Builder
+	if total > 0 {
+		b.Grow(total)
+	}
+	runs := make([]run, len(items))
+	size := 0
+	for i, it := range items {
 		if it.Node != nil {
-			in.runs = append(in.runs, run{n: 1, node: it.Node})
-			in.size++
+			runs[i] = run{n: 1, node: it.Node}
+			size++
 			continue
 		}
 		b.WriteString(it.Text)
-		in.runs = append(in.runs, run{n: len(it.Text), marks: it.Marks})
-		in.size += len(it.Text)
+		runs[i] = run{n: len(it.Text), marks: it.Marks}
+		size += len(it.Text)
 	}
-	in.text = b.String()
-	return in
+	return &Inline{text: b.String(), runs: runs, size: size}
 }
 
 // Len is the number of positions in the slot.

@@ -94,6 +94,8 @@ type Schema struct {
 	plain     Kind
 	kinds     map[Kind]*KindSpec
 	marks     map[MarkKind]*MarkSpec
+	kindFast  [256]*KindSpec
+	markFast  [64]*MarkSpec
 	kindOrder []Kind
 	markOrder []MarkKind
 }
@@ -121,6 +123,9 @@ func NewSchema(root Kind, kinds []KindSpec, marks []MarkSpec) (*Schema, error) {
 			s.plain = k.Kind
 		}
 		s.kinds[k.Kind] = &k
+		if int(k.Kind) < len(s.kindFast) {
+			s.kindFast[k.Kind] = &k
+		}
 		s.kindOrder = append(s.kindOrder, k.Kind)
 	}
 	for i := range marks {
@@ -132,6 +137,9 @@ func NewSchema(root Kind, kinds []KindSpec, marks []MarkSpec) (*Schema, error) {
 			return nil, err
 		}
 		s.marks[m.Kind] = &m
+		if int(m.Kind) < len(s.markFast) {
+			s.markFast[m.Kind] = &m
+		}
 		s.markOrder = append(s.markOrder, m.Kind)
 	}
 	spec, ok := s.kinds[root]
@@ -160,6 +168,10 @@ func (s *Schema) Root() Kind { return s.root }
 
 // Kind returns a kind's declaration.
 func (s *Schema) Kind(k Kind) (*KindSpec, bool) {
+	if int(k) < len(s.kindFast) {
+		spec := s.kindFast[k]
+		return spec, spec != nil
+	}
 	spec, ok := s.kinds[k]
 	return spec, ok
 }
@@ -188,6 +200,10 @@ func (s *Schema) IsTextBlock(k Kind) bool {
 
 // Mark returns a mark kind's declaration.
 func (s *Schema) Mark(m MarkKind) (*MarkSpec, bool) {
+	if int(m) < len(s.markFast) {
+		spec := s.markFast[m]
+		return spec, spec != nil
+	}
 	spec, ok := s.marks[m]
 	return spec, ok
 }
@@ -224,14 +240,40 @@ func (s *Schema) Canonical(k Kind, a Attrs) Attrs {
 	return canonicalAttrs(spec.Fields, a)
 }
 
-// canonicalAttrs drops fields equal to their default.
+// canonicalAttrs drops fields equal to their default in a single pass,
+// avoiding allocation when a is empty or already canonical.
 func canonicalAttrs(fields []FieldSpec, a Attrs) Attrs {
-	for _, f := range fields {
-		if v, ok := a.Get(f.Num); ok && v.Equal(f.Default) {
-			a = a.Without(f.Num)
+	if len(a.fields) == 0 || len(fields) == 0 {
+		return a
+	}
+	drop := 0
+	for _, af := range a.fields {
+		if isDefaultField(fields, af) {
+			drop++
 		}
 	}
-	return a
+	if drop == 0 {
+		return a
+	}
+	if drop == len(a.fields) {
+		return Attrs{}
+	}
+	out := make([]Field, 0, len(a.fields)-drop)
+	for _, af := range a.fields {
+		if !isDefaultField(fields, af) {
+			out = append(out, af)
+		}
+	}
+	return Attrs{fields: out}
+}
+
+func isDefaultField(fields []FieldSpec, af Field) bool {
+	for i := range fields {
+		if fields[i].Num == af.Num {
+			return af.Value.Equal(fields[i].Default)
+		}
+	}
+	return false
 }
 
 func validAttrs(owner string, fields []FieldSpec, a Attrs) error {

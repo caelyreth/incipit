@@ -31,12 +31,12 @@ func (c *IncCodec) emit(w io.Writer, snap *doc.Snapshot) error {
 	for i, child := range children {
 		prov, hasProv := snap.Provenance(child.ID())
 		if i > 0 {
-			if hasProv && prov.LeadTrivia != nil && prov.LeadTrivia.Valid() {
+			if hasProv && prov.LeadTrivia.Valid() {
 				e.buf.Write(prov.LeadTrivia.Bytes())
 			} else {
 				e.buf.WriteString("\n\n")
 			}
-		} else if hasProv && prov.LeadTrivia != nil && prov.LeadTrivia.Valid() &&
+		} else if hasProv && prov.LeadTrivia.Valid() &&
 			(prov.LeadTrivia.Start == 0 || (snap.SourceFile() != nil && snap.SourceFile().HasBOM && prov.LeadTrivia.Start == 3)) {
 			e.buf.Write(prov.LeadTrivia.Bytes())
 		}
@@ -48,7 +48,7 @@ func (c *IncCodec) emit(w io.Writer, snap *doc.Snapshot) error {
 			e.emitBlock(child, "", forceOrd)
 		}
 	}
-	if rProv, ok := snap.Provenance(root.ID()); ok && rProv.TrailTrivia != nil && rProv.TrailTrivia.Valid() && allUntouched {
+	if rProv, ok := snap.Provenance(root.ID()); ok && rProv.TrailTrivia.Valid() && allUntouched {
 		e.buf.Write(rProv.TrailTrivia.Bytes())
 	} else if e.buf.Len() > 0 && e.buf.String()[e.buf.Len()-1] != '\n' {
 		e.buf.WriteByte('\n')
@@ -95,7 +95,7 @@ func (e *inEmitter) emitChildRawOrDirty(siblings []*doc.Node, idx int, indent st
 }
 
 func (e *inEmitter) canUseRaw(n *doc.Node, prov doc.Provenance, hasProv bool, indent string, forceOrdStart bool) bool {
-	if !hasProv || prov.Raw == nil || !prov.Raw.Valid() || prov.OrigPrefix != indent {
+	if !hasProv || !prov.Raw.Valid() || prov.OrigPrefix != indent {
 		return false
 	}
 	if forceOrdStart && isOrderedList(n) {
@@ -336,7 +336,7 @@ func (e *inEmitter) emitBlock(n *doc.Node, indent string, forceOrdStart bool) {
 }
 
 func (e *inEmitter) canUseItemRaw(item *doc.Node, prov doc.Provenance, hasProv bool, indent string, style profile.ListStyle, start int, first, forceOrdStart bool) bool {
-	if !hasProv || prov.Raw == nil || !prov.Raw.Valid() || prov.OrigPrefix != indent {
+	if !hasProv || !prov.Raw.Valid() || prov.OrigPrefix != indent {
 		return false
 	}
 	st, gotStart, gotTask, explicit, ok := matchListMarker(stripIndent(firstLineOf(string(prov.Raw.Bytes())), len(indent)))

@@ -38,21 +38,49 @@ func ordBetween(a, b string) string {
 
 // ordSpread returns n evenly spaced keys of the shortest length that fits.
 func ordSpread(n int) []string {
+	if n <= 0 {
+		return nil
+	}
+	keys := make([]string, n)
+	spreadOrdsEach(n, func(i int, key string) {
+		keys[i] = key
+	})
+	return keys
+}
+
+// spreadOrdsEach generates n evenly spaced order keys and calls fn(i, key)
+// for each index i in [0, n). For n < 62 it allocates nothing; for n >= 62
+// it performs a single contiguous string allocation for all keys.
+func spreadOrdsEach(n int, fn func(i int, key string)) {
+	if n <= 0 {
+		return
+	}
 	width, room := 1, len(ordDigits)
 	for room <= n {
 		width++
 		room *= len(ordDigits)
 	}
-	keys := make([]string, n)
 	step := room / (n + 1)
-	for i := range keys {
+	if width == 1 {
+		for i := range n {
+			v := step * (i + 1)
+			fn(i, ordDigits[v:v+1])
+		}
+		return
+	}
+	var sb strings.Builder
+	sb.Grow(n * width)
+	var tmp [8]byte
+	for i := range n {
 		v := step * (i + 1)
-		key := make([]byte, width)
 		for j := width - 1; j >= 0; j-- {
-			key[j] = ordDigits[v%len(ordDigits)]
+			tmp[j] = ordDigits[v%len(ordDigits)]
 			v /= len(ordDigits)
 		}
-		keys[i] = string(key)
+		sb.Write(tmp[:width])
 	}
-	return keys
+	all := sb.String()
+	for i := range n {
+		fn(i, all[i*width:(i+1)*width])
+	}
 }

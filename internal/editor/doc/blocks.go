@@ -40,9 +40,26 @@ type chunked struct {
 var txSerial atomic.Uint64
 
 func chunkNodes(nodes []*Node, tx uint64) *chunked {
-	c := &chunked{}
-	c.chunks, c.ends = appendChunks(nil, nil, nodes, tx)
-	return c
+	count := 1
+	if len(nodes) > 2*chunkSize {
+		count = (len(nodes) - 1) / chunkSize
+	}
+	backing := make([]chunk, 0, count)
+	chunks := make([]*chunk, 0, count)
+	ends := make([]int, 0, count)
+	end := 0
+	for len(nodes) > 0 {
+		n := min(len(nodes), chunkSize)
+		if len(nodes) <= 2*chunkSize {
+			n = len(nodes)
+		}
+		end += n
+		backing = append(backing, chunk{nodes: nodes[:n:n], tx: tx})
+		chunks = append(chunks, &backing[len(backing)-1])
+		ends = append(ends, end)
+		nodes = nodes[n:]
+	}
+	return &chunked{chunks: chunks, ends: ends}
 }
 
 // appendChunks appends nodes to chunks as chunks of chunkSize, the last

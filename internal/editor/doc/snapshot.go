@@ -46,6 +46,8 @@ type Snapshot struct {
 	// prov and file carry detached Model C+ file provenance (nil when unused).
 	prov *trie[Provenance]
 	file *SourceFile
+	// intact is true when the snapshot is unmodified since file was attached.
+	intact bool
 }
 
 var _ Reader = (*Snapshot)(nil)
@@ -66,6 +68,9 @@ func NewSnapshot(schema *Schema, marks *Interner, root *Node, seed uint64) (*Sna
 	visit = func(n *Node, parent ID, slot int, isRoot bool) {
 		if err != nil {
 			return
+		}
+		if n.buildOwner != 0 {
+			n.buildOwner = 0
 		}
 		if n.id == 0 {
 			err = fmt.Errorf("%w: a %s has no id", ErrInvalid, schema.KindName(n.kind))

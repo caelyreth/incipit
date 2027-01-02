@@ -179,11 +179,11 @@ func (p *mdParser) codeMarkSet() *doc.MarkSet {
 	return p.codeMS
 }
 
-func (p *mdParser) slice(start, end uint32) *doc.SourceSlice {
+func (p *mdParser) slice(start, end uint32) doc.SourceSlice {
 	if p.sf == nil || end < start || int(end) > len(p.sf.Bytes) {
-		return nil
+		return doc.SourceSlice{}
 	}
-	return &doc.SourceSlice{File: p.sf, Start: start, End: end}
+	return doc.SourceSlice{File: p.sf, Start: start, End: end}
 }
 
 func (p *mdParser) setProv(id doc.ID, rawStart, rawEnd, leadStart, leadEnd uint32, origPrefix string, style doc.StyleToken) {

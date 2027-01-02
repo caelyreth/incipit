@@ -339,11 +339,11 @@ func (p *inParser) codeMarkSet() *doc.MarkSet {
 	return p.codeMS
 }
 
-func (p *inParser) slice(start, end int) *doc.SourceSlice {
+func (p *inParser) slice(start, end int) doc.SourceSlice {
 	if !p.canRaw || p.sf == nil || start < 0 || end < start || p.bomOff+end > len(p.sf.Bytes) {
-		return nil
+		return doc.SourceSlice{}
 	}
-	return &doc.SourceSlice{File: p.sf, Start: uint32(p.bomOff + start), End: uint32(p.bomOff + end)}
+	return doc.SourceSlice{File: p.sf, Start: uint32(p.bomOff + start), End: uint32(p.bomOff + end)}
 }
 
 func (p *inParser) recordProv(id doc.ID, rawStart, rawEnd, leadStart, leadEnd int, origPrefix string, style doc.StyleToken) {

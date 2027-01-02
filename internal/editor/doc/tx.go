@@ -17,8 +17,10 @@ type Tx struct {
 	index *trie[entry]
 	seed  uint64
 	shape *Shape
-	prov  *trie[Provenance]
-	file  *SourceFile
+	prov      *trie[Provenance]
+	file      *SourceFile
+	intact    bool
+	provDirty bool
 	// serial tells the chunks of large slots this transaction made, which
 	// it may change in place.
 	serial uint64
@@ -39,7 +41,7 @@ var _ Reader = (*Tx)(nil)
 func (s *Snapshot) Begin(origin Origin) *Tx {
 	return &Tx{
 		base: s, schema: s.schema, marks: s.marks, root: s.root, index: s.index, seed: s.seed, shape: s.shape,
-		prov: s.prov, file: s.file,
+		prov: s.prov, file: s.file, intact: s.intact,
 		fresh: map[*Node]bool{}, touched: map[ID]bool{}, slots: map[SlotRef]bool{},
 		origin: origin, serial: txSerial.Add(1),
 	}
@@ -112,6 +114,11 @@ func (tx *Tx) Apply(op Op) error {
 	step, err := op.apply(tx)
 	if err != nil {
 		return fmt.Errorf("doc: %s: %w", op, err)
+	}
+	if tx.intact {
+		step.provIntact = true
+		step.provFile = tx.file
+		tx.intact = false
 	}
 	if tx.prov != nil {
 		tx.dirtyProvenance(step)
@@ -225,7 +232,7 @@ func (tx *Tx) Commit() (*Snapshot, error) {
 		}
 	}
 	tx.fresh = nil
-	return &Snapshot{schema: tx.schema, marks: tx.marks, root: tx.root, index: tx.index, seed: tx.seed, shape: tx.shape, prov: tx.prov, file: tx.file}, nil
+	return &Snapshot{schema: tx.schema, marks: tx.marks, root: tx.root, index: tx.index, seed: tx.seed, shape: tx.shape, prov: tx.prov, file: tx.file, intact: tx.intact}, nil
 }
 
 // errors operations report.
@@ -303,6 +310,9 @@ func (tx *Tx) setContent(ref SlotRef, in *Inline) {
 
 // register indexes a subtree placed at parent's slot.
 func (tx *Tx) register(n *Node, parent ID, slot int) {
+	if n.buildOwner != 0 {
+		n.buildOwner = 0
+	}
 	tx.index = tx.index.set(n.id, entry{node: n, parent: parent, slot: slot})
 	tx.touched[n.id] = true
 	for i, s := range n.slots {

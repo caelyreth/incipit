@@ -215,7 +215,7 @@ func (e *mdEmitter) emitDocument(root *doc.Node, stripExportOnly bool) {
 		}
 	}
 	if len(blocks) == 0 {
-		if rProv, ok := e.provOf(root.ID()); ok && rProv.TrailTrivia != nil && rProv.TrailTrivia.Valid() {
+		if rProv, ok := e.provOf(root.ID()); ok && rProv.TrailTrivia.Valid() {
 			e.buf.Write(rProv.TrailTrivia.Bytes())
 		}
 		return
@@ -223,12 +223,12 @@ func (e *mdEmitter) emitDocument(root *doc.Node, stripExportOnly bool) {
 	for i, blk := range blocks {
 		prov, hasProv := e.provOf(blk.ID())
 		if i == 0 {
-			if hasProv && prov.LeadTrivia != nil && prov.LeadTrivia.Valid() && prov.LeadTrivia.Start == 0 {
+			if hasProv && prov.LeadTrivia.Valid() && prov.LeadTrivia.Start == 0 {
 				e.buf.Write(prov.LeadTrivia.Bytes())
 			} else if !e.export && e.snap != nil && e.snap.SourceFile() != nil && e.snap.SourceFile().HasBOM {
 				e.buf.WriteString("\xEF\xBB\xBF")
 			}
-		} else if hasProv && prov.LeadTrivia != nil && prov.LeadTrivia.Valid() && prov.LeadTrivia.Len() > 0 {
+		} else if hasProv && prov.LeadTrivia.Valid() && prov.LeadTrivia.Len() > 0 {
 			e.buf.Write(prov.LeadTrivia.Bytes())
 		} else {
 			e.buf.WriteString(e.eol)
@@ -236,7 +236,7 @@ func (e *mdEmitter) emitDocument(root *doc.Node, stripExportOnly bool) {
 		}
 		e.emitBlock(blk, "")
 	}
-	if rProv, ok := e.provOf(root.ID()); ok && rProv.TrailTrivia != nil && rProv.TrailTrivia.Valid() {
+	if rProv, ok := e.provOf(root.ID()); ok && rProv.TrailTrivia.Valid() {
 		e.buf.Write(rProv.TrailTrivia.Bytes())
 	} else if e.buf.Len() > 0 && !strings.HasSuffix(e.buf.String(), "\n") {
 		e.buf.WriteString(e.eol)
@@ -292,7 +292,7 @@ func (e *mdEmitter) emitBlock(n *doc.Node, curPrefix string) {
 		e.loss.add("anchor", "dropped block anchor ^"+attrText(n, profile.FieldAnchor))
 	}
 	prov, hasProv := e.provOf(n.ID())
-	if hasProv && prov.Raw != nil && prov.Raw.Valid() {
+	if hasProv && prov.Raw.Valid() {
 		e.emitRawOrPrefix(prov, curPrefix)
 		return
 	}
@@ -408,7 +408,7 @@ func (e *mdEmitter) emitBlock(n *doc.Node, curPrefix string) {
 		for i, item := range n.Slot(0).Children() {
 			cProv, hasCProv := e.provOf(item.ID())
 			if i > 0 {
-				if hasCProv && cProv.LeadTrivia != nil && cProv.LeadTrivia.Valid() && cProv.LeadTrivia.Len() > 0 && cProv.OrigPrefix == curPrefix {
+				if hasCProv && cProv.LeadTrivia.Valid() && cProv.LeadTrivia.Len() > 0 && cProv.OrigPrefix == curPrefix {
 					e.buf.Write(cProv.LeadTrivia.Bytes())
 				} else if loose {
 					e.buf.WriteString(e.eol)
@@ -428,7 +428,7 @@ func (e *mdEmitter) emitBlock(n *doc.Node, curPrefix string) {
 }
 
 func (e *mdEmitter) canUseMDItemRaw(item *doc.Node, prov doc.Provenance, hasProv bool, style profile.ListStyle, delim byte) bool {
-	if !hasProv || prov.Raw == nil || !prov.Raw.Valid() {
+	if !hasProv || !prov.Raw.Valid() {
 		return false
 	}
 	raw := prov.Raw.Bytes()

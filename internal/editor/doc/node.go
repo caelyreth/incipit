@@ -189,10 +189,13 @@ func (s Slot) IndexOf(child *Node) (int, bool) {
 
 // Node is one node of the tree. It is immutable once published.
 type Node struct {
-	id    ID
-	kind  Kind
-	attrs Attrs
-	slots []Slot
+	id   ID
+	kind Kind
+	// buildOwner tags unshared nodes constructed by a live Builder so order
+	// keys can be assigned in place before snapshot publication; 0 once published.
+	buildOwner uint32
+	attrs      Attrs
+	slots      []Slot
 	// ord is the node's fractional order key among its siblings in a block
 	// slot. Inline nodes have none.
 	ord string
@@ -223,6 +226,7 @@ func (n *Node) Slots() []Slot { return n.slots }
 // slices stay shared until a transaction takes ownership of one.
 func (n *Node) clone() *Node {
 	c := *n
+	c.buildOwner = 0
 	c.slots = slices.Clone(n.slots)
 	for i := range c.slots {
 		c.slots[i].owned = false
