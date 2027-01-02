@@ -5,6 +5,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -31,51 +32,77 @@ func (r *LossReport) add(kind, detail string) {
 	}
 }
 
-func (c *MDCodec) emit(w io.Writer, snap *doc.Snapshot) error {
+var mdEmitterPool = sync.Pool{
+	New: func() any { return new(mdEmitter) },
+}
+
+func acquireMDEmitter(snap *doc.Snapshot, picture func(string) string, loss *LossReport, export bool) *mdEmitter {
+	e := mdEmitterPool.Get().(*mdEmitter)
+	e.snap, e.eol, e.picture, e.loss, e.export = snap, "\n", picture, loss, export
+	e.buf.Reset()
+	e.lineBuf.Reset()
+	if !export && snap != nil {
+		if sf := snap.SourceFile(); sf != nil && sf.Format == uint8(FormatMarkdown) {
+			if sf.HasCRLF {
+				e.eol = "\r\n"
+			}
+			e.buf.Grow(len(sf.Bytes) + 64)
+		}
+	}
+	return e
+}
+
+func releaseMDEmitter(e *mdEmitter) {
+	e.snap, e.picture, e.loss, e.export = nil, nil, nil, false
+	e.buf = resetSlice(e.buf, 4<<20)
+	e.lineBuf = resetSlice(e.lineBuf, 64<<10)
+	e.itemBuf = clearResetSlice(e.itemBuf, 4096)
+	e.emitBuf = clearResetSlice(e.emitBuf, 4096)
+	mdEmitterPool.Put(e)
+}
+
+func (c *MDCodec) emitPrepared(snap *doc.Snapshot) (e *mdEmitter, untouched []byte, ok bool) {
 	if snap == nil || snap.Root() == nil {
+		return nil, nil, false
+	}
+	if sf, isUntouched := snap.UntouchedSource(); isUntouched && sf.Format == uint8(FormatMarkdown) {
+		return nil, sf.Bytes, len(sf.Bytes) > 0
+	}
+	e = acquireMDEmitter(snap, nil, nil, false)
+	e.emitDocument(snap.Root(), false)
+	return e, nil, true
+}
+
+func (c *MDCodec) emit(w io.Writer, snap *doc.Snapshot) error {
+	e, untouched, ok := c.emitPrepared(snap)
+	if !ok {
 		return nil
 	}
-	if sf, ok := snap.UntouchedSource(); ok && sf.Format == uint8(FormatMarkdown) {
-		_, err := w.Write(sf.Bytes)
+	if e == nil {
+		_, err := w.Write(untouched)
 		return err
 	}
-	e := &mdEmitter{snap: snap, eol: "\n"}
-	if sf := snap.SourceFile(); sf != nil && sf.Format == uint8(FormatMarkdown) {
-		if sf.HasCRLF {
-			e.eol = "\r\n"
-		}
-		e.buf.Grow(len(sf.Bytes) + 64)
-	}
-	e.emitDocument(snap.Root(), false)
+	defer releaseMDEmitter(e)
 	if e.buf.Len() == 0 {
 		return nil
 	}
-	_, err := io.WriteString(w, e.buf.String())
+	_, err := w.Write(e.buf.Bytes())
 	return err
 }
 
 func (c *MDCodec) emitBytes(snap *doc.Snapshot) ([]byte, error) {
-	if snap == nil || snap.Root() == nil {
+	e, untouched, ok := c.emitPrepared(snap)
+	if !ok {
 		return nil, nil
 	}
-	if sf, ok := snap.UntouchedSource(); ok && sf.Format == uint8(FormatMarkdown) {
-		if len(sf.Bytes) == 0 {
-			return nil, nil
-		}
-		return bytes.Clone(sf.Bytes), nil
+	if e == nil {
+		return bytes.Clone(untouched), nil
 	}
-	e := &mdEmitter{snap: snap, eol: "\n"}
-	if sf := snap.SourceFile(); sf != nil && sf.Format == uint8(FormatMarkdown) {
-		if sf.HasCRLF {
-			e.eol = "\r\n"
-		}
-		e.buf.Grow(len(sf.Bytes) + 64)
-	}
-	e.emitDocument(snap.Root(), false)
+	defer releaseMDEmitter(e)
 	if e.buf.Len() == 0 {
 		return nil, nil
 	}
-	return []byte(e.buf.String()), nil
+	return bytes.Clone(e.buf.Bytes()), nil
 }
 
 // InToMD exports a snapshot to standard CommonMark/GFM Markdown, stripping
@@ -85,12 +112,13 @@ func InToMD(snap *doc.Snapshot, picture func(media string) string) ([]byte, Loss
 	if snap == nil || snap.Root() == nil {
 		return nil, report, nil
 	}
-	e := &mdEmitter{snap: snap.WithProvenance(nil, nil), eol: "\n", picture: picture, loss: &report, export: true}
+	e := acquireMDEmitter(snap.WithProvenance(nil, nil), picture, &report, true)
+	defer releaseMDEmitter(e)
 	e.emitDocument(snap.Root(), true)
 	if e.buf.Len() == 0 {
 		return nil, report, nil
 	}
-	return []byte(e.buf.String()), report, nil
+	return bytes.Clone(e.buf.Bytes()), report, nil
 }
 
 // StripComments returns a publish-ready snapshot with all profile.Comment blocks removed.
@@ -180,7 +208,8 @@ func EmitMarkdownDocument(root *doc.Node, picture func(media string) string) str
 	if root == nil {
 		return ""
 	}
-	e := &mdEmitter{eol: "\n", picture: picture, export: true}
+	e := acquireMDEmitter(nil, picture, nil, true)
+	defer releaseMDEmitter(e)
 	e.emitDocument(root, true)
 	return e.buf.String()
 }
@@ -189,7 +218,8 @@ func EmitMarkdownSlice(slice vocab.Slice) string {
 	if slice.Empty() {
 		return ""
 	}
-	e := &mdEmitter{eol: "\n", export: true}
+	e := acquireMDEmitter(nil, nil, nil, true)
+	defer releaseMDEmitter(e)
 	if len(slice.Nodes) == 0 {
 		return e.emitInlineItems(slice.Inline, false)
 	}
@@ -198,7 +228,7 @@ func EmitMarkdownSlice(slice vocab.Slice) string {
 			e.buf.WriteString("\n\n")
 		}
 		if i == 0 && slice.OpenStart > 0 && n != nil && n.Kind() == profile.Heading {
-			e.buf.WriteString(e.emitInlineItems(docItemsOf(n.Slot(0).Content()), false))
+			e.emitInlineTo(&e.buf, n.Slot(0).Content(), false)
 		} else {
 			e.emitBlock(n, "")
 		}
@@ -208,7 +238,8 @@ func EmitMarkdownSlice(slice vocab.Slice) string {
 
 type mdEmitter struct {
 	snap    *doc.Snapshot
-	buf     strings.Builder
+	buf     byteBuf
+	lineBuf byteBuf
 	eol     string
 	picture func(media string) string
 	loss    *LossReport
@@ -219,25 +250,16 @@ type mdEmitter struct {
 }
 
 func (e *mdEmitter) readInlineItems(in *doc.Inline) []doc.Item {
-	if in == nil || in.Len() == 0 {
-		return nil
-	}
-	out := e.itemBuf[:0]
-	in.Each(func(_ int, it doc.Item) bool {
-		out = append(out, it)
-		return true
-	})
-	e.itemBuf = out
-	return out
+	e.itemBuf = readInlineItemsInto(e.itemBuf, in)
+	return e.itemBuf
 }
 
-func (e *mdEmitter) emitInlineTo(b *strings.Builder, in *doc.Inline, inTable bool) {
+func (e *mdEmitter) emitInlineTo(b *byteBuf, in *doc.Inline, inTable bool) {
 	items := e.readInlineItems(in)
 	if len(items) == 0 {
 		return
 	}
-	list := e.buildMDEmitItems(items, true)
-	e.emitMDEmitListTo(b, list, inTable)
+	e.emitMDEmitListTo(b, e.buildMDEmitItems(items, true), inTable)
 }
 
 func (e *mdEmitter) provOf(id doc.ID) (doc.Provenance, bool) {
@@ -252,22 +274,26 @@ func (e *mdEmitter) provOf(id doc.ID) (doc.Provenance, bool) {
 
 func (e *mdEmitter) emitDocument(root *doc.Node, stripExportOnly bool) {
 	var blocks []*doc.Node
-	for _, sl := range root.Slots() {
-		if sl.IsInline() {
-			continue
-		}
-		for _, child := range sl.Children() {
-			if stripExportOnly {
-				if child.Kind() == profile.Meta {
-					e.loss.add("meta", "stripped /meta header block on Markdown export")
-					continue
-				}
-				if child.Kind() == profile.Comment {
-					e.loss.add("comment", "stripped writing-only /comment block on Markdown export")
-					continue
-				}
+	if !stripExportOnly && root.NumSlots() == 1 && !root.Slot(0).IsInline() {
+		blocks = root.Slot(0).Children()
+	} else {
+		for _, sl := range root.Slots() {
+			if sl.IsInline() {
+				continue
 			}
-			blocks = append(blocks, child)
+			for _, child := range sl.Children() {
+				if stripExportOnly {
+					if child.Kind() == profile.Meta {
+						e.loss.add("meta", "stripped /meta header block on Markdown export")
+						continue
+					}
+					if child.Kind() == profile.Comment {
+						e.loss.add("comment", "stripped writing-only /comment block on Markdown export")
+						continue
+					}
+				}
+				blocks = append(blocks, child)
+			}
 		}
 	}
 	if len(blocks) == 0 {
@@ -294,7 +320,7 @@ func (e *mdEmitter) emitDocument(root *doc.Node, stripExportOnly bool) {
 	}
 	if rProv, ok := e.provOf(root.ID()); ok && rProv.TrailTrivia.Valid() {
 		e.buf.Write(rProv.TrailTrivia.Bytes())
-	} else if e.buf.Len() > 0 && !strings.HasSuffix(e.buf.String(), "\n") {
+	} else if bs := e.buf.Bytes(); len(bs) > 0 && bs[len(bs)-1] != '\n' {
 		e.buf.WriteString(e.eol)
 	}
 }
@@ -314,26 +340,8 @@ func (e *mdEmitter) emitFenced(delim byte, minLen int, info, body, curPrefix str
 	e.buf.WriteString(info)
 	e.buf.WriteString(e.eol)
 	if body != "" {
-		for rem := body; ; {
-			nl := strings.IndexByte(rem, '\n')
-			var ln string
-			if nl < 0 {
-				ln = rem
-			} else {
-				ln = rem[:nl]
-			}
-			if ln == "" {
-				writeMDBlankPrefix(&e.buf, curPrefix)
-			} else {
-				e.buf.WriteString(curPrefix)
-				e.buf.WriteString(ln)
-			}
-			e.buf.WriteString(e.eol)
-			if nl < 0 {
-				break
-			}
-			rem = rem[nl+1:]
-		}
+		writeMDLines(&e.buf, body, curPrefix, e.eol, false, false)
+		e.buf.WriteString(e.eol)
 	}
 	e.buf.WriteString(curPrefix)
 	writeRepeat(&e.buf, delim, fLen)
@@ -373,7 +381,7 @@ func (e *mdEmitter) emitBlock(n *doc.Node, curPrefix string) {
 			e.emitMDEmitListTo(&e.buf, list, false)
 			return
 		}
-		writeMDPrefixedLines(&e.buf, e.emitMDEmitList(list, false), curPrefix, e.eol, true)
+		writeMDLines(&e.buf, e.emitMDEmitList(list, false), curPrefix, e.eol, false, true)
 	case profile.Heading:
 		level := min(max(attrInt(n, profile.FieldLevel, 1), 1), 6)
 		in := n.Slot(0).Content()
@@ -383,7 +391,7 @@ func (e *mdEmitter) emitBlock(n *doc.Node, curPrefix string) {
 			if level == 2 {
 				delim = '-'
 			}
-			writeMDPrefixedLines(&e.buf, text, curPrefix, e.eol, false)
+			writeMDLines(&e.buf, text, curPrefix, e.eol, false, false)
 			e.buf.WriteString(e.eol)
 			e.buf.WriteString(curPrefix)
 			writeRepeat(&e.buf, delim, max(int(prov.Style.FenceLen), 3))
@@ -394,7 +402,7 @@ func (e *mdEmitter) emitBlock(n *doc.Node, curPrefix string) {
 		items := e.readInlineItems(in)
 		if len(items) > 0 {
 			list := e.buildMDEmitItems(items, true)
-			if mdEmitListSingleLineNonEmpty(list) {
+			if len(list) > 0 && mdEmitListSingleLine(list) {
 				e.buf.WriteByte(' ')
 				e.emitMDEmitListTo(&e.buf, list, false)
 			} else if text := e.emitMDEmitList(list, false); text != "" {
@@ -412,29 +420,7 @@ func (e *mdEmitter) emitBlock(n *doc.Node, curPrefix string) {
 	case profile.Code:
 		body, info := n.Slot(0).Content().Text(), attrText(n, profile.FieldInfo)
 		if hasProv && prov.Style.Variant == variantCodeIndented && info == "" {
-			for i, rem := 0, body; ; i++ {
-				if i > 0 {
-					e.buf.WriteString(e.eol)
-				}
-				nl := strings.IndexByte(rem, '\n')
-				var ln string
-				if nl < 0 {
-					ln = rem
-				} else {
-					ln = rem[:nl]
-				}
-				if ln == "" {
-					writeMDBlankPrefix(&e.buf, curPrefix)
-				} else {
-					e.buf.WriteString(curPrefix)
-					e.buf.WriteString("    ")
-					e.buf.WriteString(ln)
-				}
-				if nl < 0 {
-					break
-				}
-				rem = rem[nl+1:]
-			}
+			writeMDLines(&e.buf, body, curPrefix+"    ", e.eol, false, false)
 			return
 		}
 		delim := prov.Style.Delim
@@ -480,7 +466,7 @@ func (e *mdEmitter) emitBlock(n *doc.Node, curPrefix string) {
 			e.emitFenced('`', 3, flavor, lit, curPrefix)
 			return
 		}
-		writeMDPrefixedLines(&e.buf, lit, curPrefix, e.eol, false)
+		writeMDLines(&e.buf, lit, curPrefix, e.eol, false, false)
 	case profile.Quote:
 		e.emitQuotedChildren(n, curPrefix)
 	case profile.Comment:
@@ -542,49 +528,6 @@ func (e *mdEmitter) canUseMDItemRaw(item *doc.Node, prov doc.Provenance, hasProv
 	return gotTask == profile.Task(attrInt(item, profile.FieldTask, int(profile.NoTask)))
 }
 
-func (e *mdEmitter) writeListFirstLines(lines []string, childPrefix string) {
-	for li, ln := range lines {
-		if li == 0 {
-			e.buf.WriteString(ln)
-			continue
-		}
-		e.buf.WriteString(e.eol)
-		if ln == "" {
-			writeMDBlankPrefix(&e.buf, childPrefix)
-		} else {
-			e.buf.WriteString(childPrefix)
-			e.buf.WriteString(ln)
-		}
-	}
-}
-
-func (e *mdEmitter) writeListFirstText(text, childPrefix string) {
-	for li, rem := 0, text; ; li++ {
-		nl := strings.IndexByte(rem, '\n')
-		var ln string
-		if nl < 0 {
-			ln = rem
-		} else {
-			ln = rem[:nl]
-		}
-		if li == 0 {
-			e.buf.WriteString(ln)
-		} else {
-			e.buf.WriteString(e.eol)
-			if ln == "" {
-				writeMDBlankPrefix(&e.buf, childPrefix)
-			} else {
-				e.buf.WriteString(childPrefix)
-				e.buf.WriteString(ln)
-			}
-		}
-		if nl < 0 {
-			break
-		}
-		rem = rem[nl+1:]
-	}
-}
-
 func (e *mdEmitter) emitDirtyListItem(item *doc.Node, style profile.ListStyle, num int, delim byte, curPrefix string) {
 	prov, _ := e.provOf(item.ID())
 	var markerLen int
@@ -614,40 +557,38 @@ func (e *mdEmitter) emitDirtyListItem(item *doc.Node, style profile.ListStyle, n
 
 	headIn, bodyChildren := item.Slot(0).Content(), item.Slot(1).Children()
 	startBody := 0
+	var childPrefix string
+	getChildPrefix := func() string {
+		if childPrefix == "" {
+			childPrefix = appendMDIndentPrefix(curPrefix, markerLen)
+		}
+		return childPrefix
+	}
 	if headIn != nil && headIn.Len() > 0 {
 		items := e.readInlineItems(headIn)
 		list := e.buildMDEmitItems(items, true)
 		if mdEmitListSingleLine(list) {
 			e.emitMDEmitListTo(&e.buf, list, false)
 		} else {
-			childPrefix := spacesOf(markerLen)
-			if curPrefix != "" {
-				childPrefix = curPrefix + childPrefix
-			}
-			e.writeListFirstText(e.emitMDEmitList(list, false), childPrefix)
+			writeMDLines(&e.buf, e.emitMDEmitList(list, false), getChildPrefix(), e.eol, true, false)
 		}
 	} else if len(bodyChildren) > 0 {
-		childPrefix := spacesOf(markerLen)
-		if curPrefix != "" {
-			childPrefix = curPrefix + childPrefix
-		}
-		sub := &mdEmitter{snap: e.snap, eol: e.eol, picture: e.picture, loss: e.loss, export: e.export}
+		sub := acquireMDEmitter(e.snap, e.picture, e.loss, e.export)
+		sub.eol = e.eol
 		sub.emitBlock(bodyChildren[0], "")
-		e.writeListFirstLines(splitLinesAny(sub.buf.String()), childPrefix)
+		writeMDLines(&e.buf, sub.buf.String(), getChildPrefix(), e.eol, true, false)
+		releaseMDEmitter(sub)
 		startBody = 1
 	}
 	if startBody < len(bodyChildren) {
-		childPrefix := spacesOf(markerLen)
-		if curPrefix != "" {
-			childPrefix = curPrefix + childPrefix
-		}
+		cp := getChildPrefix()
 		for _, child := range bodyChildren[startBody:] {
 			e.buf.WriteString(e.eol)
 			if child.Kind() != profile.List {
 				writeMDBlankPrefix(&e.buf, curPrefix)
 				e.buf.WriteString(e.eol)
 			}
-			e.emitBlock(child, childPrefix)
+			e.emitBlock(child, cp)
 		}
 	}
 }
@@ -663,11 +604,7 @@ func (e *mdEmitter) emitDirtyGFMTable(n *doc.Node, curPrefix string) {
 			e.loss.add("table.header", "GFM tables require a header row")
 		}
 		for _, rec := range recs {
-			if w, ok := rec.Get(profile.FieldColumnWidth); ok && w.Int() > 0 {
-				e.loss.add("table.layout", "dropped table column width/fit attributes")
-				break
-			}
-			if f, ok := rec.Get(profile.FieldColumnFit); ok && f.Bool() {
+			if c := tableColSpecOf(rec); c.width > 0 || c.fit {
 				e.loss.add("table.layout", "dropped table column width/fit attributes")
 				break
 			}
@@ -696,11 +633,7 @@ func (e *mdEmitter) emitDirtyGFMTable(n *doc.Node, curPrefix string) {
 			e.buf.WriteString(curPrefix)
 			e.buf.WriteByte('|')
 			for c := range numCols {
-				var align profile.Align
-				if a, ok := recs[c].Get(profile.FieldColumnAlign); ok {
-					align = profile.Align(a.Int())
-				}
-				switch align {
+				switch tableColSpecOf(recs[c]).align {
 				case profile.AlignCenter:
 					e.buf.WriteString(" :---: |")
 				case profile.AlignEnd:
@@ -715,14 +648,10 @@ func (e *mdEmitter) emitDirtyGFMTable(n *doc.Node, curPrefix string) {
 
 // --- Mechanical Container Prefix Rewriting (§2.3) -----------------------
 
-func rewriteMDRawPrefix(b *strings.Builder, raw []byte, origPrefix, curPrefix string) {
+func rewriteMDRawPrefix(b *byteBuf, raw []byte, origPrefix, curPrefix string) {
 	for pos, n := 0, len(raw); pos <= n; {
-		lineEnd := pos + findNewline(raw[pos:])
-		contentEnd := lineEnd
-		if contentEnd > pos && raw[contentEnd-1] == '\r' {
-			contentEnd--
-		}
-		if line := stripOrigMDPrefix(raw[pos:contentEnd], origPrefix); len(line) == 0 {
+		rawLine, contentEnd, lineEnd, next := nextLineBytes(raw, pos)
+		if line := stripOrigMDPrefix(rawLine, origPrefix); len(line) == 0 {
 			writeMDBlankPrefix(b, curPrefix)
 		} else {
 			b.WriteString(curPrefix)
@@ -732,7 +661,7 @@ func rewriteMDRawPrefix(b *strings.Builder, raw []byte, origPrefix, curPrefix st
 			break
 		}
 		b.Write(raw[contentEnd : lineEnd+1])
-		pos = lineEnd + 1
+		pos = next
 		if pos == n {
 			break
 		}
@@ -771,7 +700,7 @@ func stripOrigMDPrefix(line []byte, origPrefix string) []byte {
 	return line[i:]
 }
 
-func writeMDBlankPrefix(b *strings.Builder, prefix string) {
+func writeMDBlankPrefix(b *byteBuf, prefix string) {
 	end := len(prefix)
 	for end > 0 && prefix[end-1] == ' ' {
 		end--
@@ -779,7 +708,7 @@ func writeMDBlankPrefix(b *strings.Builder, prefix string) {
 	b.WriteString(prefix[:end])
 }
 
-func writeMDPrefixedLines(b *strings.Builder, text, prefix, eol string, escapeBOL bool) {
+func writeMDLines(b *byteBuf, text, prefix, eol string, skipFirstPrefix, escapeBOL bool) {
 	for i, rem := 0, text; ; i++ {
 		if i > 0 {
 			b.WriteString(eol)
@@ -791,10 +720,13 @@ func writeMDPrefixedLines(b *strings.Builder, text, prefix, eol string, escapeBO
 		} else {
 			ln = rem[:nl]
 		}
+		ln = strings.TrimSuffix(ln, "\r")
 		if escapeBOL && ln != "" {
 			ln = escapeMDBOLIfNeeded(ln)
 		}
-		if ln == "" {
+		if i == 0 && skipFirstPrefix {
+			b.WriteString(ln)
+		} else if ln == "" {
 			writeMDBlankPrefix(b, prefix)
 		} else {
 			b.WriteString(prefix)
@@ -810,13 +742,13 @@ func writeMDPrefixedLines(b *strings.Builder, text, prefix, eol string, escapeBO
 // --- Dirty Markdown Inline Emission (§2.4) ------------------------------
 
 type mdEmitItem struct {
-	kind                        uint8 // 0=text, 1=code, 2=link, 3=formula, 4=opaque, 5=ext
-	text, linkURL, linkTitle    string
-	linkRef, extKind            string
-	mask, fieldDelim            uint8
-	linkStyle                   profile.LinkRefStyle
-	dialect                     profile.MathDialect
-	children                    []mdEmitItem
+	kind                     uint8 // 0=text, 1=code, 2=link, 3=formula, 4=opaque, 5=ext
+	text, linkURL, linkTitle string
+	linkRef, extKind         string
+	mask, fieldDelim         uint8
+	linkStyle                profile.LinkRefStyle
+	dialect                  profile.MathDialect
+	children                 []mdEmitItem
 }
 
 func linkInfoOf(ms *doc.MarkSet) (url, title string, style profile.LinkRefStyle, refLabel string, ok bool) {
@@ -868,11 +800,7 @@ func (e *mdEmitter) buildMDEmitItems(items []doc.Item, allowLinks bool) []mdEmit
 			case profile.Formula:
 				out = append(out, mdEmitItem{kind: 3, text: n.Slot(0).Content().Text(), dialect: profile.MathDialect(attrInt(n, profile.FieldDialect, int(profile.DialectTeX)))})
 			case profile.OpaqueInline:
-				raw := attrText(n, profile.FieldRaw)
-				if raw == "" && n.NumSlots() > 0 {
-					raw = n.Slot(0).Content().Text()
-				}
-				out = append(out, mdEmitItem{kind: 4, text: raw})
+				out = append(out, mdEmitItem{kind: 4, text: opaqueInlineRaw(n)})
 			case profile.ExtInline:
 				ek := attrText(n, profile.FieldFlavor)
 				e.loss.add("ext.inline", "unwrapped .in inline extension /"+ek)
@@ -946,27 +874,22 @@ func isSafeMDBOLPrefix(s string) bool {
 	return !isMDBOLTriggerByte(s[i])
 }
 
+func mdLinkHasNewline(it *mdEmitItem) bool {
+	return strings.IndexByte(it.text, '\n') >= 0 ||
+		strings.IndexByte(it.linkTitle, '\n') >= 0 ||
+		strings.IndexByte(it.linkURL, '\n') >= 0 ||
+		strings.IndexByte(it.linkRef, '\n') >= 0 ||
+		!mdEmitListSingleLine(it.children)
+}
+
 func mdEmitListSingleLine(list []mdEmitItem) bool {
 	for i := range list {
 		it := &list[i]
-		if it.kind == 5 {
-			return false
-		}
-		if it.kind == 2 && (strings.IndexByte(it.linkTitle, '\n') >= 0 ||
-			strings.IndexByte(it.linkURL, '\n') >= 0 ||
-			strings.IndexByte(it.linkRef, '\n') >= 0 ||
-			!mdEmitListSingleLine(it.children)) {
-			return false
-		}
-		if strings.IndexByte(it.text, '\n') >= 0 {
+		if it.kind == 5 || (it.kind == 2 && mdLinkHasNewline(it)) || strings.IndexByte(it.text, '\n') >= 0 {
 			return false
 		}
 	}
 	return true
-}
-
-func mdEmitListSingleLineNonEmpty(list []mdEmitItem) bool {
-	return len(list) > 0 && mdEmitListSingleLine(list)
 }
 
 func mdEmitListSafeDirectParagraph(list []mdEmitItem) bool {
@@ -982,11 +905,7 @@ func mdEmitListSafeDirectParagraph(list []mdEmitItem) bool {
 			return false
 		}
 		if it.kind == 2 {
-			if strings.IndexByte(it.text, '\n') >= 0 ||
-				strings.IndexByte(it.linkTitle, '\n') >= 0 ||
-				strings.IndexByte(it.linkURL, '\n') >= 0 ||
-				strings.IndexByte(it.linkRef, '\n') >= 0 ||
-				!mdEmitListSingleLine(it.children) {
+			if mdLinkHasNewline(it) {
 				return false
 			}
 			continue
@@ -997,8 +916,7 @@ func mdEmitListSafeDirectParagraph(list []mdEmitItem) bool {
 			}
 			continue
 		}
-		rem := it.text
-		for {
+		for rem := it.text; ; {
 			nl := strings.IndexByte(rem, '\n')
 			if nl < 0 {
 				break
@@ -1020,12 +938,12 @@ func (e *mdEmitter) emitMDEmitList(list []mdEmitItem, inTable bool) string {
 	if len(list) == 0 {
 		return ""
 	}
-	var b strings.Builder
+	var b byteBuf
 	e.emitMDEmitListTo(&b, list, inTable)
 	return b.String()
 }
 
-func (e *mdEmitter) emitMDEmitListTo(b *strings.Builder, list []mdEmitItem, inTable bool) {
+func (e *mdEmitter) emitMDEmitListTo(b *byteBuf, list []mdEmitItem, inTable bool) {
 	if len(list) == 0 {
 		return
 	}
@@ -1064,7 +982,7 @@ func (e *mdEmitter) emitMDEmitListTo(b *strings.Builder, list []mdEmitItem, inTa
 			}
 			var label string
 			if len(it.children) == 0 {
-				var lb strings.Builder
+				var lb byteBuf
 				emitMDPlainText(&lb, it.text, inTable)
 				label = lb.String()
 			} else {
@@ -1099,44 +1017,39 @@ func (e *mdEmitter) emitMDEmitListTo(b *strings.Builder, list []mdEmitItem, inTa
 			writeMDLinkDest(b, it.linkURL, it.linkTitle)
 			b.WriteByte(')')
 		case 0:
+			emitPart := func(part string, nextR rune) {
+				if it.mask == 0 {
+					emitMDPlainText(b, part, inTable)
+				} else {
+					emitMDMarkedText(b, part, it.mask, it.fieldDelim, lastEmittedRune(b.Bytes()[startLen:]), nextR, inTable)
+				}
+			}
 			if inTable && strings.IndexByte(it.text, '\n') >= 0 {
 				for pi, rem := 0, it.text; ; pi++ {
 					if pi > 0 {
 						b.WriteString("<br>")
 					}
-					nl := strings.IndexByte(rem, '\n')
-					var part string
-					if nl < 0 {
-						part = rem
-					} else {
-						part = rem[:nl]
-					}
+					part, after, hasNL := strings.Cut(rem, "\n")
 					if part != "" {
-						if it.mask == 0 {
-							emitMDPlainText(b, part, inTable)
-						} else {
-							nextR := rune('<')
-							if nl < 0 {
-								nextR = nextMDEmitRune(list, i+1)
-							}
-							emitMDMarkedText(b, part, it.mask, it.fieldDelim, lastEmittedRune(b.String()[startLen:]), nextR, inTable)
+						nextR := rune('<')
+						if !hasNL {
+							nextR = nextMDEmitRune(list, i+1)
 						}
+						emitPart(part, nextR)
 					}
-					if nl < 0 {
+					if !hasNL {
 						break
 					}
-					rem = rem[nl+1:]
+					rem = after
 				}
-			} else if it.mask == 0 {
-				emitMDPlainText(b, it.text, inTable)
 			} else {
-				emitMDMarkedText(b, it.text, it.mask, it.fieldDelim, lastEmittedRune(b.String()[startLen:]), nextMDEmitRune(list, i+1), inTable)
+				emitPart(it.text, nextMDEmitRune(list, i+1))
 			}
 		}
 	}
 }
 
-func emitMDMarkedText(b *strings.Builder, text string, mask uint8, fieldDelim byte, prevRune, nextRune rune, inTable bool) {
+func emitMDMarkedText(b *byteBuf, text string, mask uint8, fieldDelim byte, prevRune, nextRune rune, inTable bool) {
 	if text == "" {
 		return
 	}
@@ -1152,13 +1065,17 @@ func emitMDMarkedText(b *strings.Builder, text string, mask uint8, fieldDelim by
 	_, canCloseStrike := flankRunes(lastInner, nextRune, '~')
 	canFlankStar, canFlankStrike := canOpenStar && canCloseStar, canOpenStrike && canCloseStrike
 
-	if mask&inMaskStrike != 0 {
+	writeStrike := func(tag string) {
+		if mask&inMaskStrike == 0 {
+			return
+		}
 		if canFlankStrike {
 			b.WriteString("~~")
 		} else {
-			b.WriteString("<del>")
+			b.WriteString(tag)
 		}
 	}
+	writeStrike("<del>")
 	if mask&(inMaskEm|inMaskStrong) == 0 {
 		emitMDPlainText(b, text, inTable)
 	} else if !canFlankStar {
@@ -1176,33 +1093,21 @@ func emitMDMarkedText(b *strings.Builder, text string, mask uint8, fieldDelim by
 			b.WriteString("</strong>")
 		}
 	} else {
-		n := 0
-		if mask&inMaskStrong != 0 {
-			n += 2
-		}
-		if mask&inMaskEm != 0 {
-			n++
-		}
+		n := int(mask & (inMaskEm | inMaskStrong))
 		writeRepeat(b, delim, n)
 		emitMDPlainText(b, text, inTable)
 		writeRepeat(b, delim, n)
 	}
-	if mask&inMaskStrike != 0 {
-		if canFlankStrike {
-			b.WriteString("~~")
-		} else {
-			b.WriteString("</del>")
-		}
-	}
+	writeStrike("</del>")
 }
 
 func isWordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
 
-func lastEmittedRune(s string) rune {
-	if s == "" {
+func lastEmittedRune(b []byte) rune {
+	if len(b) == 0 {
 		return ' '
 	}
-	r, _ := utf8.DecodeLastRuneInString(s)
+	r, _ := utf8.DecodeLastRune(b)
 	return r
 }
 
@@ -1229,7 +1134,7 @@ func nextMDEmitRune(list []mdEmitItem, idx int) rune {
 	return ' '
 }
 
-func emitMDPlainText(b *strings.Builder, s string, inTable bool) {
+func emitMDPlainText(b *byteBuf, s string, inTable bool) {
 	var bs []byte
 	bytesOf := func() []byte {
 		if bs == nil {
@@ -1322,7 +1227,7 @@ func escapeMDBOLIfNeeded(line string) string {
 	return line
 }
 
-func writeMDLinkDest(b *strings.Builder, url, title string) {
+func writeMDLinkDest(b *byteBuf, url, title string) {
 	if needsMDAngleDest(url) {
 		b.WriteByte('<')
 		b.WriteString(url)

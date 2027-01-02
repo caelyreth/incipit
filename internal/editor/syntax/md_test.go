@@ -1059,11 +1059,11 @@ func TestMDDirtyEmitMultilinePlainLinkBOLEscaping(t *testing.T) {
 
 	linkPlain := marks.Intern([]doc.Mark{{
 		Kind:  profile.Link,
-		Attrs: makeLinkAttrs("https://example.com", "", profile.LinkInline, ""),
+		Attrs: buildLinkAttrs(nil, "https://example.com", "", profile.LinkInline, ""),
 	}})
 	linkMultilineTitle := marks.Intern([]doc.Mark{{
 		Kind:  profile.Link,
-		Attrs: makeLinkAttrs("https://example.com/t", "line1\n# title", profile.LinkInline, ""),
+		Attrs: buildLinkAttrs(nil, "https://example.com/t", "line1\n# title", profile.LinkInline, ""),
 	}})
 
 	p1 := doc.NewNodeWithID(2, profile.Paragraph, doc.Attrs{}, "a", doc.InlineSlot(
@@ -1115,10 +1115,10 @@ func TestMDToInSnapshotParityAndEdgeCases(t *testing.T) {
 	}
 
 	cases := []struct {
-		name      string
-		md        string
-		mustHave  []string
-		mustOmit  []string
+		name     string
+		md       string
+		mustHave []string
+		mustOmit []string
 	}{
 		{
 			name: "no-refdefs-full-constructs",
@@ -1176,8 +1176,8 @@ func TestMDToInSnapshotParityAndEdgeCases(t *testing.T) {
 			mustOmit: []string{"[qref]:", "[lref]:", "[t-id]:"},
 		},
 		{
-			name: "non-flat-frontmatter-fallback",
-			md: "---\nnested:\n  - a\n  - b\n---\n\nBody.\n",
+			name:     "non-flat-frontmatter-fallback",
+			md:       "---\nnested:\n  - a\n  - b\n---\n\nBody.\n",
 			mustHave: []string{"/raw frontmatter\n", "Body."},
 			mustOmit: []string{"/meta\n"},
 		},

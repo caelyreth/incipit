@@ -18,60 +18,6 @@ const maxMarkdownPasteBytes = 4 << 20
 
 // --- Complete 1-Way md -> in Upgrade (beta-syntax-and-md-spec.md §3.1) --
 
-type inAttrCache struct {
-	para, divider, quote, codeEmpty    doc.Attrs
-	mathTeX, mathTypst                 doc.Attrs
-	formulaTeX, formulaTypst           doc.Attrs
-	listBullet, listOrdered1           doc.Attrs
-	tableHeader, tableNoHeader         doc.Attrs
-	opaqueRef, rawFM, rawRefdef        doc.Attrs
-	rawHTML, extRawHTML, extRawMD      doc.Attrs
-	extFn                              doc.Attrs
-	heading                            [7]doc.Attrs // levels 1..6
-	item                               [3]doc.Attrs // NoTask, TaskOpen, TaskDone
-}
-
-func makeInAttrCache(schema *doc.Schema) inAttrCache {
-	canon := func(k doc.Kind, fs ...doc.Field) doc.Attrs {
-		if len(fs) == 0 {
-			return schema.Canonical(k, doc.Attrs{})
-		}
-		return schema.Canonical(k, doc.MakeAttrs(fs...))
-	}
-	fInt := func(n uint16, v int) doc.Field { return doc.Field{Num: n, Value: doc.Int(int64(v))} }
-	fTxt := func(n uint16, v string) doc.Field { return doc.Field{Num: n, Value: doc.Text(v)} }
-	c := inAttrCache{
-		para:          canon(profile.Paragraph),
-		divider:       canon(profile.Divider),
-		quote:         canon(profile.Quote),
-		codeEmpty:     canon(profile.Code),
-		mathTeX:       canon(profile.Math, fInt(profile.FieldDialect, int(profile.DialectTeX))),
-		mathTypst:     canon(profile.Math, fInt(profile.FieldDialect, int(profile.DialectTypst))),
-		formulaTeX:    canon(profile.Formula, fInt(profile.FieldDialect, int(profile.DialectTeX))),
-		formulaTypst:  canon(profile.Formula, fInt(profile.FieldDialect, int(profile.DialectTypst))),
-		listBullet:    canon(profile.List, fInt(profile.FieldListStyle, int(profile.Bullet)), fInt(profile.FieldListStart, 1)),
-		listOrdered1:  canon(profile.List, fInt(profile.FieldListStyle, int(profile.Ordered)), fInt(profile.FieldListStart, 1)),
-		tableHeader:   canon(profile.Table, doc.Field{Num: profile.FieldHeader, Value: doc.Bool(true)}),
-		tableNoHeader: canon(profile.Table, doc.Field{Num: profile.FieldHeader, Value: doc.Bool(false)}),
-		opaqueRef:     canon(profile.OpaqueBlock, fTxt(profile.FieldFlavor, "ref")),
-		rawFM:         canon(profile.OpaqueBlock, fTxt(profile.FieldFlavor, "raw"), fTxt(profile.FieldInfo, "frontmatter")),
-		rawRefdef:     canon(profile.OpaqueBlock, fTxt(profile.FieldFlavor, "raw"), fTxt(profile.FieldInfo, "refdef")),
-		rawHTML:       canon(profile.OpaqueBlock, fTxt(profile.FieldFlavor, "raw"), fTxt(profile.FieldInfo, "html")),
-		extRawHTML:    canon(profile.ExtInline, fTxt(profile.FieldFlavor, "raw"), fTxt(profile.FieldArgs, "html")),
-		extRawMD:      canon(profile.ExtInline, fTxt(profile.FieldFlavor, "raw"), fTxt(profile.FieldArgs, "md")),
-		extFn:         canon(profile.ExtInline, fTxt(profile.FieldFlavor, "fn")),
-	}
-	for lv := 1; lv <= 6; lv++ {
-		c.heading[lv] = canon(profile.Heading, fInt(profile.FieldLevel, lv))
-	}
-	for t := profile.NoTask; t <= profile.TaskDone; t++ {
-		c.item[t] = canon(profile.Item, fInt(profile.FieldTask, int(t)))
-	}
-	return c
-}
-
-var inConvertAttrs = makeInAttrCache(defaultIncCodec.Schema())
-
 // MDToIn converts CommonMark/GFM bytes into canonical .in v1 bytes.
 func MDToIn(mdBytes []byte) ([]byte, error) {
 	topNodes, _ := defaultMDCodec.parseSliceNodes(mdBytes, false)
@@ -79,17 +25,7 @@ func MDToIn(mdBytes []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	var buf bytes.Buffer
-	if len(mdBytes) > 0 {
-		buf.Grow(len(mdBytes) + len(mdBytes)/4)
-	}
-	if err := defaultIncCodec.Emit(&buf, inSnap); err != nil {
-		return nil, err
-	}
-	if buf.Len() == 0 {
-		return nil, nil
-	}
-	return buf.Bytes(), nil
+	return defaultIncCodec.EmitBytes(inSnap)
 }
 
 // MDToInSnapshot upgrades a parsed Markdown *doc.Snapshot into a validated CapsIn *doc.Snapshot.
@@ -124,12 +60,7 @@ func mdNodesToInSnapshot(topNodes []*doc.Node, nodeHint int) (*doc.Snapshot, err
 	inSchema := defaultIncCodec.Schema()
 	marks := doc.NewInterner()
 	b := doc.NewBuilder(nodeHint)
-	conv := mdToInConverter{
-		inSchema: inSchema,
-		marks:    marks,
-		empty:    marks.Empty(),
-		b:        b,
-	}
+	conv := mdToInConverter{inSchema: inSchema, marks: marks, empty: marks.Empty(), b: b}
 	rootID := conv.allocID()
 	if len(topNodes) == 0 {
 		root := b.Node(rootID, profile.Page, doc.Attrs{}, doc.Slot{})
@@ -153,6 +84,7 @@ func mdNodesToInSnapshot(topNodes []*doc.Node, nodeHint int) (*doc.Snapshot, err
 	var unrefValid []KV
 	var unrefRaw []string
 
+	inAttrs := &defaultIncCodec.attrs
 	for idx, child := range topNodes {
 		if child.Kind() == profile.OpaqueBlock {
 			flavor, lit := attrText(child, profile.FieldFlavor), child.Slot(0).Content().Text()
@@ -165,14 +97,14 @@ func mdNodesToInSnapshot(topNodes []*doc.Node, nodeHint int) (*doc.Snapshot, err
 						continue
 					}
 				}
-				outBlocks = append(outBlocks, b.Node(conv.allocID(), profile.OpaqueBlock, inConvertAttrs.rawFM, b.TextSlot(lit, conv.empty)))
+				outBlocks = append(outBlocks, b.Node(conv.allocID(), profile.OpaqueBlock, inAttrs.rawFM, b.TextSlot(lit, conv.empty)))
 				continue
 			case "refdef":
 				label, dest, title, ok := parseRefDefLine([]byte(lit))
 				if ok && usedRefs[normalizeRefLabel([]byte(label))] {
 					continue
 				}
-				if ok && isValidInHeaderKey(label) && title == "" {
+				if ok && isValidInIdent(label, 1, 64, chInKey) && title == "" {
 					unrefValid = append(unrefValid, KV{Key: label, Value: dest})
 				} else {
 					unrefRaw = append(unrefRaw, lit)
@@ -196,10 +128,10 @@ func mdNodesToInSnapshot(topNodes []*doc.Node, nodeHint int) (*doc.Snapshot, err
 			sb.WriteString(" = ")
 			sb.WriteString(kv.Value)
 		}
-		outBlocks = append(outBlocks, b.Node(conv.allocID(), profile.OpaqueBlock, inConvertAttrs.opaqueRef, b.TextSlot(sb.String(), conv.empty)))
+		outBlocks = append(outBlocks, b.Node(conv.allocID(), profile.OpaqueBlock, inAttrs.opaqueRef, b.TextSlot(sb.String(), conv.empty)))
 	}
 	if len(unrefRaw) > 0 {
-		outBlocks = append(outBlocks, b.Node(conv.allocID(), profile.OpaqueBlock, inConvertAttrs.rawRefdef, b.TextSlot(strings.Join(unrefRaw, "\n"), conv.empty)))
+		outBlocks = append(outBlocks, b.Node(conv.allocID(), profile.OpaqueBlock, inAttrs.rawRefdef, b.TextSlot(strings.Join(unrefRaw, "\n"), conv.empty)))
 	}
 
 	b.AssignOrds(outBlocks)
@@ -224,14 +156,15 @@ func (c *mdToInConverter) allocID() doc.ID {
 }
 
 func (c *mdToInConverter) rawBlock(info, body string) *doc.Node {
+	inAttrs := &defaultIncCodec.attrs
 	var attrs doc.Attrs
 	switch info {
 	case "html":
-		attrs = inConvertAttrs.rawHTML
+		attrs = inAttrs.rawHTML
 	case "frontmatter":
-		attrs = inConvertAttrs.rawFM
+		attrs = inAttrs.rawFM
 	case "refdef":
-		attrs = inConvertAttrs.rawRefdef
+		attrs = inAttrs.rawRefdef
 	default:
 		attrs = c.b.Attrs(c.inSchema, profile.OpaqueBlock,
 			doc.Field{Num: profile.FieldFlavor, Value: doc.Text("raw")},
@@ -254,58 +187,44 @@ func (c *mdToInConverter) convertChildrenSlot(nodes []*doc.Node) doc.Slot {
 			out = append(out, k)
 		}
 	}
-	c.b.AssignOrds(out)
-	return c.b.BlockSlot(out)
+	return finishBlockSlot(c.b, out)
 }
 
 func (c *mdToInConverter) convertBlock(n *doc.Node) *doc.Node {
+	inAttrs := &defaultIncCodec.attrs
 	switch n.Kind() {
 	case profile.Paragraph:
-		return c.b.Node(c.allocID(), profile.Paragraph, inConvertAttrs.para, c.convertInlineSlot(n.Slot(0).Content(), false, false))
+		return c.b.Node(c.allocID(), profile.Paragraph, inAttrs.para, c.convertInlineSlot(n.Slot(0).Content(), false, false))
 	case profile.Heading:
-		lv := attrInt(n, profile.FieldLevel, 1)
-		var attrs doc.Attrs
-		if lv >= 1 && lv <= 6 {
-			attrs = inConvertAttrs.heading[lv]
-		} else {
-			attrs = c.b.Attrs(c.inSchema, profile.Heading, doc.Field{Num: profile.FieldLevel, Value: doc.Int(int64(lv))})
-		}
-		return c.b.Node(c.allocID(), profile.Heading, attrs, c.convertInlineSlot(n.Slot(0).Content(), false, true))
+		return c.b.Node(c.allocID(), profile.Heading,
+			inAttrs.headingAttr(c.b, c.inSchema, attrInt(n, profile.FieldLevel, 1)),
+			c.convertInlineSlot(n.Slot(0).Content(), false, true))
 	case profile.Divider:
-		return c.b.Node(c.allocID(), profile.Divider, inConvertAttrs.divider)
+		return c.b.Node(c.allocID(), profile.Divider, inAttrs.divider)
 	case profile.Code:
 		info := attrText(n, profile.FieldInfo)
-		var attrs doc.Attrs
-		if info == "" {
-			attrs = inConvertAttrs.codeEmpty
-		} else if cached, ok := c.codeAttrs[info]; ok {
-			attrs = cached
-		} else {
-			attrs = c.b.Attrs(c.inSchema, profile.Code, doc.Field{Num: profile.FieldInfo, Value: doc.Text(info)})
-			if c.codeAttrs == nil {
-				c.codeAttrs = make(map[string]doc.Attrs, 8)
+		attrs := inAttrs.codeEmpty
+		if info != "" {
+			if cached, ok := c.codeAttrs[info]; ok {
+				attrs = cached
+			} else {
+				attrs = c.b.Attrs(c.inSchema, profile.Code, doc.Field{Num: profile.FieldInfo, Value: doc.Text(info)})
+				if c.codeAttrs == nil {
+					c.codeAttrs = make(map[string]doc.Attrs, 8)
+				}
+				c.codeAttrs[info] = attrs
 			}
-			c.codeAttrs[info] = attrs
 		}
 		return c.b.Node(c.allocID(), profile.Code, attrs, c.b.TextSlot(n.Slot(0).Content().Text(), c.empty))
 	case profile.Math:
-		d := attrInt(n, profile.FieldDialect, int(profile.DialectTeX))
-		var attrs doc.Attrs
-		switch d {
-		case int(profile.DialectTeX):
-			attrs = inConvertAttrs.mathTeX
-		case int(profile.DialectTypst):
-			attrs = inConvertAttrs.mathTypst
-		default:
-			attrs = c.b.Attrs(c.inSchema, profile.Math, doc.Field{Num: profile.FieldDialect, Value: doc.Int(int64(d))})
-		}
-		return c.b.Node(c.allocID(), profile.Math, attrs, c.b.TextSlot(n.Slot(0).Content().Text(), c.empty))
+		d := profile.MathDialect(attrInt(n, profile.FieldDialect, int(profile.DialectTeX)))
+		return c.b.Node(c.allocID(), profile.Math, inAttrs.mathAttr(c.b, c.inSchema, d), c.b.TextSlot(n.Slot(0).Content().Text(), c.empty))
 	case profile.Figure:
 		return c.b.Node(c.allocID(), profile.Figure,
 			c.b.Attrs(c.inSchema, profile.Figure, doc.Field{Num: profile.FieldMedia, Value: doc.Text(attrText(n, profile.FieldMedia))}),
 			c.convertInlineSlot(n.Slot(0).Content(), false, true))
 	case profile.Quote:
-		return c.b.Node(c.allocID(), profile.Quote, inConvertAttrs.quote, c.convertChildrenSlot(n.Slot(0).Children()))
+		return c.b.Node(c.allocID(), profile.Quote, inAttrs.quote, c.convertChildrenSlot(n.Slot(0).Children()))
 	case profile.List:
 		children := n.Slot(0).Children()
 		var itemBuf [16]*doc.Node
@@ -314,32 +233,16 @@ func (c *mdToInConverter) convertBlock(n *doc.Node) *doc.Node {
 			items = make([]*doc.Node, 0, len(children))
 		}
 		for _, it := range children {
-			task := attrInt(it, profile.FieldTask, int(profile.NoTask))
-			var itemAttrs doc.Attrs
-			if task >= int(profile.NoTask) && task <= int(profile.TaskDone) {
-				itemAttrs = inConvertAttrs.item[task]
-			} else {
-				itemAttrs = c.b.Attrs(c.inSchema, profile.Item, doc.Field{Num: profile.FieldTask, Value: doc.Int(int64(task))})
-			}
-			items = append(items, c.b.Node(c.allocID(), profile.Item, itemAttrs,
+			task := profile.Task(attrInt(it, profile.FieldTask, int(profile.NoTask)))
+			items = append(items, c.b.Node(c.allocID(), profile.Item,
+				inAttrs.itemAttr(c.b, c.inSchema, task),
 				c.convertInlineSlot(it.Slot(0).Content(), false, false),
 				c.convertChildrenSlot(it.Slot(1).Children())))
 		}
-		c.b.AssignOrds(items)
-		style := attrInt(n, profile.FieldListStyle, int(profile.Bullet))
-		start := attrInt(n, profile.FieldListStart, 1)
-		var listAttrs doc.Attrs
-		switch {
-		case style == int(profile.Bullet) && start == 1:
-			listAttrs = inConvertAttrs.listBullet
-		case style == int(profile.Ordered) && start == 1:
-			listAttrs = inConvertAttrs.listOrdered1
-		default:
-			listAttrs = c.b.Attrs(c.inSchema, profile.List,
-				doc.Field{Num: profile.FieldListStyle, Value: doc.Int(int64(style))},
-				doc.Field{Num: profile.FieldListStart, Value: doc.Int(int64(start))})
-		}
-		return c.b.Node(c.allocID(), profile.List, listAttrs, c.b.BlockSlot(items))
+		style := profile.ListStyle(attrInt(n, profile.FieldListStyle, int(profile.Bullet)))
+		return c.b.Node(c.allocID(), profile.List,
+			inAttrs.listAttr(c.b, c.inSchema, style, attrInt(n, profile.FieldListStart, 1)),
+			finishBlockSlot(c.b, items))
 	case profile.Table:
 		srcRows := n.Slot(0).Children()
 		var rowBuf [16]*doc.Node
@@ -347,9 +250,9 @@ func (c *mdToInConverter) convertBlock(n *doc.Node) *doc.Node {
 		if len(srcRows) > len(rowBuf) {
 			rows = make([]*doc.Node, 0, len(srcRows))
 		}
+		var cellBuf [16]*doc.Node
 		for _, r := range srcRows {
 			srcCells := r.Slot(0).Children()
-			var cellBuf [16]*doc.Node
 			cells := cellBuf[:0]
 			if len(srcCells) > len(cellBuf) {
 				cells = make([]*doc.Node, 0, len(srcCells))
@@ -358,10 +261,8 @@ func (c *mdToInConverter) convertBlock(n *doc.Node) *doc.Node {
 				cells = append(cells, c.b.Node(c.allocID(), profile.Cell, doc.Attrs{},
 					c.convertInlineSlot(cell.Slot(0).Content(), true, false)))
 			}
-			c.b.AssignOrds(cells)
-			rows = append(rows, c.b.Node(c.allocID(), profile.Row, doc.Attrs{}, c.b.BlockSlot(cells)))
+			rows = append(rows, c.b.Node(c.allocID(), profile.Row, doc.Attrs{}, finishBlockSlot(c.b, cells)))
 		}
-		c.b.AssignOrds(rows)
 		var tableAttrs doc.Attrs
 		if fs := n.Attrs().Fields(); len(fs) == 1 && fs[0].Num == profile.FieldColumns && fs[0].Value.Kind() == doc.ValueList && len(fs[0].Value.Records()) > 0 {
 			tableAttrs = n.Attrs()
@@ -376,12 +277,12 @@ func (c *mdToInConverter) convertBlock(n *doc.Node) *doc.Node {
 					doc.Field{Num: profile.FieldColumns, Value: colsVal},
 					doc.Field{Num: profile.FieldHeader, Value: doc.Bool(false)})
 			case hdr:
-				tableAttrs = inConvertAttrs.tableHeader
+				tableAttrs = inAttrs.tableHeader
 			default:
-				tableAttrs = inConvertAttrs.tableNoHeader
+				tableAttrs = inAttrs.tableNoHeader
 			}
 		}
-		return c.b.Node(c.allocID(), profile.Table, tableAttrs, c.b.BlockSlot(rows))
+		return c.b.Node(c.allocID(), profile.Table, tableAttrs, finishBlockSlot(c.b, rows))
 	case profile.OpaqueBlock:
 		flavor, body := attrText(n, profile.FieldFlavor), n.Slot(0).Content().Text()
 		if flavor == "footnote" {
@@ -429,47 +330,32 @@ func (c *mdToInConverter) convertInlineSlot(in *doc.Inline, inTable, singleLine 
 	if in == nil || in.Len() == 0 {
 		return c.b.TextSlot("", c.empty)
 	}
+	inAttrs := &defaultIncCodec.attrs
 	c.inlineBuf = c.inlineBuf[:0]
 	in.Each(func(_ int, it doc.Item) bool {
 		if it.Node != nil {
 			n := it.Node
 			switch n.Kind() {
 			case profile.Formula:
-				d := attrInt(n, profile.FieldDialect, int(profile.DialectTeX))
-				var attrs doc.Attrs
-				switch d {
-				case int(profile.DialectTeX):
-					attrs = inConvertAttrs.formulaTeX
-				case int(profile.DialectTypst):
-					attrs = inConvertAttrs.formulaTypst
-				default:
-					attrs = c.b.Attrs(c.inSchema, profile.Formula, doc.Field{Num: profile.FieldDialect, Value: doc.Int(int64(d))})
-				}
+				d := profile.MathDialect(attrInt(n, profile.FieldDialect, int(profile.DialectTeX)))
 				c.inlineBuf = append(c.inlineBuf, doc.NodeItem(
-					c.b.Node(c.allocID(), profile.Formula, attrs, c.b.TextSlot(n.Slot(0).Content().Text(), c.empty))))
+					c.b.Node(c.allocID(), profile.Formula, inAttrs.formulaAttr(c.b, c.inSchema, d), c.b.TextSlot(n.Slot(0).Content().Text(), c.empty))))
 			case profile.OpaqueInline:
 				switch attrText(n, profile.FieldFlavor) {
 				case "html":
-					raw := attrText(n, profile.FieldRaw)
-					if raw == "" && n.NumSlots() > 0 {
-						raw = n.Slot(0).Content().Text()
-					}
+					raw := opaqueInlineRaw(n)
 					if inTable && !singleLine && isHTMLBreakTag(raw) {
 						c.inlineBuf = append(c.inlineBuf, doc.TextItem("\n", c.empty))
 					} else {
 						c.inlineBuf = append(c.inlineBuf, doc.NodeItem(
-							c.b.Node(c.allocID(), profile.ExtInline, inConvertAttrs.extRawHTML, c.b.TextSlot(raw, c.empty))))
+							c.b.Node(c.allocID(), profile.ExtInline, inAttrs.extRawHTML, c.b.TextSlot(raw, c.empty))))
 					}
 				case "footnote":
 					c.inlineBuf = append(c.inlineBuf, doc.NodeItem(
-						c.b.Node(c.allocID(), profile.ExtInline, inConvertAttrs.extFn, c.b.TextSlot(n.Slot(0).Content().Text(), c.empty))))
+						c.b.Node(c.allocID(), profile.ExtInline, inAttrs.extFn, c.b.TextSlot(n.Slot(0).Content().Text(), c.empty))))
 				case "image":
-					raw := attrText(n, profile.FieldRaw)
-					if raw == "" && n.NumSlots() > 0 {
-						raw = n.Slot(0).Content().Text()
-					}
 					c.inlineBuf = append(c.inlineBuf, doc.NodeItem(
-						c.b.Node(c.allocID(), profile.ExtInline, inConvertAttrs.extRawMD, c.b.TextSlot(raw, c.empty))))
+						c.b.Node(c.allocID(), profile.ExtInline, inAttrs.extRawMD, c.b.TextSlot(opaqueInlineRaw(n), c.empty))))
 				}
 			}
 			return true
@@ -498,24 +384,27 @@ func isHTMLBreakTag(s string) bool {
 	return lo == "<br>" || lo == "<br/>" || lo == "<br />"
 }
 
-func stripWrappingQuotes(s string) string {
-	if len(s) >= 2 && ((s[0] == '"' && s[len(s)-1] == '"') || (s[0] == '\'' && s[len(s)-1] == '\'')) {
-		return s[1 : len(s)-1]
-	}
-	return s
-}
-
 func parseFlatFrontmatterEntries(raw string) ([]doc.Attrs, bool) {
-	lines := splitLinesAny(raw)
-	if len(lines) < 3 {
+	first, rem, hasNL := strings.Cut(raw, "\n")
+	if !hasNL {
 		return nil, false
 	}
-	sepChar := byte(':')
-	if strings.HasPrefix(lines[0], "+++") {
-		sepChar = '='
+	first = strings.TrimSuffix(first, "\r")
+	delim, sepChar, ok := frontmatterDelim(first)
+	if !ok {
+		return nil, false
 	}
 	var recs []doc.Attrs
-	for _, ln := range lines[1 : len(lines)-1] {
+	for rem != "" {
+		ln, after, more := strings.Cut(rem, "\n")
+		ln = strings.TrimSuffix(ln, "\r")
+		if !more {
+			if !isFrontmatterClose(ln, delim) {
+				return nil, false
+			}
+			break
+		}
+		rem = after
 		if strings.TrimSpace(ln) == "" {
 			continue
 		}
@@ -527,19 +416,12 @@ func parseFlatFrontmatterEntries(raw string) ([]doc.Attrs, bool) {
 			return nil, false
 		}
 		key := strings.ToLower(strings.TrimSpace(ln[:sep]))
-		if !isValidInHeaderKey(key) {
+		if !isValidInIdent(key, 1, 64, chInKey) {
 			return nil, false
 		}
 		val := stripWrappingQuotes(strings.TrimSpace(ln[sep+1:]))
 		if key == "tags" && len(val) >= 2 && val[0] == '[' && val[len(val)-1] == ']' {
-			parts := strings.Split(val[1:len(val)-1], ",")
-			cleaned := make([]string, 0, len(parts))
-			for _, p := range parts {
-				if t := stripWrappingQuotes(strings.TrimSpace(p)); t != "" {
-					cleaned = append(cleaned, t)
-				}
-			}
-			val = strings.Join(cleaned, ", ")
+			val = strings.Join(appendMetaTags(nil, val[1:len(val)-1], true), ", ")
 		}
 		recs = append(recs, doc.MakeAttrs(
 			doc.Field{Num: profile.FieldMetaKey, Value: doc.Text(key)},
@@ -547,18 +429,6 @@ func parseFlatFrontmatterEntries(raw string) ([]doc.Attrs, bool) {
 		))
 	}
 	return recs, len(recs) > 0
-}
-
-func isValidInHeaderKey(s string) bool {
-	if len(s) < 1 || len(s) > 64 || !isLowerAlpha(s[0]) {
-		return false
-	}
-	for i := 1; i < len(s); i++ {
-		if !isKeyChar(s[i]) {
-			return false
-		}
-	}
-	return true
 }
 
 // --- Clipboard / Paste Markdown Slice & Local Picture Helpers -----------
@@ -580,14 +450,16 @@ func ParseMarkdownSlice(raw string, opt MarkdownSliceOptions) (vocab.Slice, bool
 	if raw == "" || len(raw) > maxMarkdownPasteBytes {
 		return vocab.Slice{}, false
 	}
-	clean := strings.TrimPrefix(raw, "\xEF\xBB\xBF")
-	if clean == "" {
+	if hasUTF8BOM(raw) {
+		raw = raw[3:]
+	}
+	if raw == "" {
 		return vocab.Slice{}, false
 	}
-	if strings.IndexByte(clean, '\r') < 0 {
-		return parseMarkdownSliceClean([]byte(clean), opt)
+	if strings.IndexByte(raw, '\r') < 0 {
+		return parseMarkdownSliceClean([]byte(raw), opt)
 	}
-	return parseMarkdownSliceClean(normalizeCR(clean), opt)
+	return parseMarkdownSliceClean(normalizeCR(raw), opt)
 }
 
 // ParseMarkdownSliceBytes parses clipboard Markdown bytes into a normalized vocab.Slice.
@@ -595,17 +467,16 @@ func ParseMarkdownSliceBytes(raw []byte, opt MarkdownSliceOptions) (vocab.Slice,
 	if len(raw) == 0 || len(raw) > maxMarkdownPasteBytes {
 		return vocab.Slice{}, false
 	}
-	clean := raw
-	if len(clean) >= 3 && clean[0] == 0xEF && clean[1] == 0xBB && clean[2] == 0xBF {
-		clean = clean[3:]
+	if hasUTF8BOM(raw) {
+		raw = raw[3:]
 	}
-	if len(clean) == 0 {
+	if len(raw) == 0 {
 		return vocab.Slice{}, false
 	}
-	if bytes.IndexByte(clean, '\r') >= 0 {
-		clean = normalizeCR(clean)
+	if bytes.IndexByte(raw, '\r') >= 0 {
+		raw = normalizeCR(raw)
 	}
-	return parseMarkdownSliceClean(clean, opt)
+	return parseMarkdownSliceClean(raw, opt)
 }
 
 func normalizeCR[S byteSeq](src S) []byte {
@@ -638,6 +509,15 @@ func parseMarkdownSliceClean(clean []byte, opt MarkdownSliceOptions) (vocab.Slic
 			resolved = append(resolved, children[:i]...)
 		}
 	}
+	resolvePic := func(src, alt, fallback string) *doc.Node {
+		if opt.Picture != nil {
+			if pic, ok := opt.Picture(src); ok {
+				formatted = true
+				return profile.NewFigure(defaultPasteMDCodec.schema, pic, alt)
+			}
+		}
+		return profile.NewParagraph(doc.TextItem(fallback, marks.Empty()))
+	}
 	for i, ch := range children {
 		switch ch.Kind() {
 		case profile.Paragraph:
@@ -645,14 +525,7 @@ func parseMarkdownSliceClean(clean []byte, opt MarkdownSliceOptions) (vocab.Slic
 				ensureResolved(i, len(parts))
 				for _, part := range parts {
 					if part.img != nil {
-						if opt.Picture != nil {
-							if pic, ok := opt.Picture(part.img.Source); ok {
-								resolved = append(resolved, profile.NewFigure(defaultPasteMDCodec.schema, pic, part.img.Alt))
-								formatted = true
-								continue
-							}
-						}
-						resolved = append(resolved, profile.NewParagraph(doc.TextItem(part.raw, marks.Empty())))
+						resolved = append(resolved, resolvePic(part.img.Source, part.img.Alt, part.raw))
 						continue
 					}
 					if !formatted {
@@ -671,14 +544,7 @@ func parseMarkdownSliceClean(clean []byte, opt MarkdownSliceOptions) (vocab.Slic
 		case profile.Figure:
 			ensureResolved(i, 0)
 			media, alt := attrText(ch, profile.FieldMedia), ch.Slot(0).Content().Text()
-			if opt.Picture != nil {
-				if pic, ok := opt.Picture(media); ok {
-					resolved = append(resolved, profile.NewFigure(defaultPasteMDCodec.schema, pic, alt))
-					formatted = true
-					continue
-				}
-			}
-			resolved = append(resolved, profile.NewParagraph(doc.TextItem("!["+alt+"]("+media+")", marks.Empty())))
+			resolved = append(resolved, resolvePic(media, alt, "!["+alt+"]("+media+")"))
 		case profile.OpaqueBlock:
 			ensureResolved(i, 0)
 			if lit := ch.Slot(0).Content().Text(); lit != "" {

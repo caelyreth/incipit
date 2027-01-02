@@ -45,9 +45,7 @@ func init() {
 	for c := byte('0'); c <= '9'; c++ {
 		inCharTable[c] |= chInKind | chInKey | chInAlnum
 	}
-	inCharTable['_'] |= chInKind | chInKey
-	inCharTable['-'] |= chInKind | chInKey
-	inCharTable['.'] |= chInKey
+	inCharTable['_'], inCharTable['-'], inCharTable['.'] = chInKind|chInKey, chInKind|chInKey|chInEscape, chInKey
 }
 
 // --- O(|meta|) Byte-0 Unified Meta Scanner ------------------------------
@@ -57,10 +55,7 @@ func init() {
 // (YAML/TOML frontmatter).
 type MetaScanner struct{ hdr MetaHeader }
 
-func (s *MetaScanner) reset() {
-	s.hdr.ID, s.hdr.Title, s.hdr.Created, s.hdr.Updated, s.hdr.EndByte = "", "", "", "", 0
-	s.hdr.Tags, s.hdr.Extra, s.hdr.RawLines = s.hdr.Tags[:0], s.hdr.Extra[:0], s.hdr.RawLines[:0]
-}
+func (s *MetaScanner) reset() { s.hdr.reset() }
 
 // Scan parses a byte-0 metadata header in format in O(|meta|) time.
 // The returned *MetaHeader is owned by s and overwritten on the next Scan call.
@@ -81,7 +76,7 @@ func (s *MetaScanner) Scan(format FormatID, src []byte) (*MetaHeader, bool) {
 
 func (s *MetaScanner) scanIn(src []byte) (*MetaHeader, bool) {
 	s.reset()
-	if len(src) >= 3 && src[0] == 0xEF && src[1] == 0xBB && src[2] == 0xBF {
+	if hasUTF8BOM(src) {
 		src = src[3:]
 	}
 	if len(src) == 0 {
@@ -133,27 +128,21 @@ func (s *MetaScanner) scanIn(src []byte) (*MetaHeader, bool) {
 
 	clean, _, _, _ := sanitizeInBytes(src)
 	cleanStr := string(clean)
-	lines := splitInLines(cleanStr)
-	if end, ok := scanMetaBlock(cleanStr, lines, &s.hdr); ok {
-		s.hdr.EndByte = end
-		return &s.hdr, true
-	}
-	return nil, false
-}
-
-func scanMetaBlock(src string, lines []inLineRec, hdr *MetaHeader) (endByte int, ok bool) {
+	lines := splitInLinesInto(nil, cleanStr)
 	if len(lines) == 0 {
-		return 0, false
+		return nil, false
 	}
-	n, kind, args, matched := matchSlashOpen(src[lines[0].start:lines[0].end])
+	n, kind, args, matched := matchSlashOpen(cleanStr[lines[0].start:lines[0].end])
 	if !matched || kind != "meta" || args != "" {
-		return 0, false
+		return nil, false
 	}
-	i := scanMetaLines(src, lines, 1, n, func(txt string) { applyMetaLine(hdr, txt) })
+	i := scanMetaLines(cleanStr, lines, 1, n, func(txt string) { applyMetaLine(&s.hdr, txt) })
 	if i < len(lines) {
-		return lines[i].end, true
+		s.hdr.EndByte = lines[i].end
+	} else {
+		s.hdr.EndByte = lines[len(lines)-1].end
 	}
-	return lines[len(lines)-1].end, true
+	return &s.hdr, true
 }
 
 func scanMetaLines(src string, lines []inLineRec, from, n int, visit func(string)) int {
@@ -186,16 +175,7 @@ func applyMetaLine(m *MetaHeader, txt string) {
 		case "updated":
 			m.Updated = v
 		case "tags":
-			for rem := v; ; {
-				part, after, hasMore := strings.Cut(rem, ",")
-				if t := trimSpaces(part); t != "" {
-					m.Tags = append(m.Tags, t)
-				}
-				if !hasMore {
-					break
-				}
-				rem = after
-			}
+			m.Tags = appendMetaTags(m.Tags, v, false)
 		default:
 			m.Extra = append(m.Extra, KV{Key: k, Value: v})
 		}
@@ -220,214 +200,81 @@ type inLinkCacheKey struct {
 	dest string
 }
 
+type inParserState struct {
+	codec                                   *IncCodec
+	schema                                  *doc.Schema
+	attrs                                   *codecAttrCache
+	marks                                   *doc.Interner
+	emptyMS, codeMS                         *doc.MarkSet
+	b                                       *doc.Builder
+	nextID                                  doc.ID
+	sf                                      *doc.SourceFile
+	bomOff                                  int
+	canRaw, inQuote                         bool
+	hasAnch, hasTyp, hasGFM, hasExt, hasWrt bool
+	clean                                   string
+	markLUT                                 [8]*doc.MarkSet
+	lastCodeInfo                            string
+	lastCodeAttr                            doc.Attrs
+	hasLastCode                             bool
+	lastTableColsRaw                        string
+	lastTableColCount                       int
+	lastTableHasHeader, hasLastTable        bool
+	lastTableAttr                           doc.Attrs
+}
+
 type inParser struct {
-	codec   *IncCodec
-	schema  *doc.Schema
-	marks   *doc.Interner
-	emptyMS *doc.MarkSet
-	b       *doc.Builder
-	nextID  doc.ID
-	sf      *doc.SourceFile
-	bomOff  int
-	canRaw  bool
-	inQuote bool
-	clean   string
-	markLUT [8]*doc.MarkSet
-	codeMS  *doc.MarkSet
-	hasAnch bool
-	hasTyp  bool
-	hasGFM  bool
-	hasExt  bool
-	hasWrt  bool
-
-	// Cached canonical Attrs for frequent default (no-anchor) node shapes.
-	headingAttrs [7]doc.Attrs
-	headingInit  [7]bool
-	itemAttrs    [3]doc.Attrs
-	itemInit     [3]bool
-	mathAttrs    [2]doc.Attrs
-	mathInit     [2]bool
-	formulaAttrs [2]doc.Attrs
-	formulaInit  [2]bool
-	listAttrs    [2]doc.Attrs
-	listInit     [2]bool
-	lastCodeInfo string
-	lastCodeAttr doc.Attrs
-	hasLastCode  bool
-
-	lastTableColsRaw   string
-	lastTableColCount  int
-	lastTableHasHeader bool
-	lastTableAttr      doc.Attrs
-	hasLastTable       bool
+	inParserState
 
 	// Small bounded cache for link MarkSets to avoid repeated Intern calls on shared URLs.
 	linkMSCache map[inLinkCacheKey]*doc.MarkSet
 
 	// Reusable scratch buffers (safe across recursion via watermarks or leaf-only use).
-	linesBuf     []inLineRec
-	nodeBuf      []*doc.Node
-	lineParts    []string
-	headersBuf   []KV
-	colSpecsBuf  []tableColSpec
-	colRecsBuf   []doc.Attrs
-	tableRowPool [][]string
-	contCellsBuf []string
-	outItems     []doc.Item
-	extItemBuf   []doc.Item
-	tokBuf       []inTok
-	linkKidsBuf  []doc.Item
-	markSpans    []inMarkSpan
-	markUsed     []bool
-	markLeftover []string
-	markDelta    []int
+	linesBuf                []inLineRec
+	nodeBuf                 []*doc.Node
+	lineParts, contCellsBuf []string
+	headersBuf              []KV
+	colSpecsBuf             []tableColSpec
+	colRecsBuf              []doc.Attrs
+	tableRowPool            [][]string
+	outItems, extItemBuf    []doc.Item
+	linkKidsBuf             []doc.Item
+	tokBuf                  []inTok
+	markSpans               []inMarkSpan
+	markUsed                []bool
+	markLeftover            []string
+	markDelta               []int
 }
 
 var inParserPool = sync.Pool{
 	New: func() any { return new(inParser) },
 }
 
-func acquireInParser() *inParser {
-	return inParserPool.Get().(*inParser)
-}
-
 func releaseInParser(p *inParser) {
-	p.codec = nil
-	p.schema = nil
-	p.marks = nil
-	p.emptyMS = nil
-	p.b = nil
-	p.nextID = 0
-	p.sf = nil
-	p.bomOff = 0
-	p.canRaw = false
-	p.inQuote = false
-	p.clean = ""
-	p.markLUT = [8]*doc.MarkSet{}
-	p.codeMS = nil
-	p.hasAnch = false
-	p.hasTyp = false
-	p.hasGFM = false
-	p.hasExt = false
-	p.hasWrt = false
-	p.headingAttrs = [7]doc.Attrs{}
-	p.headingInit = [7]bool{}
-	p.itemAttrs = [3]doc.Attrs{}
-	p.itemInit = [3]bool{}
-	p.mathAttrs = [2]doc.Attrs{}
-	p.mathInit = [2]bool{}
-	p.formulaAttrs = [2]doc.Attrs{}
-	p.formulaInit = [2]bool{}
-	p.listAttrs = [2]doc.Attrs{}
-	p.listInit = [2]bool{}
-	p.lastCodeInfo = ""
-	p.lastCodeAttr = doc.Attrs{}
-	p.hasLastCode = false
-	p.lastTableColsRaw = ""
-	p.lastTableColCount = 0
-	p.lastTableHasHeader = false
-	p.lastTableAttr = doc.Attrs{}
-	p.hasLastTable = false
+	p.inParserState = inParserState{}
 	clear(p.linkMSCache)
-
-	if cap(p.linesBuf) > 131072 {
-		p.linesBuf = nil
-	} else {
-		p.linesBuf = p.linesBuf[:0]
-	}
-	if cap(p.nodeBuf) > 32768 {
-		p.nodeBuf = nil
-	} else {
-		clear(p.nodeBuf[:cap(p.nodeBuf)])
-		p.nodeBuf = p.nodeBuf[:0]
-	}
-	if cap(p.lineParts) > 1024 {
-		p.lineParts = nil
-	} else {
-		clear(p.lineParts[:cap(p.lineParts)])
-		p.lineParts = p.lineParts[:0]
-	}
-	if cap(p.headersBuf) > 256 {
-		p.headersBuf = nil
-	} else {
-		clear(p.headersBuf[:cap(p.headersBuf)])
-		p.headersBuf = p.headersBuf[:0]
-	}
-	if cap(p.colSpecsBuf) > 256 {
-		p.colSpecsBuf = nil
-	} else {
-		p.colSpecsBuf = p.colSpecsBuf[:0]
-	}
-	if cap(p.colRecsBuf) > 256 {
-		p.colRecsBuf = nil
-	} else {
-		clear(p.colRecsBuf[:cap(p.colRecsBuf)])
-		p.colRecsBuf = p.colRecsBuf[:0]
-	}
+	p.linesBuf = resetSlice(p.linesBuf, 131072)
+	p.nodeBuf = clearResetSlice(p.nodeBuf, 32768)
+	p.lineParts = clearResetSlice(p.lineParts, 1024)
+	p.headersBuf = clearResetSlice(p.headersBuf, 256)
+	p.colSpecsBuf = resetSlice(p.colSpecsBuf, 256)
+	p.colRecsBuf = clearResetSlice(p.colRecsBuf, 256)
 	if len(p.tableRowPool) > 128 {
 		p.tableRowPool = nil
 	} else {
-		for i := range p.tableRowPool {
-			row := p.tableRowPool[i]
-			if cap(row) > 64 {
-				p.tableRowPool[i] = nil
-			} else {
-				clear(row[:cap(row)])
-				p.tableRowPool[i] = row[:0]
-			}
+		for i, row := range p.tableRowPool {
+			p.tableRowPool[i] = clearResetSlice(row, 64)
 		}
 	}
-	if cap(p.contCellsBuf) > 64 {
-		p.contCellsBuf = nil
-	} else {
-		clear(p.contCellsBuf[:cap(p.contCellsBuf)])
-		p.contCellsBuf = p.contCellsBuf[:0]
-	}
-	if cap(p.outItems) > 4096 {
-		p.outItems = nil
-	} else {
-		clear(p.outItems[:cap(p.outItems)])
-		p.outItems = p.outItems[:0]
-	}
-	if cap(p.extItemBuf) > 1024 {
-		p.extItemBuf = nil
-	} else {
-		clear(p.extItemBuf[:cap(p.extItemBuf)])
-		p.extItemBuf = p.extItemBuf[:0]
-	}
-	if cap(p.tokBuf) > 4096 {
-		p.tokBuf = nil
-	} else {
-		clear(p.tokBuf[:cap(p.tokBuf)])
-		p.tokBuf = p.tokBuf[:0]
-	}
-	if cap(p.linkKidsBuf) > 1024 {
-		p.linkKidsBuf = nil
-	} else {
-		clear(p.linkKidsBuf[:cap(p.linkKidsBuf)])
-		p.linkKidsBuf = p.linkKidsBuf[:0]
-	}
-	if cap(p.markSpans) > 1024 {
-		p.markSpans = nil
-	} else {
-		p.markSpans = p.markSpans[:0]
-	}
-	if cap(p.markUsed) > 4096 {
-		p.markUsed = nil
-	} else {
-		p.markUsed = p.markUsed[:0]
-	}
-	if cap(p.markLeftover) > 4096 {
-		p.markLeftover = nil
-	} else {
-		clear(p.markLeftover[:cap(p.markLeftover)])
-		p.markLeftover = p.markLeftover[:0]
-	}
-	if cap(p.markDelta) > 16384 {
-		p.markDelta = nil
-	} else {
-		p.markDelta = p.markDelta[:0]
-	}
+	p.contCellsBuf = clearResetSlice(p.contCellsBuf, 64)
+	p.outItems = clearResetSlice(p.outItems, 4096)
+	p.extItemBuf = clearResetSlice(p.extItemBuf, 1024)
+	p.tokBuf = clearResetSlice(p.tokBuf, 4096)
+	p.linkKidsBuf = clearResetSlice(p.linkKidsBuf, 1024)
+	p.markSpans = resetSlice(p.markSpans, 1024)
+	p.markUsed = resetSlice(p.markUsed, 4096)
+	p.markLeftover = clearResetSlice(p.markLeftover, 4096)
+	p.markDelta = resetSlice(p.markDelta, 16384)
 	inParserPool.Put(p)
 }
 
@@ -517,11 +364,7 @@ func (p *inParser) headingAttr(level int, anchor string) doc.Attrs {
 			doc.Field{Num: profile.FieldAnchor, Value: doc.Text(anchor)},
 		)
 	}
-	if !p.headingInit[level] {
-		p.headingAttrs[level] = p.b.Attrs(p.schema, profile.Heading, doc.Field{Num: profile.FieldLevel, Value: doc.Int(int64(level))})
-		p.headingInit[level] = true
-	}
-	return p.headingAttrs[level]
+	return p.attrs.headingAttr(p.b, p.schema, level)
 }
 
 func (p *inParser) itemAttr(task profile.Task, anchor string) doc.Attrs {
@@ -531,11 +374,7 @@ func (p *inParser) itemAttr(task profile.Task, anchor string) doc.Attrs {
 			doc.Field{Num: profile.FieldAnchor, Value: doc.Text(anchor)},
 		)
 	}
-	if !p.itemInit[task] {
-		p.itemAttrs[task] = p.b.Attrs(p.schema, profile.Item, doc.Field{Num: profile.FieldTask, Value: doc.Int(int64(task))})
-		p.itemInit[task] = true
-	}
-	return p.itemAttrs[task]
+	return p.attrs.itemAttr(p.b, p.schema, task)
 }
 
 func (p *inParser) mathAttr(dialect profile.MathDialect, anchor string) doc.Attrs {
@@ -545,36 +384,7 @@ func (p *inParser) mathAttr(dialect profile.MathDialect, anchor string) doc.Attr
 			doc.Field{Num: profile.FieldAnchor, Value: doc.Text(anchor)},
 		)
 	}
-	if !p.mathInit[dialect] {
-		p.mathAttrs[dialect] = p.b.Attrs(p.schema, profile.Math, doc.Field{Num: profile.FieldDialect, Value: doc.Int(int64(dialect))})
-		p.mathInit[dialect] = true
-	}
-	return p.mathAttrs[dialect]
-}
-
-func (p *inParser) formulaAttr(dialect profile.MathDialect) doc.Attrs {
-	if !p.formulaInit[dialect] {
-		p.formulaAttrs[dialect] = p.b.Attrs(p.schema, profile.Formula, doc.Field{Num: profile.FieldDialect, Value: doc.Int(int64(dialect))})
-		p.formulaInit[dialect] = true
-	}
-	return p.formulaAttrs[dialect]
-}
-
-func (p *inParser) listAttr(style profile.ListStyle, start int) doc.Attrs {
-	if start == 1 {
-		if !p.listInit[style] {
-			p.listAttrs[style] = p.b.Attrs(p.schema, profile.List,
-				doc.Field{Num: profile.FieldListStyle, Value: doc.Int(int64(style))},
-				doc.Field{Num: profile.FieldListStart, Value: doc.Int(1)},
-			)
-			p.listInit[style] = true
-		}
-		return p.listAttrs[style]
-	}
-	return p.b.Attrs(p.schema, profile.List,
-		doc.Field{Num: profile.FieldListStyle, Value: doc.Int(int64(style))},
-		doc.Field{Num: profile.FieldListStart, Value: doc.Int(int64(start))},
-	)
+	return p.attrs.mathAttr(p.b, p.schema, dialect)
 }
 
 func (p *inParser) codeAttr(info, anchor string) doc.Attrs {
@@ -585,7 +395,7 @@ func (p *inParser) codeAttr(info, anchor string) doc.Attrs {
 		)
 	}
 	if info == "" {
-		return doc.Attrs{}
+		return p.attrs.codeEmpty
 	}
 	if p.hasLastCode && p.lastCodeInfo == info {
 		return p.lastCodeAttr
@@ -615,7 +425,7 @@ func (c *IncCodec) parse(src []byte) (*doc.Snapshot, error) {
 		}
 	}
 	cleanStr := string(clean)
-	p := acquireInParser()
+	p := inParserPool.Get().(*inParser)
 	defer releaseInParser(p)
 
 	var lines []inLineRec
@@ -623,22 +433,24 @@ func (c *IncCodec) parse(src []byte) (*doc.Snapshot, error) {
 		lines = splitInLinesInto(p.linesBuf[:0], cleanStr)
 		p.linesBuf = lines
 	}
-	hint := max(len(clean)/64, len(lines)/2+1)
-	b := doc.NewBuilder(hint)
-	p.codec = c
-	p.schema = c.schema
-	p.marks = marks
-	p.emptyMS = marks.Empty()
-	p.b = b
-	p.sf = sf
-	p.bomOff = bomOff
-	p.canRaw = canRaw
-	p.clean = cleanStr
-	p.hasAnch = c.caps.Has(vocab.CapBlockAnchors)
-	p.hasTyp = c.caps.Has(vocab.CapMathTypst)
-	p.hasGFM = c.caps.Has(vocab.CapGFM)
-	p.hasExt = c.caps.Has(vocab.CapInlineExt)
-	p.hasWrt = c.caps.Has(vocab.CapWritingOnly)
+	b := doc.NewBuilder(max(len(clean)/64, len(lines)/2+1))
+	p.inParserState = inParserState{
+		codec:   c,
+		schema:  c.schema,
+		attrs:   &c.attrs,
+		marks:   marks,
+		emptyMS: marks.Empty(),
+		b:       b,
+		sf:      sf,
+		bomOff:  bomOff,
+		canRaw:  canRaw,
+		clean:   cleanStr,
+		hasAnch: c.caps.Has(vocab.CapBlockAnchors),
+		hasTyp:  c.caps.Has(vocab.CapMathTypst),
+		hasGFM:  c.caps.Has(vocab.CapGFM),
+		hasExt:  c.caps.Has(vocab.CapInlineExt),
+		hasWrt:  c.caps.Has(vocab.CapWritingOnly),
+	}
 
 	rootID := p.allocID()
 	var topSlot doc.Slot
@@ -663,10 +475,6 @@ func (c *IncCodec) parse(src []byte) (*doc.Snapshot, error) {
 
 func (p *inParser) lineText(r inLineRec) string {
 	return p.clean[r.start:r.end]
-}
-
-func splitInLines(s string) []inLineRec {
-	return splitInLinesInto(nil, s)
 }
 
 func splitInLinesInto(dst []inLineRec, s string) []inLineRec {
@@ -716,6 +524,12 @@ func (p *inParser) parseMetaNode(lines []inLineRec, startIdx, n int) (*doc.Node,
 	return node, next, endByte
 }
 
+func (p *inParser) finishNodeSlot(base int) doc.Slot {
+	slot := finishBlockSlot(p.b, p.nodeBuf[base:])
+	p.nodeBuf = p.nodeBuf[:base]
+	return slot
+}
+
 func (p *inParser) parseBlockSlot(lines []inLineRec, from, to, indentCols, depth, prevEnd int, leading *doc.Node) (doc.Slot, int) {
 	base := len(p.nodeBuf)
 	if leading != nil {
@@ -732,17 +546,13 @@ func (p *inParser) parseBlockSlot(lines []inLineRec, from, to, indentCols, depth
 		line := stripIndent(rawLine, indentCols)
 		var node *doc.Node
 		var next, endByte int
-		if depth >= maxInNestingDepth || len(line) == 0 {
-			node, next, endByte = p.parseParagraph(lines, i, to, indentCols, indentStr, leadStart, leadEnd)
-		} else {
+		if depth < maxInNestingDepth && len(line) > 0 {
 			switch line[0] {
 			case '/':
 				if n, kind, args, ok := matchSlashOpen(line); ok {
 					node, next, endByte = p.parseSlashBlock(lines, i, to, indentCols, indentStr, depth, n, kind, args, leadStart, leadEnd)
 				} else if len(line) >= 2 && line[1] == ' ' {
 					node, next, endByte = p.parseCompactQuote(lines, i, to, indentCols, indentStr, depth, leadStart, leadEnd)
-				} else {
-					node, next, endByte = p.parseParagraph(lines, i, to, indentCols, indentStr, leadStart, leadEnd)
 				}
 			case '=':
 				if level, content, ok := matchHeading(line); ok {
@@ -750,37 +560,28 @@ func (p *inParser) parseBlockSlot(lines []inLineRec, from, to, indentCols, depth
 					node = p.b.Node(p.allocID(), profile.Heading, p.headingAttr(level, anchor), p.parseInlineSlot(text))
 					p.recordProv(node.ID(), lines[i].start, lines[i].end, leadStart, leadEnd, indentStr, doc.StyleToken{Variant: variantHeadingATX, Delim: '='})
 					next, endByte = i+1, lines[i].end
-				} else {
-					node, next, endByte = p.parseParagraph(lines, i, to, indentCols, indentStr, leadStart, leadEnd)
 				}
 			case '-':
 				if line == "---" {
-					node = p.b.Node(p.allocID(), profile.Divider, doc.Attrs{})
+					node = p.b.Node(p.allocID(), profile.Divider, p.attrs.divider)
 					p.recordProv(node.ID(), lines[i].start, lines[i].end, leadStart, leadEnd, indentStr, doc.StyleToken{Delim: '-'})
 					next, endByte = i+1, lines[i].end
-				} else if style, start, _, _, ok := matchListMarker(line); ok {
+				} else if style, start, _, _, _, ok := matchListMarker(line); ok {
 					node, next, endByte = p.parseList(lines, i, to, indentCols, indentStr, depth, style, start, leadStart, leadEnd)
-				} else {
-					node, next, endByte = p.parseParagraph(lines, i, to, indentCols, indentStr, leadStart, leadEnd)
 				}
 			case '+':
-				if style, start, _, _, ok := matchListMarker(line); ok {
+				if style, start, _, _, _, ok := matchListMarker(line); ok {
 					node, next, endByte = p.parseList(lines, i, to, indentCols, indentStr, depth, style, start, leadStart, leadEnd)
-				} else {
-					node, next, endByte = p.parseParagraph(lines, i, to, indentCols, indentStr, leadStart, leadEnd)
 				}
-			default:
-				node, next, endByte = p.parseParagraph(lines, i, to, indentCols, indentStr, leadStart, leadEnd)
 			}
+		}
+		if node == nil {
+			node, next, endByte = p.parseParagraph(lines, i, to, indentCols, indentStr, leadStart, leadEnd)
 		}
 		p.nodeBuf = append(p.nodeBuf, node)
 		curPrevEnd, i = endByte, next
 	}
-	children := p.nodeBuf[base:]
-	p.b.AssignOrds(children)
-	slot := p.b.BlockSlot(children)
-	p.nodeBuf = p.nodeBuf[:base]
-	return slot, curPrevEnd
+	return p.finishNodeSlot(base), curPrevEnd
 }
 
 func (p *inParser) parseParagraph(lines []inLineRec, startIdx, to, indentCols int, indentStr string, leadStart, leadEnd int) (*doc.Node, int, int) {
@@ -788,7 +589,7 @@ func (p *inParser) parseParagraph(lines []inLineRec, startIdx, to, indentCols in
 	i := startIdx
 	for i < to {
 		rawLine := p.lineText(lines[i])
-		if isBlankSeq(rawLine) || (indentCols != 0 && countLeadingSpaces(rawLine) < indentCols) {
+		if isBlankSeq(rawLine) || (indentCols != 0 && countRun(rawLine, 0, ' ') < indentCols) {
 			break
 		}
 		line := stripIndent(rawLine, indentCols)
@@ -812,7 +613,7 @@ func (p *inParser) parseCompactQuote(lines []inLineRec, startIdx, to, indentCols
 	i := startIdx
 	for i < to {
 		rawLine := p.lineText(lines[i])
-		if isBlankSeq(rawLine) || (indentCols != 0 && countLeadingSpaces(rawLine) < indentCols) {
+		if isBlankSeq(rawLine) || (indentCols != 0 && countRun(rawLine, 0, ' ') < indentCols) {
 			break
 		}
 		line := stripIndent(rawLine, indentCols)
@@ -827,7 +628,7 @@ func (p *inParser) parseCompactQuote(lines []inLineRec, startIdx, to, indentCols
 	childSlot, _ := p.parseBlockSlot(inner, 0, len(inner), 0, depth+1, 0, nil)
 	p.canRaw, p.inQuote = savedRaw, savedQuote
 	endByte := lines[i-1].end
-	node := p.b.Node(p.allocID(), profile.Quote, doc.Attrs{}, childSlot)
+	node := p.b.Node(p.allocID(), profile.Quote, p.attrs.quote, childSlot)
 	p.recordProv(node.ID(), lines[startIdx].start, endByte, leadStart, leadEnd, indentStr, doc.StyleToken{Variant: variantQuoteCompact})
 	return node, i, endByte
 }
@@ -845,35 +646,31 @@ func (p *inParser) parseList(lines []inLineRec, startIdx, to, indentCols int, in
 			break
 		}
 		rawLine := p.lineText(lines[j])
-		if countLeadingSpaces(rawLine)/2 != indentCols/2 {
+		if countRun(rawLine, 0, ' ')/2 != indentCols/2 {
 			break
 		}
 		stripped := stripIndent(rawLine, indentCols)
-		st, _, task, explicit, ok := matchListMarker(stripped)
+		st, _, task, explicit, mLen, ok := matchListMarker(stripped)
 		if !ok || st != style || (i > startIdx && sawBlank && explicit) {
 			break
 		}
 		var item *doc.Node
 		var itemEnd int
-		item, i, itemEnd = p.parseListItem(lines, j, to, indentCols, indentStr, stripped, depth, task, itemPrevEnd, lines[j].start)
+		item, i, itemEnd = p.parseListItem(lines, j, to, indentCols, indentStr, stripped[mLen:], depth, task, itemPrevEnd, lines[j].start)
 		p.nodeBuf = append(p.nodeBuf, item)
 		itemPrevEnd = itemEnd
 	}
-	items := p.nodeBuf[base:]
-	p.b.AssignOrds(items)
-	itemSlot := p.b.BlockSlot(items)
-	p.nodeBuf = p.nodeBuf[:base]
-	node := p.b.Node(listID, profile.List, p.listAttr(style, start), itemSlot)
+	node := p.b.Node(listID, profile.List, p.attrs.listAttr(p.b, p.schema, style, start), p.finishNodeSlot(base))
 	p.recordProv(listID, lines[startIdx].start, itemPrevEnd, leadStart, leadEnd, indentStr, doc.StyleToken{Variant: uint8(style)})
 	return node, i, itemPrevEnd
 }
 
-func (p *inParser) parseListItem(lines []inLineRec, startIdx, to, indentCols int, indentStr, firstLine string, depth int, task profile.Task, leadStart, leadEnd int) (*doc.Node, int, int) {
-	parts := append(p.lineParts[:0], firstLine[listMarkerLen(firstLine):])
+func (p *inParser) parseListItem(lines []inLineRec, startIdx, to, indentCols int, indentStr, firstContent string, depth int, task profile.Task, leadStart, leadEnd int) (*doc.Node, int, int) {
+	parts := append(p.lineParts[:0], firstContent)
 	childIndent, i := indentCols+2, startIdx+1
 	for i < to {
 		rawLine := p.lineText(lines[i])
-		if isBlankSeq(rawLine) || countLeadingSpaces(rawLine) < childIndent {
+		if isBlankSeq(rawLine) || countRun(rawLine, 0, ' ') < childIndent {
 			break
 		}
 		sub := stripIndent(rawLine, childIndent)
@@ -895,14 +692,14 @@ func (p *inParser) parseListItem(lines []inLineRec, startIdx, to, indentCols int
 			i++
 			continue
 		}
-		if countLeadingSpaces(rawLine) < childIndent {
+		if countRun(rawLine, 0, ' ') < childIndent {
 			break
 		}
 		if n, _, _, ok := matchSlashOpen(stripIndent(rawLine, childIndent)); ok {
 			i++
 			for i < to {
 				innerRaw := p.lineText(lines[i])
-				if countLeadingSpaces(innerRaw) >= childIndent && bareSlashLen(stripIndent(innerRaw, childIndent)) == n {
+				if countRun(innerRaw, 0, ' ') >= childIndent && bareSlashLen(stripIndent(innerRaw, childIndent)) == n {
 					lastNonBlank, i = i, i+1
 					break
 				}
@@ -935,7 +732,7 @@ func (p *inParser) parseSlashBlock(lines []inLineRec, startIdx, to, indentCols i
 	i := startIdx + 1
 	for i < to {
 		rawLine := p.lineText(lines[i])
-		if countLeadingSpaces(rawLine) >= indentCols && bareSlashLen(stripIndent(rawLine, indentCols)) == n {
+		if countRun(rawLine, 0, ' ') >= indentCols && bareSlashLen(stripIndent(rawLine, indentCols)) == n {
 			break
 		}
 		i++
@@ -951,37 +748,34 @@ func (p *inParser) parseSlashBlock(lines []inLineRec, startIdx, to, indentCols i
 	style := doc.StyleToken{Delim: '/', FenceLen: uint8(min(n, 255))}
 	var node *doc.Node
 	switch kind {
-	case "code":
-		info, anchor := stripTrailingAnchor(args)
-		info = unescapeLiteralArgs(trimSpaces(info))
+	case "code", "math", "raw", "ref":
 		body := p.joinStrippedLines(lines[bodyFrom:bodyTo], indentCols)
-		node = p.b.Node(p.allocID(), profile.Code, p.codeAttr(info, anchor), p.b.TextSlot(body, p.emptyMS))
-		style.Variant = variantCodeFenced
-	case "math":
-		info, anchor := stripTrailingAnchor(args)
-		dialect := profile.DialectTeX
-		if p.hasTyp && strings.EqualFold(unescapeLiteralArgs(trimSpaces(info)), "typst") {
-			dialect = profile.DialectTypst
+		if kind == "ref" {
+			node = p.b.Node(p.allocID(), profile.OpaqueBlock, p.attrs.opaqueRef, p.b.TextSlot(body, p.emptyMS))
+			break
 		}
-		body := p.joinStrippedLines(lines[bodyFrom:bodyTo], indentCols)
-		node = p.b.Node(p.allocID(), profile.Math, p.mathAttr(dialect, anchor), p.b.TextSlot(body, p.emptyMS))
-	case "raw":
 		info, anchor := stripTrailingAnchor(args)
-		info = unescapeLiteralArgs(trimSpaces(info))
-		var fields [3]doc.Field
-		fields[0] = doc.Field{Num: profile.FieldFlavor, Value: doc.Text("raw")}
-		fields[1] = doc.Field{Num: profile.FieldInfo, Value: doc.Text(info)}
-		nf := 2
-		if p.hasAnch && anchor != "" {
-			fields[2] = doc.Field{Num: profile.FieldAnchor, Value: doc.Text(anchor)}
-			nf = 3
+		info = unescapePair(trimSpaces(info), '^', '^')
+		switch kind {
+		case "code":
+			node = p.b.Node(p.allocID(), profile.Code, p.codeAttr(info, anchor), p.b.TextSlot(body, p.emptyMS))
+			style.Variant = variantCodeFenced
+		case "math":
+			dialect := profile.DialectTeX
+			if p.hasTyp && strings.EqualFold(info, "typst") {
+				dialect = profile.DialectTypst
+			}
+			node = p.b.Node(p.allocID(), profile.Math, p.mathAttr(dialect, anchor), p.b.TextSlot(body, p.emptyMS))
+		case "raw":
+			var fields [3]doc.Field
+			fields[0] = doc.Field{Num: profile.FieldFlavor, Value: doc.Text("raw")}
+			fields[1] = doc.Field{Num: profile.FieldInfo, Value: doc.Text(info)}
+			nf := 2
+			if p.hasAnch && anchor != "" {
+				fields[2], nf = doc.Field{Num: profile.FieldAnchor, Value: doc.Text(anchor)}, 3
+			}
+			node = p.b.Node(p.allocID(), profile.OpaqueBlock, p.b.Attrs(p.schema, profile.OpaqueBlock, fields[:nf]...), p.b.TextSlot(body, p.emptyMS))
 		}
-		body := p.joinStrippedLines(lines[bodyFrom:bodyTo], indentCols)
-		node = p.b.Node(p.allocID(), profile.OpaqueBlock, p.b.Attrs(p.schema, profile.OpaqueBlock, fields[:nf]...), p.b.TextSlot(body, p.emptyMS))
-	case "ref":
-		body := p.joinStrippedLines(lines[bodyFrom:bodyTo], indentCols)
-		attrs := p.b.Attrs(p.schema, profile.OpaqueBlock, doc.Field{Num: profile.FieldFlavor, Value: doc.Text("ref")})
-		node = p.b.Node(p.allocID(), profile.OpaqueBlock, attrs, p.b.TextSlot(body, p.emptyMS))
 	default:
 		headers, remFrom := p.parseSlashHeaders(lines, bodyFrom, bodyTo, indentCols)
 		if rule := p.codec.blocks[kind]; rule != nil && rule.Parse != nil {
@@ -1002,8 +796,7 @@ func (p *inParser) parseSlashBlock(lines []inLineRec, startIdx, to, indentCols i
 			case "table":
 				node = p.parseTableNode(headers, lines[remFrom:bodyTo], indentCols)
 			case "quote":
-				attrs := p.headerAnchorAttr(profile.Quote, headers)
-				node = p.parseContainerSlash(profile.Quote, attrs, lines, startIdx, bodyFrom, remFrom, bodyTo, indentCols, depth)
+				node = p.parseContainerSlash(profile.Quote, p.headerAnchorAttr(profile.Quote, headers), lines, startIdx, bodyFrom, remFrom, bodyTo, indentCols, depth)
 				style.Variant = variantQuoteSlash
 			case "comment", "scratch":
 				if p.hasWrt {
@@ -1019,15 +812,12 @@ func (p *inParser) parseSlashBlock(lines []inLineRec, startIdx, to, indentCols i
 						}
 					}
 					if author != "" {
-						fields[nf] = doc.Field{Num: profile.FieldAuthor, Value: doc.Text(author)}
-						nf++
+						fields[nf], nf = doc.Field{Num: profile.FieldAuthor, Value: doc.Text(author)}, nf+1
 					}
 					if anchor != "" {
-						fields[nf] = doc.Field{Num: profile.FieldAnchor, Value: doc.Text(anchor)}
-						nf++
+						fields[nf], nf = doc.Field{Num: profile.FieldAnchor, Value: doc.Text(anchor)}, nf+1
 					}
-					attrs := p.b.Attrs(p.schema, profile.Comment, fields[:nf]...)
-					node = p.parseContainerSlash(profile.Comment, attrs, lines, startIdx, bodyFrom, remFrom, bodyTo, indentCols, depth)
+					node = p.parseContainerSlash(profile.Comment, p.b.Attrs(p.schema, profile.Comment, fields[:nf]...), lines, startIdx, bodyFrom, remFrom, bodyTo, indentCols, depth)
 				}
 			}
 		}
@@ -1036,8 +826,7 @@ func (p *inParser) parseSlashBlock(lines []inLineRec, startIdx, to, indentCols i
 				doc.Field{Num: profile.FieldFlavor, Value: doc.Text(kind)},
 				doc.Field{Num: profile.FieldInfo, Value: doc.Text(args)},
 			)
-			body := p.joinStrippedLines(lines[bodyFrom:bodyTo], indentCols)
-			node = p.b.Node(p.allocID(), profile.OpaqueBlock, attrs, p.b.TextSlot(body, p.emptyMS))
+			node = p.b.Node(p.allocID(), profile.OpaqueBlock, attrs, p.b.TextSlot(p.joinStrippedLines(lines[bodyFrom:bodyTo], indentCols), p.emptyMS))
 		}
 	}
 	p.recordProv(node.ID(), lines[startIdx].start, endByte, leadStart, leadEnd, indentStr, style)
@@ -1115,14 +904,21 @@ func (p *inParser) parseFigureNode(args string, headers []KV, rem []inLineRec, i
 	}
 	var fields [6]doc.Field
 	fields[0] = doc.Field{Num: profile.FieldMedia, Value: doc.Text(media)}
-	fields[1] = doc.Field{Num: profile.FieldAlign, Value: doc.Int(int64(align))}
-	fields[2] = doc.Field{Num: profile.FieldSpan, Value: doc.Int(int64(span))}
-	fields[3] = doc.Field{Num: profile.FieldWidth, Value: doc.Int(int64(width))}
-	fields[4] = doc.Field{Num: profile.FieldHeight, Value: doc.Int(int64(height))}
-	nf := 5
+	nf := 1
+	if align != profile.AlignCenter {
+		fields[nf], nf = doc.Field{Num: profile.FieldAlign, Value: doc.Int(int64(align))}, nf+1
+	}
+	if span != 0 {
+		fields[nf], nf = doc.Field{Num: profile.FieldSpan, Value: doc.Int(int64(span))}, nf+1
+	}
+	if width != 0 {
+		fields[nf], nf = doc.Field{Num: profile.FieldWidth, Value: doc.Int(int64(width))}, nf+1
+	}
+	if height != 0 {
+		fields[nf], nf = doc.Field{Num: profile.FieldHeight, Value: doc.Int(int64(height))}, nf+1
+	}
 	if p.hasAnch && anchor != "" {
-		fields[5] = doc.Field{Num: profile.FieldAnchor, Value: doc.Text(anchor)}
-		nf = 6
+		fields[nf], nf = doc.Field{Num: profile.FieldAnchor, Value: doc.Text(anchor)}, nf+1
 	}
 	return p.b.Node(p.allocID(), profile.Figure, p.b.Attrs(p.schema, profile.Figure, fields[:nf]...), captionSlot)
 }
@@ -1147,6 +943,13 @@ func (p *inParser) parseTableNode(headers []KV, rem []inLineRec, indentCols int)
 		}
 	}
 	nRows := 0
+	nextRowSlot := func() *[]string {
+		if nRows == len(p.tableRowPool) {
+			p.tableRowPool = append(p.tableRowPool, nil)
+		}
+		nRows++
+		return &p.tableRowPool[nRows-1]
+	}
 	for _, ln := range rem {
 		t := stripIndent(p.lineText(ln), indentCols)
 		if isBlankSeq(t) {
@@ -1156,20 +959,15 @@ func (p *inParser) parseTableNode(headers []KV, rem []inLineRec, indentCols int)
 			cells := splitTableCellsInto(p.contCellsBuf[:0], t[2:])
 			p.contCellsBuf = cells
 			if nRows == 0 {
-				if len(p.tableRowPool) == 0 {
-					p.tableRowPool = append(p.tableRowPool, nil)
-				}
-				p.tableRowPool[0] = append(p.tableRowPool[0][:0], cells...)
-				nRows = 1
+				dst := nextRowSlot()
+				*dst = append((*dst)[:0], cells...)
 				continue
 			}
 			prev := p.tableRowPool[nRows-1]
-			if len(cells) > len(prev) {
-				for len(prev) < len(cells) {
-					prev = append(prev, "")
-				}
-				p.tableRowPool[nRows-1] = prev
+			for len(prev) < len(cells) {
+				prev = append(prev, "")
 			}
+			p.tableRowPool[nRows-1] = prev
 			for j, c := range cells {
 				if c == `\` {
 					prev[j] += "\n"
@@ -1178,17 +976,11 @@ func (p *inParser) parseTableNode(headers []KV, rem []inLineRec, indentCols int)
 				}
 			}
 		} else if strings.HasPrefix(t, "|") {
-			if nRows == len(p.tableRowPool) {
-				p.tableRowPool = append(p.tableRowPool, nil)
-			}
-			p.tableRowPool[nRows] = splitTableCellsInto(p.tableRowPool[nRows][:0], t[1:])
-			nRows++
+			dst := nextRowSlot()
+			*dst = splitTableCellsInto((*dst)[:0], t[1:])
 		} else {
-			if nRows == len(p.tableRowPool) {
-				p.tableRowPool = append(p.tableRowPool, nil)
-			}
-			p.tableRowPool[nRows] = append(p.tableRowPool[nRows][:0], t)
-			nRows++
+			dst := nextRowSlot()
+			*dst = append((*dst)[:0], t)
 		}
 	}
 	rawRows := p.tableRowPool[:nRows]
@@ -1223,29 +1015,21 @@ func (p *inParser) parseTableNode(headers []KV, rem []inLineRec, indentCols int)
 			}
 			p.nodeBuf = append(p.nodeBuf, p.b.Node(p.allocID(), profile.Cell, doc.Attrs{}, cellSlot))
 		}
-		cells := p.nodeBuf[cellBase:]
-		p.b.AssignOrds(cells)
-		cellsSlot := p.b.BlockSlot(cells)
-		p.nodeBuf = p.nodeBuf[:cellBase]
-		p.nodeBuf = append(p.nodeBuf, p.b.Node(p.allocID(), profile.Row, doc.Attrs{}, cellsSlot))
+		p.nodeBuf = append(p.nodeBuf, p.b.Node(p.allocID(), profile.Row, doc.Attrs{}, p.finishNodeSlot(cellBase)))
 	}
-	rowNodes := p.nodeBuf[rowBase:]
-	p.b.AssignOrds(rowNodes)
-	rowsSlot := p.b.BlockSlot(rowNodes)
-	p.nodeBuf = p.nodeBuf[:rowBase]
+	rowsSlot := p.finishNodeSlot(rowBase)
 
 	var attrs doc.Attrs
 	if (!p.hasAnch || anchor == "") && p.hasLastTable && p.lastTableColsRaw == colsRaw && p.lastTableColCount == colCount && p.lastTableHasHeader == hasHeader {
 		attrs = p.lastTableAttr
 	} else {
-		colRecords := p.makeTableColRecs(cols, colCount)
+		p.colRecsBuf = appendTableColRecs(p.b, p.colRecsBuf[:0], cols, colCount)
 		var fields [3]doc.Field
-		fields[0] = doc.Field{Num: profile.FieldColumns, Value: doc.List(colRecords...)}
+		fields[0] = doc.Field{Num: profile.FieldColumns, Value: doc.List(p.colRecsBuf...)}
 		fields[1] = doc.Field{Num: profile.FieldHeader, Value: doc.Bool(hasHeader)}
 		nf := 2
 		if p.hasAnch && anchor != "" {
-			fields[2] = doc.Field{Num: profile.FieldAnchor, Value: doc.Text(anchor)}
-			nf = 3
+			fields[2], nf = doc.Field{Num: profile.FieldAnchor, Value: doc.Text(anchor)}, 3
 		}
 		attrs = p.b.Attrs(p.schema, profile.Table, fields[:nf]...)
 		if !p.hasAnch || anchor == "" {
@@ -1254,37 +1038,6 @@ func (p *inParser) parseTableNode(headers []KV, rem []inLineRec, indentCols int)
 		}
 	}
 	return p.b.Node(p.allocID(), profile.Table, attrs, rowsSlot)
-}
-
-func (p *inParser) makeTableColRecs(cols []tableColSpec, numCols int) []doc.Attrs {
-	numCols = max(numCols, 1)
-	colRecs := p.colRecsBuf[:0]
-	for i := range numCols {
-		var rec doc.Attrs
-		if i < len(cols) {
-			c := cols[i]
-			var cf [3]doc.Field
-			n := 0
-			if c.align != profile.AlignStart {
-				cf[n] = doc.Field{Num: profile.FieldColumnAlign, Value: doc.Int(int64(c.align))}
-				n++
-			}
-			if c.width > 0 {
-				cf[n] = doc.Field{Num: profile.FieldColumnWidth, Value: doc.Int(int64(c.width))}
-				n++
-			}
-			if c.fit {
-				cf[n] = doc.Field{Num: profile.FieldColumnFit, Value: doc.Bool(true)}
-				n++
-			}
-			if n > 0 {
-				rec = p.b.MakeAttrs(cf[:n]...)
-			}
-		}
-		colRecs = append(colRecs, rec)
-	}
-	p.colRecsBuf = colRecs
-	return colRecs
 }
 
 func parseAlignVal(s string) (profile.Align, bool) {
@@ -1316,28 +1069,19 @@ func parseSizeVal(s string) (int, int, bool) {
 func parseColumnSpecsInto(s string, out []tableColSpec) []tableColSpec {
 	for rem := s; ; {
 		part, after, hasMore := strings.Cut(rem, ",")
-		i, n := 0, len(part)
-		first := true
 		var col tableColSpec
 		hasField := false
-		for i < n {
-			for i < n && (part[i] == ' ' || part[i] == '\t') {
-				i++
-			}
-			if i >= n {
-				break
-			}
-			j := i
-			for j < n && part[j] != ' ' && part[j] != '\t' {
+		for p := trimSpaces(part); p != ""; {
+			j := 0
+			for j < len(p) && p[j] != ' ' && p[j] != '\t' {
 				j++
 			}
-			tok := part[i:j]
-			hasField = true
-			if first {
-				first = false
+			tok := p[:j]
+			if !hasField {
+				hasField = true
 				if a, ok := parseAlignVal(tok); ok {
 					col.align = a
-					i = j
+					p = trimSpaces(p[j:])
 					continue
 				}
 			}
@@ -1346,7 +1090,7 @@ func parseColumnSpecsInto(s string, out []tableColSpec) []tableColSpec {
 			} else if w, err := strconv.Atoi(tok); err == nil && w >= 1 && w <= 65535 {
 				col.width = w
 			}
-			i = j
+			p = trimSpaces(p[j:])
 		}
 		if hasField {
 			out = append(out, col)
@@ -1501,6 +1245,12 @@ func (p *inParser) appendInlineAt(dst []doc.Item, line string, first int, allowL
 	if first > 0 {
 		runStart, runEnd = 0, first
 	}
+	spillLit := func() {
+		if lit.Len() == 0 && runStart >= 0 {
+			lit.WriteString(line[runStart:runEnd])
+			runStart = -1
+		}
+	}
 	appendLitSlice := func(lo, hi int) {
 		if lo >= hi {
 			return
@@ -1514,27 +1264,18 @@ func (p *inParser) appendInlineAt(dst []doc.Item, line string, first int, allowL
 				runEnd = hi
 				return
 			}
-			lit.WriteString(line[runStart:runEnd])
-			runStart = -1
+			spillLit()
 		}
 		lit.WriteString(line[lo:hi])
-	}
-	appendLitByte := func(b byte) {
-		if lit.Len() == 0 && runStart >= 0 {
-			lit.WriteString(line[runStart:runEnd])
-			runStart = -1
-		}
-		lit.WriteByte(b)
 	}
 	flushLit := func() {
 		if lit.Len() > 0 {
 			p.tokBuf = append(p.tokBuf, inTok{kind: inTokText, text: lit.String()})
 			lit.Reset()
-			runStart = -1
 		} else if runStart >= 0 {
 			p.tokBuf = append(p.tokBuf, inTok{kind: inTokText, text: line[runStart:runEnd]})
-			runStart = -1
 		}
+		runStart = -1
 	}
 
 	for i, n := first, len(line); i < n; {
@@ -1550,7 +1291,8 @@ func (p *inParser) appendInlineAt(dst []doc.Item, line string, first int, allowL
 		switch c := line[i]; c {
 		case '\\':
 			if i+1 < n && inCharTable[line[i+1]]&chInEscape != 0 {
-				appendLitByte(line[i+1])
+				spillLit()
+				lit.WriteByte(line[i+1])
 				i += 2
 			} else {
 				appendLitSlice(i, i+1)
@@ -1686,7 +1428,7 @@ func (p *inParser) newFormulaNode(dialect profile.MathDialect, src string) *doc.
 	if dialect == profile.DialectTypst && !p.hasTyp {
 		dialect = profile.DialectTeX
 	}
-	return p.b.Node(p.allocID(), profile.Formula, p.formulaAttr(dialect), p.b.TextSlot(src, p.emptyMS))
+	return p.b.Node(p.allocID(), profile.Formula, p.attrs.formulaAttr(p.b, p.schema, dialect), p.b.TextSlot(src, p.emptyMS))
 }
 
 func (p *inParser) buildInlineExtNode(kind, rawText, args string) (*doc.Node, bool) {
@@ -1744,23 +1486,9 @@ func (p *inParser) resolveInMarks(out []doc.Item, toks []inTok, hasDelim bool) [
 	var used []bool
 	var leftover []string
 	if hasDelim {
-		if cap(p.markUsed) < n {
-			p.markUsed = make([]bool, n)
-		} else {
-			p.markUsed = p.markUsed[:n]
-			clear(p.markUsed)
-		}
-		used = p.markUsed
-
-		if cap(p.markLeftover) < n {
-			p.markLeftover = make([]string, n)
-		} else {
-			p.markLeftover = p.markLeftover[:n]
-			clear(p.markLeftover)
-		}
-		leftover = p.markLeftover
-
-		spans = p.markSpans[:0]
+		p.markUsed = ensureZeroSlice(p.markUsed, n)
+		p.markLeftover = ensureZeroSlice(p.markLeftover, n)
+		used, leftover, spans = p.markUsed, p.markLeftover, p.markSpans[:0]
 		open := [3]int{-1, -1, -1} // 0=em, 1=strong, 2=strike
 
 		closeSlot := func(bit, closeIdx int) bool {
@@ -1839,13 +1567,7 @@ func (p *inParser) resolveInMarks(out []doc.Item, toks []inTok, hasDelim bool) [
 	stride := n + 1
 	var delta []int
 	if len(spans) > 0 {
-		need := 3 * stride
-		if cap(p.markDelta) < need {
-			p.markDelta = make([]int, need)
-		} else {
-			p.markDelta = p.markDelta[:need]
-			clear(p.markDelta)
-		}
+		p.markDelta = ensureZeroSlice(p.markDelta, 3*stride)
 		delta = p.markDelta
 		for _, sp := range spans {
 			base := sp.bit * stride
@@ -1857,17 +1579,11 @@ func (p *inParser) resolveInMarks(out []doc.Item, toks []inTok, hasDelim bool) [
 	for i, tk := range toks {
 		var active uint8
 		if len(spans) > 0 {
-			counts[0] += delta[i]
-			counts[1] += delta[stride+i]
-			counts[2] += delta[2*stride+i]
-			if counts[0] > 0 {
-				active |= inMaskEm
-			}
-			if counts[1] > 0 {
-				active |= inMaskStrong
-			}
-			if counts[2] > 0 {
-				active |= inMaskStrike
+			for k := range 3 {
+				counts[k] += delta[k*stride+i]
+				if counts[k] > 0 {
+					active |= 1 << k
+				}
 			}
 		}
 		switch tk.kind {
@@ -1908,9 +1624,8 @@ func (p *inParser) resolveInMarks(out []doc.Item, toks []inTok, hasDelim bool) [
 
 // --- Lexical Helpers (§2.2, §4.1, §4.8, §5) -----------------------------
 
-func isKeyChar(c byte) bool          { return inCharTable[c]&chInKey != 0 }
-func isLowerAlpha(c byte) bool       { return c >= 'a' && c <= 'z' }
-func trimASCIISpace(s string) string { return trimSpaces(s) }
+func isKeyChar(c byte) bool    { return inCharTable[c]&chInKey != 0 }
+func isLowerAlpha(c byte) bool { return c >= 'a' && c <= 'z' }
 
 func spacesOf(n int) string {
 	const pad64 = "                                                                "
@@ -1924,19 +1639,10 @@ func spacesOf(n int) string {
 }
 
 func stripIndent[S byteSeq](s S, cols int) S {
-	n := 0
-	for n < cols && n < len(s) && s[n] == ' ' {
-		n++
+	if cols == 0 {
+		return s
 	}
-	return s[n:]
-}
-
-func countLeadingSpaces(s string) int {
-	n := 0
-	for n < len(s) && s[n] == ' ' {
-		n++
-	}
-	return n
+	return s[min(countRun(s, 0, ' '), cols):]
 }
 
 func (p *inParser) joinStrippedLines(lines []inLineRec, indentCols int) string {
@@ -2000,63 +1706,48 @@ func matchHeading[S byteSeq](line S) (level int, content S, ok bool) {
 	return level, line[level+1:], true
 }
 
-func matchTaskSuffix[S byteSeq](line S, idx int) (profile.Task, bool) {
+func matchTaskSuffix[S byteSeq](line S, idx int) (profile.Task, int, bool) {
 	if idx >= len(line) {
-		return 0, false
+		return 0, 0, false
 	}
 	if line[idx] == ' ' {
-		return profile.NoTask, true
+		return profile.NoTask, idx + 1, true
 	}
 	if idx+1 < len(line) && line[idx+1] == ' ' {
 		if line[idx] == '-' {
-			return profile.TaskOpen, true
+			return profile.TaskOpen, idx + 2, true
 		}
 		if line[idx] == '+' {
-			return profile.TaskDone, true
+			return profile.TaskDone, idx + 2, true
 		}
 	}
-	return 0, false
+	return 0, 0, false
 }
 
-func matchListMarker[S byteSeq](line S) (style profile.ListStyle, start int, task profile.Task, explicitStart bool, ok bool) {
+func matchListMarker[S byteSeq](line S) (style profile.ListStyle, start int, task profile.Task, explicitStart bool, mLen int, ok bool) {
 	if len(line) < 2 {
-		return 0, 0, 0, false, false
+		return 0, 0, 0, false, 0, false
 	}
 	switch line[0] {
 	case '-':
-		if t, ok := matchTaskSuffix(line, 1); ok {
-			return profile.Bullet, 1, t, false, true
+		if t, n, ok := matchTaskSuffix(line, 1); ok {
+			return profile.Bullet, 1, t, false, n, true
 		}
 	case '+':
-		if t, ok := matchTaskSuffix(line, 1); ok {
-			return profile.Ordered, 1, t, false, true
+		if t, n, ok := matchTaskSuffix(line, 1); ok {
+			return profile.Ordered, 1, t, false, n, true
 		}
-		j := 1
-		val := 0
+		j, val := 1, 0
 		for j < len(line) && j <= 10 && line[j] >= '0' && line[j] <= '9' {
-			val = val*10 + int(line[j]-'0')
-			j++
+			val, j = val*10+int(line[j]-'0'), j+1
 		}
 		if digits := j - 1; digits >= 1 && digits <= 9 {
-			if t, ok := matchTaskSuffix(line, j); ok {
-				return profile.Ordered, val, t, true, true
+			if t, n, ok := matchTaskSuffix(line, j); ok {
+				return profile.Ordered, val, t, true, n, true
 			}
 		}
 	}
-	return 0, 0, 0, false, false
-}
-
-func listMarkerLen(line string) int {
-	j := 1
-	if line[0] == '+' {
-		for j < len(line) && line[j] >= '0' && line[j] <= '9' {
-			j++
-		}
-	}
-	if j < len(line) && (line[j] == '-' || line[j] == '+') {
-		j++
-	}
-	return j + 1
+	return 0, 0, 0, false, 0, false
 }
 
 func isBlockStarter[S byteSeq](line S) bool {
@@ -2077,10 +1768,10 @@ func isBlockStarter[S byteSeq](line S) bool {
 		if len(line) == 3 && line[1] == '-' && line[2] == '-' {
 			return true
 		}
-		_, _, _, _, ok := matchListMarker(line)
+		_, _, _, _, _, ok := matchListMarker(line)
 		return ok
 	case '+':
-		_, _, _, _, ok := matchListMarker(line)
+		_, _, _, _, _, ok := matchListMarker(line)
 		return ok
 	default:
 		return false
@@ -2105,19 +1796,7 @@ func unescapePair(s string, a, b byte) string {
 	return out.String()
 }
 
-func unescapeLiteralArgs(s string) string { return unescapePair(s, '^', '^') }
-
-func isValidAnchor[S byteSeq](s S) bool {
-	if len(s) < 2 || len(s) > 32 || !isLowerAlpha(s[0]) {
-		return false
-	}
-	for i := 1; i < len(s); i++ {
-		if inCharTable[s[i]]&chInKind == 0 {
-			return false
-		}
-	}
-	return true
-}
+func isValidAnchor[S byteSeq](s S) bool { return isValidInIdent(s, 2, 32, chInKind) }
 
 func stripTrailingAnchor(line string) (text, anchor string) {
 	if len(line) < 3 {
@@ -2130,15 +1809,6 @@ func stripTrailingAnchor(line string) (text, anchor string) {
 		return line[:idx-1], line[idx+1:]
 	}
 	return line, ""
-}
-
-func hasNonSpace(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if s[i] != ' ' {
-			return true
-		}
-	}
-	return false
 }
 
 // scanBalancedParens scans a balanced (...) group starting at s[start] (after '(').
@@ -2202,15 +1872,23 @@ func isKnownRichExt(kind string) bool {
 	return kind == "ref" || kind == "ruby" || kind == "hl" || kind == "note" || kind == "fn"
 }
 
-func scanInlineExt(s string, start int, noParen bool) (kind, rawText, args string, end int, hitEOL, hitParenEOL, ok bool) {
+func scanExtKindEnd(s string, start int) int {
 	if start+2 >= len(s) || !isLowerAlpha(s[start+1]) {
-		return "", "", "", 0, false, false, false
+		return -1
 	}
 	j := start + 2
 	for j < len(s) && inCharTable[s[j]]&chInKind != 0 {
 		j++
 	}
 	if j-(start+1) > 32 || j >= len(s) || s[j] != '[' {
+		return -1
+	}
+	return j
+}
+
+func scanInlineExt(s string, start int, noParen bool) (kind, rawText, args string, end int, hitEOL, hitParenEOL, ok bool) {
+	j := scanExtKindEnd(s, start)
+	if j < 0 {
 		return "", "", "", 0, false, false, false
 	}
 	kind = s[start+1 : j]

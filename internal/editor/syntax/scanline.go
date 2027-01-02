@@ -96,12 +96,10 @@ var (
 	mathLineScanner = NewLineScanner(LineScanOptions{Math: true})
 )
 
-func scanLine(ls vocab.LineSlice, base int, opts LineScanOptions) LineScan {
-	sc := NewLineScanner(opts)
-	return sc.ScanLine(ls, base)
+func ScanTags(ls vocab.LineSlice, base int) []profile.Tag {
+	return tagLineScanner.ScanLine(ls, base).Tags
 }
-func ScanTags(ls vocab.LineSlice, base int) []profile.Tag { return tagLineScanner.ScanLine(ls, base).Tags }
-func ScanMath(ls vocab.LineSlice) []int                   { return mathLineScanner.ScanLine(ls, 0).Math }
+func ScanMath(ls vocab.LineSlice) []int { return mathLineScanner.ScanLine(ls, 0).Math }
 
 func opensWordBefore(ls vocab.LineSlice, i int) bool {
 	if i == 0 {

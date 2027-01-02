@@ -28,9 +28,8 @@ func (f FormatID) String() string {
 		return "in"
 	case FormatMarkdown:
 		return "markdown"
-	default:
-		return "unknown"
 	}
+	return "unknown"
 }
 
 // Capabilities returns the default capability set for format, or 0 if unknown.
@@ -40,9 +39,8 @@ func (f FormatID) Capabilities() vocab.CapabilitySet {
 		return vocab.CapsIn
 	case FormatMarkdown:
 		return vocab.CapsMarkdown
-	default:
-		return 0
 	}
+	return 0
 }
 
 // Ext returns the canonical file extension (including leading dot) for format,
@@ -53,9 +51,8 @@ func (f FormatID) Ext() string {
 		return ".in"
 	case FormatMarkdown:
 		return ".md"
-	default:
-		return ""
 	}
+	return ""
 }
 
 // FormatForExt maps a file extension (including leading dot, case-insensitive)
@@ -66,9 +63,8 @@ func FormatForExt(ext string) (FormatID, bool) {
 		return FormatIn, true
 	case ".md", ".markdown", ".mdown", ".mkd":
 		return FormatMarkdown, true
-	default:
-		return 0, false
 	}
+	return 0, false
 }
 
 // CodecFor returns the default FileCodec singleton for format, or nil if unknown.
@@ -78,35 +74,32 @@ func CodecFor(format FormatID) FileCodec {
 		return defaultIncCodec
 	case FormatMarkdown:
 		return defaultMDCodec
-	default:
-		return nil
 	}
+	return nil
 }
 
 // CodecWith returns a FileCodec for format configured with schema, caps, and
 // optional features. When arguments match the format's defaults and no features
 // are supplied, it returns the shared default singleton without allocating.
 func CodecWith(format FormatID, schema *doc.Schema, caps vocab.CapabilitySet, features ...Feature) FileCodec {
+	if schema == nil && caps != 0 && len(features) == 0 {
+		if (format == FormatIn && caps != vocab.CapsIn) || (format == FormatMarkdown && caps != vocab.CapsMarkdown) {
+			schema = profile.SchemaFor(caps)
+		}
+	}
 	switch format {
 	case FormatIn:
 		if len(features) == 0 && (caps == 0 || caps == vocab.CapsIn) && (schema == nil || schema == defaultIncCodec.schema) {
 			return defaultIncCodec
-		}
-		if schema == nil && caps != 0 && len(features) == 0 {
-			schema = profile.SchemaFor(caps)
 		}
 		return NewIncCodecWithSchema(schema, caps, features...)
 	case FormatMarkdown:
 		if len(features) == 0 && (caps == 0 || caps == vocab.CapsMarkdown) && (schema == nil || schema == defaultMDCodec.schema) {
 			return defaultMDCodec
 		}
-		if schema == nil && caps != 0 {
-			schema = profile.SchemaFor(caps)
-		}
 		return NewMDCodecWithSchema(schema, caps)
-	default:
-		return nil
 	}
+	return nil
 }
 
 // NotationOptions customizes the vocab.NotationSpec projected from a FileCodec.
@@ -138,14 +131,34 @@ type KV struct {
 // MetaHeader is the structured byte-0 metadata block of a document (.in /meta
 // or .md YAML/TOML frontmatter), returned by FileCodec.ScanMeta and MetaScanner.Scan.
 type MetaHeader struct {
-	ID       string
-	Title    string
-	Created  string
-	Updated  string
-	Tags     []string
-	Extra    []KV
-	RawLines []string
-	EndByte  int
+	ID, Title, Created, Updated string
+	Tags                        []string
+	Extra                       []KV
+	RawLines                    []string
+	EndByte                     int
+}
+
+func (m *MetaHeader) reset() {
+	m.ID, m.Title, m.Created, m.Updated, m.EndByte = "", "", "", "", 0
+	m.Tags, m.Extra, m.RawLines = m.Tags[:0], m.Extra[:0], m.RawLines[:0]
+}
+
+func appendMetaTags(dst []string, raw string, stripQuotes bool) []string {
+	for rem := raw; ; {
+		part, after, hasMore := strings.Cut(rem, ",")
+		part = trimSpaces(part)
+		if stripQuotes {
+			part = trimSpaces(stripWrappingQuotes(part))
+		}
+		if part != "" {
+			dst = append(dst, part)
+		}
+		if !hasMore {
+			break
+		}
+		rem = after
+	}
+	return dst
 }
 
 // SlashBlockRule registers a custom extensible "/<kind>" block in IncCodec.
@@ -189,6 +202,7 @@ const (
 type IncCodec struct {
 	caps     vocab.CapabilitySet
 	schema   *doc.Schema
+	attrs    codecAttrCache
 	features []Feature
 	blocks   map[string]*SlashBlockRule
 	inlines  map[string]*InlineExtRule
@@ -220,9 +234,11 @@ func NewIncCodec(features ...Feature) *IncCodec {
 			inlines[f.IncInline.Kind] = f.IncInline
 		}
 	}
+	schema := profile.SchemaFor(caps, bundles...)
 	return &IncCodec{
 		caps:     caps,
-		schema:   profile.SchemaFor(caps, bundles...),
+		schema:   schema,
+		attrs:    makeCodecAttrCache(schema),
 		features: slices.Clone(features),
 		blocks:   blocks,
 		inlines:  inlines,
@@ -234,6 +250,7 @@ func NewIncCodecWithSchema(schema *doc.Schema, caps vocab.CapabilitySet, feature
 	c := NewIncCodec(features...)
 	if schema != nil {
 		c.schema = schema
+		c.attrs = makeCodecAttrCache(schema)
 	}
 	if caps != 0 {
 		c.caps = caps
@@ -243,16 +260,17 @@ func NewIncCodecWithSchema(schema *doc.Schema, caps vocab.CapabilitySet, feature
 
 var defaultIncCodec = NewIncCodec()
 
-func (*IncCodec) Format() FormatID                             { return FormatIn }
-func (c *IncCodec) Capabilities() vocab.CapabilitySet          { return c.caps }
-func (c *IncCodec) Schema() *doc.Schema                        { return c.schema }
-func (c *IncCodec) Parse(src []byte) (*doc.Snapshot, error)    { return c.parse(src) }
+func (*IncCodec) Format() FormatID                          { return FormatIn }
+func (c *IncCodec) Capabilities() vocab.CapabilitySet       { return c.caps }
+func (c *IncCodec) Schema() *doc.Schema                     { return c.schema }
+func (c *IncCodec) Parse(src []byte) (*doc.Snapshot, error) { return c.parse(src) }
 func (c *IncCodec) ParseWith(src []byte, schema *doc.Schema) (*doc.Snapshot, error) {
 	if schema == nil || schema == c.schema {
 		return c.parse(src)
 	}
 	tmp := *c
 	tmp.schema = schema
+	tmp.attrs = makeCodecAttrCache(schema)
 	return tmp.parse(src)
 }
 func (c *IncCodec) Emit(w io.Writer, snap *doc.Snapshot) error { return c.emit(w, snap) }
@@ -260,6 +278,9 @@ func (c *IncCodec) EmitBytes(snap *doc.Snapshot) ([]byte, error) {
 	return c.emitBytes(snap)
 }
 func (c *IncCodec) ScanMeta(src []byte) (*MetaHeader, bool) {
+	if !c.caps.Has(vocab.CapMeta) {
+		return nil, false
+	}
 	var s MetaScanner
 	return s.Scan(FormatIn, src)
 }
@@ -270,66 +291,169 @@ func (c *IncCodec) AsNotation(caps vocab.CapabilitySet, opts NotationOptions) vo
 	return newNotationSpec(FormatIn, caps, opts)
 }
 
-// --- Shared AST, Attr, Inline & Code-Span Helpers -----------------------
+// --- Shared Canonical Attr Cache ----------------------------------------
 
-const ordDigits = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+type codecAttrCache struct {
+	para, divider, quote, codeEmpty doc.Attrs
+	math                            [2]doc.Attrs // DialectTeX, DialectTypst
+	formula                         [2]doc.Attrs // DialectTeX, DialectTypst
+	list                            [2]doc.Attrs // Bullet, Ordered (start=1)
+	tableHeader, tableNoHeader      doc.Attrs
+	opaqueRef, rawFM, rawRefdef     doc.Attrs
+	rawHTML, extRawHTML, extRawMD   doc.Attrs
+	extFn, delimUnder               doc.Attrs
+	heading                         [7]doc.Attrs // levels 1..6
+	item                            [3]doc.Attrs // NoTask, TaskOpen, TaskDone
+	colAlign                        [3]doc.Attrs // AlignStart, AlignCenter, AlignEnd
+}
 
-func makeLinkAttrs(url, title string, style profile.LinkRefStyle, refLabel string) doc.Attrs {
+func makeCodecAttrCache(schema *doc.Schema) codecAttrCache {
+	canon := func(k doc.Kind, fs ...doc.Field) doc.Attrs {
+		if len(fs) == 0 {
+			return schema.Canonical(k, doc.Attrs{})
+		}
+		return schema.Canonical(k, doc.MakeAttrs(fs...))
+	}
+	fInt := func(n uint16, v int) doc.Field { return doc.Field{Num: n, Value: doc.Int(int64(v))} }
+	fTxt := func(n uint16, v string) doc.Field { return doc.Field{Num: n, Value: doc.Text(v)} }
+	c := codecAttrCache{
+		para:          canon(profile.Paragraph),
+		divider:       canon(profile.Divider),
+		quote:         canon(profile.Quote),
+		codeEmpty:     canon(profile.Code),
+		tableHeader:   canon(profile.Table, doc.Field{Num: profile.FieldHeader, Value: doc.Bool(true)}),
+		tableNoHeader: canon(profile.Table, doc.Field{Num: profile.FieldHeader, Value: doc.Bool(false)}),
+		opaqueRef:     canon(profile.OpaqueBlock, fTxt(profile.FieldFlavor, "ref")),
+		rawFM:         canon(profile.OpaqueBlock, fTxt(profile.FieldFlavor, "raw"), fTxt(profile.FieldInfo, "frontmatter")),
+		rawRefdef:     canon(profile.OpaqueBlock, fTxt(profile.FieldFlavor, "raw"), fTxt(profile.FieldInfo, "refdef")),
+		rawHTML:       canon(profile.OpaqueBlock, fTxt(profile.FieldFlavor, "raw"), fTxt(profile.FieldInfo, "html")),
+		extRawHTML:    canon(profile.ExtInline, fTxt(profile.FieldFlavor, "raw"), fTxt(profile.FieldArgs, "html")),
+		extRawMD:      canon(profile.ExtInline, fTxt(profile.FieldFlavor, "raw"), fTxt(profile.FieldArgs, "md")),
+		extFn:         canon(profile.ExtInline, fTxt(profile.FieldFlavor, "fn")),
+		delimUnder:    doc.MakeAttrs(doc.Field{Num: profile.FieldDelim, Value: doc.Int('_')}),
+	}
+	for d := profile.DialectTeX; d <= profile.DialectTypst; d++ {
+		c.math[d] = canon(profile.Math, fInt(profile.FieldDialect, int(d)))
+		c.formula[d] = canon(profile.Formula, fInt(profile.FieldDialect, int(d)))
+	}
+	for st := profile.Bullet; st <= profile.Ordered; st++ {
+		c.list[st] = canon(profile.List, fInt(profile.FieldListStyle, int(st)), fInt(profile.FieldListStart, 1))
+	}
+	for lv := 1; lv <= 6; lv++ {
+		c.heading[lv] = canon(profile.Heading, fInt(profile.FieldLevel, lv))
+	}
+	for t := profile.NoTask; t <= profile.TaskDone; t++ {
+		c.item[t] = canon(profile.Item, fInt(profile.FieldTask, int(t)))
+	}
+	c.colAlign[profile.AlignCenter] = doc.MakeAttrs(fInt(profile.FieldColumnAlign, int(profile.AlignCenter)))
+	c.colAlign[profile.AlignEnd] = doc.MakeAttrs(fInt(profile.FieldColumnAlign, int(profile.AlignEnd)))
+	return c
+}
+
+func (c *codecAttrCache) headingAttr(b *doc.Builder, schema *doc.Schema, lv int) doc.Attrs {
+	if lv >= 1 && lv <= 6 {
+		return c.heading[lv]
+	}
+	return b.Attrs(schema, profile.Heading, doc.Field{Num: profile.FieldLevel, Value: doc.Int(int64(lv))})
+}
+
+func (c *codecAttrCache) itemAttr(b *doc.Builder, schema *doc.Schema, task profile.Task) doc.Attrs {
+	if task >= profile.NoTask && task <= profile.TaskDone {
+		return c.item[task]
+	}
+	return b.Attrs(schema, profile.Item, doc.Field{Num: profile.FieldTask, Value: doc.Int(int64(task))})
+}
+
+func (c *codecAttrCache) mathAttr(b *doc.Builder, schema *doc.Schema, d profile.MathDialect) doc.Attrs {
+	if d <= profile.DialectTypst {
+		return c.math[d]
+	}
+	return b.Attrs(schema, profile.Math, doc.Field{Num: profile.FieldDialect, Value: doc.Int(int64(d))})
+}
+
+func (c *codecAttrCache) formulaAttr(b *doc.Builder, schema *doc.Schema, d profile.MathDialect) doc.Attrs {
+	if d <= profile.DialectTypst {
+		return c.formula[d]
+	}
+	return b.Attrs(schema, profile.Formula, doc.Field{Num: profile.FieldDialect, Value: doc.Int(int64(d))})
+}
+
+func (c *codecAttrCache) listAttr(b *doc.Builder, schema *doc.Schema, style profile.ListStyle, start int) doc.Attrs {
+	if start == 1 && style <= profile.Ordered {
+		return c.list[style]
+	}
+	return b.Attrs(schema, profile.List,
+		doc.Field{Num: profile.FieldListStyle, Value: doc.Int(int64(style))},
+		doc.Field{Num: profile.FieldListStart, Value: doc.Int(int64(start))},
+	)
+}
+
+// --- Shared Pool, Buffer, AST, Attr, Inline & Table Helpers -------------
+
+// byteBuf is a minimal, inline-friendly append buffer shared by inEmitter and mdEmitter.
+type byteBuf []byte
+
+func (b *byteBuf) WriteByte(c byte) error            { *b = append(*b, c); return nil }
+func (b *byteBuf) WriteString(s string) (int, error) { *b = append(*b, s...); return len(s), nil }
+func (b *byteBuf) Write(p []byte) (int, error)       { *b = append(*b, p...); return len(p), nil }
+func (b *byteBuf) Reset()                            { *b = (*b)[:0] }
+func (b *byteBuf) Len() int                          { return len(*b) }
+func (b *byteBuf) Bytes() []byte                     { return *b }
+func (b *byteBuf) String() string                    { return string(*b) }
+func (b *byteBuf) Grow(n int) {
+	if cap(*b)-len(*b) < n {
+		nb := make([]byte, len(*b), max(2*cap(*b), len(*b)+n))
+		copy(nb, *b)
+		*b = nb
+	}
+}
+
+func resetSlice[T any](s []T, maxCap int) []T {
+	if cap(s) > maxCap {
+		return nil
+	}
+	return s[:0]
+}
+
+func clearResetSlice[T any](s []T, maxCap int) []T {
+	if cap(s) > maxCap {
+		return nil
+	}
+	clear(s[:cap(s)])
+	return s[:0]
+}
+
+func ensureZeroSlice[T any](s []T, n int) []T {
+	if cap(s) < n {
+		return make([]T, n)
+	}
+	s = s[:n]
+	clear(s)
+	return s
+}
+
+func buildLinkAttrs(b *doc.Builder, url, title string, style profile.LinkRefStyle, refLabel string) doc.Attrs {
 	var fields [4]doc.Field
 	n := 0
 	if url != "" {
-		fields[n] = doc.Field{Num: profile.FieldURL, Value: doc.Text(url)}
-		n++
+		fields[n], n = doc.Field{Num: profile.FieldURL, Value: doc.Text(url)}, n+1
 	}
 	if title != "" {
-		fields[n] = doc.Field{Num: profile.FieldTitle, Value: doc.Text(title)}
-		n++
+		fields[n], n = doc.Field{Num: profile.FieldTitle, Value: doc.Text(title)}, n+1
 	}
 	if style != profile.LinkInline {
-		fields[n] = doc.Field{Num: profile.FieldRefStyle, Value: doc.Int(int64(style))}
-		n++
+		fields[n], n = doc.Field{Num: profile.FieldRefStyle, Value: doc.Int(int64(style))}, n+1
 	}
 	if refLabel != "" {
-		fields[n] = doc.Field{Num: profile.FieldRefLabel, Value: doc.Text(refLabel)}
-		n++
+		fields[n], n = doc.Field{Num: profile.FieldRefLabel, Value: doc.Text(refLabel)}, n+1
 	}
 	if n == 0 {
 		return doc.Attrs{}
 	}
+	if b != nil {
+		return b.MakeAttrs(fields[:n]...)
+	}
 	return doc.MakeAttrs(fields[:n]...)
-}
-
-func spreadOrds(n int) []string {
-	if n <= 0 {
-		return nil
-	}
-	width, room := 1, len(ordDigits)
-	for room <= n {
-		width++
-		room *= len(ordDigits)
-	}
-	keys := make([]string, n)
-	step := max(room/(n+1), 1)
-	buf := make([]byte, width)
-	for i := range keys {
-		v := step * (i + 1)
-		for j := width - 1; j >= 0; j-- {
-			buf[j] = ordDigits[v%len(ordDigits)]
-			v /= len(ordDigits)
-		}
-		keys[i] = string(buf)
-	}
-	return keys
-}
-
-func assignChildOrds(nodes []*doc.Node) {
-	if len(nodes) == 0 {
-		return
-	}
-	ords := spreadOrds(len(nodes))
-	for i, n := range nodes {
-		nodes[i] = doc.NewNodeWithID(n.ID(), n.Kind(), n.Attrs(), ords[i], n.Slots()...)
-	}
 }
 
 func attrText(n *doc.Node, num uint16) string {
@@ -353,17 +477,34 @@ func attrBool(n *doc.Node, num uint16, def bool) bool {
 	return def
 }
 
-func docItemsOf(in *doc.Inline) []doc.Item {
+func finishBlockSlot(b *doc.Builder, kids []*doc.Node) doc.Slot {
+	b.AssignOrds(kids)
+	return b.BlockSlot(kids)
+}
+
+func opaqueInlineRaw(n *doc.Node) string {
+	if raw := attrText(n, profile.FieldRaw); raw != "" {
+		return raw
+	}
+	if n.NumSlots() > 0 {
+		return n.Slot(0).Content().Text()
+	}
+	return ""
+}
+
+func readInlineItemsInto(dst []doc.Item, in *doc.Inline) []doc.Item {
+	dst = dst[:0]
 	if in == nil || in.Len() == 0 {
 		return nil
 	}
-	var out []doc.Item
 	in.Each(func(_ int, it doc.Item) bool {
-		out = append(out, it)
+		dst = append(dst, it)
 		return true
 	})
-	return out
+	return dst
 }
+
+func docItemsOf(in *doc.Inline) []doc.Item { return readInlineItemsInto(nil, in) }
 
 func splitDocItemsByNewline(items []doc.Item) [][]doc.Item {
 	if len(items) == 0 {
@@ -406,17 +547,19 @@ func coalesceDocItems(items []doc.Item) []doc.Item {
 	return out
 }
 
-func writeRepeat(b *strings.Builder, ch byte, n int) {
+func writeRepeat(b *byteBuf, ch byte, n int) {
 	for range n {
 		b.WriteByte(ch)
 	}
 }
 
-func literalSlot(marks *doc.Interner, s string) doc.Slot {
-	if s == "" {
-		return doc.InlineSlot()
+func hasNonSpace(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] != ' ' {
+			return true
+		}
 	}
-	return doc.InlineSlot(doc.TextItem(s, marks.Empty()))
+	return false
 }
 
 func hasTextItem(items []doc.Item) bool {
@@ -435,8 +578,8 @@ func stripCodeSpanPad(s string) string {
 	return s
 }
 
-func writeCodeSpan(b *strings.Builder, s string, escapePipe bool) {
-	if escapePipe {
+func writeCodeSpan(b *byteBuf, s string, escapePipe bool) {
+	if escapePipe && strings.IndexByte(s, '|') >= 0 {
 		s = strings.ReplaceAll(s, "|", `\|`)
 	}
 	n := maxCharRun(s, '`') + 1
@@ -452,15 +595,65 @@ func writeCodeSpan(b *strings.Builder, s string, escapePipe bool) {
 	writeRepeat(b, '`', n)
 }
 
-func splitLF(s string) []string {
-	if s == "" {
-		return []string{""}
+func stripWrappingQuotes[S byteSeq](s S) S {
+	if len(s) >= 2 && ((s[0] == '"' && s[len(s)-1] == '"') || (s[0] == '\'' && s[len(s)-1] == '\'')) {
+		return s[1 : len(s)-1]
 	}
-	return strings.Split(s, "\n")
+	return s
 }
 
-func splitLinesAny(s string) []string {
-	return strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n")
+func frontmatterDelim[S byteSeq](line S) (delim, sep byte, ok bool) {
+	if len(line) == 3 {
+		if line[0] == '-' && line[1] == '-' && line[2] == '-' {
+			return '-', ':', true
+		}
+		if line[0] == '+' && line[1] == '+' && line[2] == '+' {
+			return '+', '=', true
+		}
+	}
+	return 0, 0, false
+}
+
+func isFrontmatterClose[S byteSeq](line S, delim byte) bool {
+	li := trimRightSpaces(line)
+	if len(li) != 3 {
+		return false
+	}
+	if delim == '-' {
+		return (li[0] == '-' && li[1] == '-' && li[2] == '-') || (li[0] == '.' && li[1] == '.' && li[2] == '.')
+	}
+	return delim == '+' && li[0] == '+' && li[1] == '+' && li[2] == '+'
+}
+
+func isValidInIdent[S byteSeq](s S, minLen, maxLen int, mask uint8) bool {
+	if len(s) < minLen || len(s) > maxLen || !isLowerAlpha(s[0]) {
+		return false
+	}
+	for i := 1; i < len(s); i++ {
+		if inCharTable[s[i]]&mask == 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func appendMDIndentPrefix(origPrefix string, cols int) string {
+	if origPrefix == "" {
+		return spacesOf(cols)
+	}
+	if strings.IndexByte(origPrefix, '>') < 0 {
+		return spacesOf(len(origPrefix) + cols)
+	}
+	return origPrefix + spacesOf(cols)
+}
+
+func nextLineBytes(src []byte, pos int) (line []byte, contentEnd, lineEnd, nextPos int) {
+	lineEnd = pos + findNewline(src[pos:])
+	contentEnd = lineEnd
+	if contentEnd > pos && src[contentEnd-1] == '\r' {
+		contentEnd--
+	}
+	return src[pos:contentEnd], contentEnd, lineEnd, min(lineEnd+1, len(src))
 }
 
 // scanBracketSpan finds the matching ']' for '[' at s[start], respecting escapes
@@ -476,18 +669,16 @@ func scanBracketSpan[S byteSeq](s S, start int, skipCode bool) int {
 				run := countRun(s, i, '`')
 				if ce := findClosingBackticks(s, i+run, run); ce >= 0 {
 					i = ce + run
-				} else {
-					i += run
+					continue
 				}
-			} else {
-				i++
+				i += run
+				continue
 			}
+			i++
 		case '[':
-			depth++
-			i++
+			depth, i = depth+1, i+1
 		case ']':
-			depth--
-			i++
+			depth, i = depth-1, i+1
 		default:
 			i++
 		}
@@ -498,79 +689,53 @@ func scanBracketSpan[S byteSeq](s S, start int, skipCode bool) int {
 	return i
 }
 
-// appendLinkKids appends link child items to out, merging outer prose marks
-// (when non-empty and kid is not CodeMark) and applying linkMark.
-func appendLinkKids(out, kids []doc.Item, outer, empty *doc.MarkSet, linkMark doc.Mark) []doc.Item {
-	for _, kid := range kids {
-		if kid.Node != nil {
-			out = append(out, kid)
-			continue
-		}
-		ms := kid.Marks
-		if ms == nil {
-			ms = empty
-		}
-		if outer != empty && !ms.Has(profile.CodeMark) {
-			for _, m := range outer.Marks() {
-				ms = ms.With(m)
-			}
-		}
-		out = append(out, doc.TextItem(kid.Text, ms.With(linkMark)))
-	}
-	return out
-}
-
 type tableColSpec struct {
 	align profile.Align
 	width int
 	fit   bool
 }
 
-func tableColSpecsOf(n *doc.Node) []tableColSpec {
-	v, ok := n.Attrs().Get(profile.FieldColumns)
-	if !ok || v.Kind() != doc.ValueList {
-		return nil
+func tableColSpecOf(rec doc.Attrs) tableColSpec {
+	var c tableColSpec
+	if rec.Len() == 0 {
+		return c
 	}
-	recs := v.Records()
-	cols := make([]tableColSpec, len(recs))
-	for i, rec := range recs {
-		if a, ok := rec.Get(profile.FieldColumnAlign); ok {
-			cols[i].align = profile.Align(a.Int())
-		}
-		if w, ok := rec.Get(profile.FieldColumnWidth); ok {
-			cols[i].width = int(w.Int())
-		}
-		if f, ok := rec.Get(profile.FieldColumnFit); ok {
-			cols[i].fit = f.Bool()
-		}
+	if a, ok := rec.Get(profile.FieldColumnAlign); ok {
+		c.align = profile.Align(a.Int())
 	}
-	return cols
+	if w, ok := rec.Get(profile.FieldColumnWidth); ok {
+		c.width = int(w.Int())
+	}
+	if f, ok := rec.Get(profile.FieldColumnFit); ok {
+		c.fit = f.Bool()
+	}
+	return c
 }
 
-func makeTableColRecs(cols []tableColSpec, numCols int) []doc.Attrs {
+func appendTableColRecs(b *doc.Builder, dst []doc.Attrs, cols []tableColSpec, numCols int) []doc.Attrs {
 	numCols = max(numCols, 1)
-	colRecs := make([]doc.Attrs, numCols)
-	for i := range min(len(cols), numCols) {
-		c := cols[i]
-		var cf [3]doc.Field
-		n := 0
-		if c.align != profile.AlignStart {
-			cf[n] = doc.Field{Num: profile.FieldColumnAlign, Value: doc.Int(int64(c.align))}
-			n++
+	for i := range numCols {
+		var rec doc.Attrs
+		if i < len(cols) {
+			c := cols[i]
+			var cf [3]doc.Field
+			n := 0
+			if c.align != profile.AlignStart {
+				cf[n], n = doc.Field{Num: profile.FieldColumnAlign, Value: doc.Int(int64(c.align))}, n+1
+			}
+			if c.width > 0 {
+				cf[n], n = doc.Field{Num: profile.FieldColumnWidth, Value: doc.Int(int64(c.width))}, n+1
+			}
+			if c.fit {
+				cf[n], n = doc.Field{Num: profile.FieldColumnFit, Value: doc.Bool(true)}, n+1
+			}
+			if n > 0 {
+				rec = b.MakeAttrs(cf[:n]...)
+			}
 		}
-		if c.width > 0 {
-			cf[n] = doc.Field{Num: profile.FieldColumnWidth, Value: doc.Int(int64(c.width))}
-			n++
-		}
-		if c.fit {
-			cf[n] = doc.Field{Num: profile.FieldColumnFit, Value: doc.Bool(true)}
-			n++
-		}
-		if n > 0 {
-			colRecs[i] = doc.MakeAttrs(cf[:n]...)
-		}
+		dst = append(dst, rec)
 	}
-	return colRecs
+	return dst
 }
 
 // skipTableProtected advances past '\\', backtick code spans, and inline '$...$'

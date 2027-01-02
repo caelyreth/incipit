@@ -168,10 +168,14 @@ func isLineCleanValidUTF8(line []byte) bool {
 	return true
 }
 
+func hasUTF8BOM[S byteSeq](s S) bool {
+	return len(s) >= 3 && s[0] == 0xEF && s[1] == 0xBB && s[2] == 0xBF
+}
+
 // sanitizeInBytes validates and sanitizes raw .in bytes in a single SWAR pass.
 // Clean UTF-8 LF inputs return a zero-copy subslice with modified == false.
 func sanitizeInBytes(src []byte) (clean []byte, hasBOM, hasCRLF, modified bool) {
-	if len(src) >= 3 && src[0] == 0xEF && src[1] == 0xBB && src[2] == 0xBF {
+	if hasUTF8BOM(src) {
 		hasBOM = true
 		src = src[3:]
 	}

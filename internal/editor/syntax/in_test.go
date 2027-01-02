@@ -568,6 +568,12 @@ func TestParseMetaOnlyO1AndZeroAllocs(t *testing.T) {
 	if h, ok := sc.Scan(FormatIn, noMeta); ok || h != nil {
 		t.Fatalf("expected (nil, false) for no-meta doc, got %+v", h)
 	}
+
+	// Symmetry with MDCodec.ScanMeta: CapMeta disabled must reject byte-0 /meta.
+	noMetaCodec := NewIncCodecWithSchema(defaultIncCodec.Schema(), vocab.CapsIn&^vocab.CapMeta)
+	if h, ok := noMetaCodec.ScanMeta(src); ok || h != nil {
+		t.Fatalf("ScanMeta with CapMeta disabled returned (%+v, %v)", h, ok)
+	}
 }
 
 func TestUnifiedFormatCodecAndMetaScannerAPI(t *testing.T) {
@@ -729,7 +735,7 @@ func TestInCustomFeatureBundleRoundTrip(t *testing.T) {
 		IncBlock: &SlashBlockRule{
 			Kind: "callout",
 			Parse: func(args string, _ []KV, body string, schema *doc.Schema, marks *doc.Interner, allocID func() doc.ID) (*doc.Node, error) {
-				attrs := schema.Canonical(kindCallout, doc.MakeAttrs(doc.Field{Num: fieldTone, Value: doc.Text(trimASCIISpace(args))}))
+				attrs := schema.Canonical(kindCallout, doc.MakeAttrs(doc.Field{Num: fieldTone, Value: doc.Text(trimSpaces(args))}))
 				var items []doc.Item
 				if body != "" {
 					items = []doc.Item{doc.TextItem(body, marks.Empty())}
@@ -1055,7 +1061,7 @@ func randomInline(rng *rand.Rand, schema *doc.Schema, marks *doc.Interner, alloc
 			items = append(items, doc.NodeItem(fn))
 		case 5: // link
 			dests := []string{"https://example.com", "notes/my file.in", "https://en.wikipedia.org/wiki/Tide_(water)"}
-			lm := doc.Mark{Kind: profile.Link, Attrs: makeLinkAttrs(dests[rng.IntN(len(dests))], "", profile.LinkInline, "")}
+			lm := doc.Mark{Kind: profile.Link, Attrs: buildLinkAttrs(nil, dests[rng.IntN(len(dests))], "", profile.LinkInline, "")}
 			items = append(items, doc.TextItem("click", marks.Intern([]doc.Mark{lm})))
 		case 6: // ExtInline
 			en := doc.NewNodeWithID(alloc(), profile.ExtInline, schema.Canonical(profile.ExtInline, doc.MakeAttrs(
@@ -1069,6 +1075,28 @@ func randomInline(rng *rand.Rand, schema *doc.Schema, marks *doc.Interner, alloc
 }
 
 // --- 7. 500 Arbitrary-Byte Fuzz Inputs ----------------------------------
+
+func assignChildOrds(nodes []*doc.Node) {
+	if len(nodes) == 0 {
+		return
+	}
+	const digits = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+	width, room := 1, len(digits)
+	for room <= len(nodes) {
+		width++
+		room *= len(digits)
+	}
+	step := max(room/(len(nodes)+1), 1)
+	buf := make([]byte, width)
+	for i, n := range nodes {
+		v := step * (i + 1)
+		for j := width - 1; j >= 0; j-- {
+			buf[j] = digits[v%len(digits)]
+			v /= len(digits)
+		}
+		nodes[i] = doc.NewNodeWithID(n.ID(), n.Kind(), n.Attrs(), string(buf), n.Slots()...)
+	}
+}
 
 func TestInFuzz500ArbitraryInputs(t *testing.T) {
 	t.Parallel()
