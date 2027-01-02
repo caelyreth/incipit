@@ -308,9 +308,9 @@ func TestPrintExcludesCommentAndMeta(t *testing.T) {
 		"<div>kept raw block</div>",
 		"/",
 	}, "\n")
-	snap, err := syntax.ParseIn([]byte(inSrc))
+	snap, err := syntax.CodecFor(syntax.FormatIn).Parse([]byte(inSrc))
 	if err != nil {
-		t.Fatalf("ParseIn: %v", err)
+		t.Fatalf("Parse(.in): %v", err)
 	}
 	var gotKinds []doc.Kind
 	for _, ch := range snap.Root().Slot(0).Children() {

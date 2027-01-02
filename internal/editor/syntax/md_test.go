@@ -14,9 +14,9 @@ import (
 
 func mustParseMD(t *testing.T, src string) *doc.Snapshot {
 	t.Helper()
-	snap, err := ParseMD([]byte(src))
+	snap, err := CodecFor(FormatMarkdown).Parse([]byte(src))
 	if err != nil {
-		t.Fatalf("ParseMD failed: %v\nsrc:\n%s", err, src)
+		t.Fatalf("CodecFor(FormatMarkdown).Parse failed: %v\nsrc:\n%s", err, src)
 	}
 	if err := snap.Validate(); err != nil {
 		t.Fatalf("Validate failed: %v\nsrc:\n%s", err, src)
@@ -26,9 +26,9 @@ func mustParseMD(t *testing.T, src string) *doc.Snapshot {
 
 func mustEmitMD(t *testing.T, snap *doc.Snapshot) string {
 	t.Helper()
-	b, err := EmitMDBytes(snap)
+	b, err := CodecFor(FormatMarkdown).EmitBytes(snap)
 	if err != nil {
-		t.Fatalf("EmitMDBytes failed: %v", err)
+		t.Fatalf("CodecFor(FormatMarkdown).EmitBytes failed: %v", err)
 	}
 	return string(b)
 }
@@ -429,17 +429,18 @@ lazy line
 		t.Errorf("referenced [used] refdef was not dropped after inlining:\n%s", inStr)
 	}
 
-	// Canonical round-trip check under ParseIn -> Validate -> EmitIn!
-	snap1, err := ParseIn(inBytes)
+	// Canonical round-trip check under FormatIn Parse -> Validate -> EmitBytes!
+	inCodec := CodecFor(FormatIn)
+	snap1, err := inCodec.Parse(inBytes)
 	if err != nil {
-		t.Fatalf("ParseIn(MDToIn) failed: %v\n%s", err, inStr)
+		t.Fatalf("Parse(MDToIn) failed: %v\n%s", err, inStr)
 	}
 	if err := snap1.Validate(); err != nil {
-		t.Fatalf("Validate(ParseIn(MDToIn)) failed: %v", err)
+		t.Fatalf("Validate(Parse(MDToIn)) failed: %v", err)
 	}
-	reEmitted, err := EmitInBytes(stripProv(snap1))
+	reEmitted, err := inCodec.EmitBytes(stripProv(snap1))
 	if err != nil {
-		t.Fatalf("EmitInBytes failed: %v", err)
+		t.Fatalf("EmitBytes failed: %v", err)
 	}
 	if string(reEmitted) != inStr {
 		t.Fatalf("MDToIn output was not canonical .in v1:\nfirst:\n%s\nsecond:\n%s", inStr, string(reEmitted))
@@ -560,18 +561,19 @@ func TestMDFuzz500ArbitraryInputs(t *testing.T) {
 				buf[j] = charset[rng.IntN(len(charset))]
 			}
 		}
-		snap, err := ParseMD(buf)
+		mdCodec := CodecFor(FormatMarkdown)
+		snap, err := mdCodec.Parse(buf)
 		if err != nil {
-			t.Fatalf("fuzz %d: ParseMD error: %v", i, err)
+			t.Fatalf("fuzz %d: Parse error: %v", i, err)
 		}
 		if err := snap.Validate(); err != nil {
 			t.Fatalf("fuzz %d: Validate error: %v", i, err)
 		}
-		if _, err := EmitMDBytes(snap); err != nil {
-			t.Fatalf("fuzz %d: EmitMDBytes untouched error: %v", i, err)
+		if _, err := mdCodec.EmitBytes(snap); err != nil {
+			t.Fatalf("fuzz %d: EmitBytes untouched error: %v", i, err)
 		}
-		if _, err := EmitMDBytes(stripProv(snap)); err != nil {
-			t.Fatalf("fuzz %d: EmitMDBytes dirty error: %v", i, err)
+		if _, err := mdCodec.EmitBytes(stripProv(snap)); err != nil {
+			t.Fatalf("fuzz %d: EmitBytes dirty error: %v", i, err)
 		}
 	}
 }
@@ -608,9 +610,9 @@ func TestMDLinearTimeDoS12x50K(t *testing.T) {
 	for _, tc := range payloads {
 		t.Run(tc.name, func(t *testing.T) {
 			start := time.Now()
-			snap, err := ParseMD([]byte(tc.data))
+			snap, err := CodecFor(FormatMarkdown).Parse([]byte(tc.data))
 			if err != nil {
-				t.Fatalf("ParseMD error: %v", err)
+				t.Fatalf("Parse error: %v", err)
 			}
 			if err := snap.Validate(); err != nil {
 				t.Fatalf("Validate error: %v", err)
@@ -652,10 +654,11 @@ Second line with _underscores_ and &amp; entity.
 
 func BenchmarkParseMD_1MiB(b *testing.B) {
 	data := make1MiBMDDoc()
+	codec := CodecFor(FormatMarkdown)
 	b.SetBytes(int64(len(data)))
 	b.ResetTimer()
 	for b.Loop() {
-		if _, err := ParseMD(data); err != nil {
+		if _, err := codec.Parse(data); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -663,7 +666,8 @@ func BenchmarkParseMD_1MiB(b *testing.B) {
 
 func BenchmarkEmitMD_Untouched_1MiB(b *testing.B) {
 	data := make1MiBMDDoc()
-	snap, err := ParseMD(data)
+	codec := CodecFor(FormatMarkdown)
+	snap, err := codec.Parse(data)
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -673,7 +677,7 @@ func BenchmarkEmitMD_Untouched_1MiB(b *testing.B) {
 	b.ResetTimer()
 	for b.Loop() {
 		out.Reset()
-		if err := EmitMD(&out, snap); err != nil {
+		if err := codec.Emit(&out, snap); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -681,7 +685,8 @@ func BenchmarkEmitMD_Untouched_1MiB(b *testing.B) {
 
 func BenchmarkEmitMD_Dirty_1MiB(b *testing.B) {
 	data := make1MiBMDDoc()
-	snap, err := ParseMD(data)
+	codec := CodecFor(FormatMarkdown)
+	snap, err := codec.Parse(data)
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -692,7 +697,7 @@ func BenchmarkEmitMD_Dirty_1MiB(b *testing.B) {
 	b.ResetTimer()
 	for b.Loop() {
 		out.Reset()
-		if err := EmitMD(&out, dirty); err != nil {
+		if err := codec.Emit(&out, dirty); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -787,8 +792,8 @@ func TestMDUntouchedEmitFastPathAndFormatGuard(t *testing.T) {
 		}
 	}
 
-	// Cross-format ParseIn -> EmitMD must NOT trigger untouched fast path or leak .in raw slices.
-	inSnap, err := ParseIn([]byte("= In Heading\n\nHello *world*\n"))
+	// Cross-format FormatIn -> FormatMarkdown must NOT trigger untouched fast path or leak .in raw slices.
+	inSnap, err := CodecFor(FormatIn).Parse([]byte("= In Heading\n\nHello *world*\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1185,9 +1190,9 @@ func TestMDToInSnapshotParityAndEdgeCases(t *testing.T) {
 			if err != nil {
 				t.Fatalf("MDToIn failed: %v", err)
 			}
-			mdSnap, err := ParseMD([]byte(tc.md))
+			mdSnap, err := CodecFor(FormatMarkdown).Parse([]byte(tc.md))
 			if err != nil {
-				t.Fatalf("ParseMD failed: %v", err)
+				t.Fatalf("Parse(.md) failed: %v", err)
 			}
 			inSnap, err := MDToInSnapshot(mdSnap)
 			if err != nil {
@@ -1196,12 +1201,12 @@ func TestMDToInSnapshotParityAndEdgeCases(t *testing.T) {
 			if err := inSnap.Validate(); err != nil {
 				t.Fatalf("Validate(MDToInSnapshot) failed: %v", err)
 			}
-			viaSnap, err := EmitInBytes(inSnap)
+			viaSnap, err := CodecFor(FormatIn).EmitBytes(inSnap)
 			if err != nil {
-				t.Fatalf("EmitInBytes failed: %v", err)
+				t.Fatalf("EmitBytes(.in) failed: %v", err)
 			}
 			if !bytes.Equal(direct, viaSnap) {
-				t.Fatalf("MDToIn != ParseMD+MDToInSnapshot+EmitIn:\ndirect:\n%s\nviaSnap:\n%s", direct, viaSnap)
+				t.Fatalf("MDToIn != Parse(.md)+MDToInSnapshot+EmitBytes(.in):\ndirect:\n%s\nviaSnap:\n%s", direct, viaSnap)
 			}
 			s := string(direct)
 			for _, sub := range tc.mustHave {
@@ -1215,12 +1220,12 @@ func TestMDToInSnapshotParityAndEdgeCases(t *testing.T) {
 				}
 			}
 			// Round-trip parse & validate the emitted .in bytes.
-			rt, err := ParseIn(direct)
+			rt, err := CodecFor(FormatIn).Parse(direct)
 			if err != nil {
-				t.Fatalf("ParseIn(MDToIn) failed: %v\n%s", err, s)
+				t.Fatalf("Parse(.in)(MDToIn) failed: %v\n%s", err, s)
 			}
 			if err := rt.Validate(); err != nil {
-				t.Fatalf("Validate(ParseIn) failed: %v", err)
+				t.Fatalf("Validate(Parse(.in)) failed: %v", err)
 			}
 		})
 	}

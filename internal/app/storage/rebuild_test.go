@@ -33,7 +33,7 @@ func TestGoalB1DeleteNoSyncRebuildsZeroDataLoss(t *testing.T) {
 	}
 
 	// Build a rich .in sheet with heading (= ...), tags, tasks (-- / -+), and figure referencing pic.
-	inSnap, err := syntax.ParseIn([]byte("= Tides & Moons\n\nWaves crash on #coastal rocks #ocean.\n\n-- Check tide chart\n-+ Pack notebook\n"))
+	inSnap, err := syntax.CodecFor(FormatIn).Parse([]byte("= Tides & Moons\n\nWaves crash on #coastal rocks #ocean.\n\n-- Check tide chart\n-+ Pack notebook\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +42,7 @@ func TestGoalB1DeleteNoSyncRebuildsZeroDataLoss(t *testing.T) {
 
 	// Build a .md sheet inside a nested folder.
 	mdOrig := []byte("## Field Notes\n\nObserving _pelicans_ at #dawn.\n\n- [ ] Sketch harbor\n")
-	mdSnap, err := syntax.ParseMD(mdOrig)
+	mdSnap, err := syntax.CodecFor(FormatMarkdown).Parse(mdOrig)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,7 +229,7 @@ func TestSaverOnCompactedZeroNodeChurn(t *testing.T) {
 	s := openStore(t, root)
 	defer s.Close()
 
-	snap, err := syntax.ParseIn([]byte("# Compact\n\nParagraph one.\n\nParagraph two.\n"))
+	snap, err := syntax.CodecFor(FormatIn).Parse([]byte("# Compact\n\nParagraph one.\n\nParagraph two.\n"))
 	if err != nil {
 		t.Fatal(err)
 	}

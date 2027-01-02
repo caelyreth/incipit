@@ -282,15 +282,16 @@ func runTraceFrom(t *testing.T, seed uint64, length int, start *doc.Snapshot, dr
 	finalView, _ := e.View(1)
 
 	// Syntax codec: emitting .in v1 and parsing back round-trips cleanly.
-	raw, err := syntax.EmitInBytes(final)
+	inCodec := syntax.CodecFor(syntax.FormatIn)
+	raw, err := inCodec.EmitBytes(final)
 	if err != nil {
 		t.Fatalf("seed %d: emit .in: %v", seed, err)
 	}
-	back, err := syntax.ParseInWith(raw, profile.Schema())
+	back, err := inCodec.ParseWith(raw, profile.Schema())
 	if err != nil {
 		t.Fatalf("seed %d: parse .in: %v\n%s", seed, err, raw)
 	}
-	againRaw, err := syntax.EmitInBytes(back)
+	againRaw, err := inCodec.EmitBytes(back)
 	if err != nil {
 		t.Fatalf("seed %d: re-emit .in: %v", seed, err)
 	}

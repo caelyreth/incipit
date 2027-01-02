@@ -87,7 +87,39 @@ func (c *IncCodec) emit(w io.Writer, snap *doc.Snapshot) error {
 	}
 	e := acquireInEmitter(c, snap)
 	defer releaseInEmitter(e)
+	c.emitInto(e, snap, root, children)
+	if e.buf.Len() == 0 {
+		return nil
+	}
+	_, err := w.Write(e.buf.Bytes())
+	return err
+}
 
+func (c *IncCodec) emitBytes(snap *doc.Snapshot) ([]byte, error) {
+	if snap == nil || snap.Root() == nil {
+		return nil, nil
+	}
+	if sf, ok := snap.UntouchedSource(); ok && sf.Format == uint8(FormatIn) {
+		if len(sf.Bytes) == 0 {
+			return nil, nil
+		}
+		return bytes.Clone(sf.Bytes), nil
+	}
+	root := snap.Root()
+	children := root.Slot(0).Children()
+	if len(children) == 0 {
+		return nil, nil
+	}
+	e := acquireInEmitter(c, snap)
+	defer releaseInEmitter(e)
+	c.emitInto(e, snap, root, children)
+	if e.buf.Len() == 0 {
+		return nil, nil
+	}
+	return bytes.Clone(e.buf.Bytes()), nil
+}
+
+func (c *IncCodec) emitInto(e *inEmitter, snap *doc.Snapshot, root *doc.Node, children []*doc.Node) {
 	sf := snap.SourceFile()
 	useProv := sf != nil && sf.Format == uint8(FormatIn)
 	if useProv {
@@ -134,11 +166,6 @@ func (c *IncCodec) emit(w io.Writer, snap *doc.Snapshot) error {
 	} else if bs := e.buf.Bytes(); len(bs) > 0 && bs[len(bs)-1] != '\n' {
 		e.buf.WriteByte('\n')
 	}
-	if e.buf.Len() == 0 {
-		return nil
-	}
-	_, err := w.Write(e.buf.Bytes())
-	return err
 }
 
 type inEmitter struct {

@@ -133,20 +133,31 @@ func NewMDCodecWithSchema(schema *doc.Schema, caps vocab.CapabilitySet) *MDCodec
 
 var defaultMDCodec = NewMDCodec()
 
-func (*MDCodec) Format() FormatID                     { return FormatMarkdown }
-func (c *MDCodec) Capabilities() vocab.CapabilitySet  { return c.caps }
-func (c *MDCodec) Schema() *doc.Schema                { return c.schema }
-func (c *MDCodec) Parse(src []byte) (*doc.Snapshot, error) { return c.parse(src, false) }
+func (*MDCodec) Format() FormatID                             { return FormatMarkdown }
+func (c *MDCodec) Capabilities() vocab.CapabilitySet          { return c.caps }
+func (c *MDCodec) Schema() *doc.Schema                        { return c.schema }
+func (c *MDCodec) Parse(src []byte) (*doc.Snapshot, error)    { return c.parse(src, false) }
+func (c *MDCodec) ParseWith(src []byte, schema *doc.Schema) (*doc.Snapshot, error) {
+	if schema == nil || schema == c.schema {
+		return c.parse(src, false)
+	}
+	tmp := MDCodec{
+		caps:   c.caps,
+		schema: schema,
+		attrs:  makeMDAttrCache(schema),
+	}
+	return tmp.parse(src, false)
+}
 func (c *MDCodec) Emit(w io.Writer, snap *doc.Snapshot) error { return c.emit(w, snap) }
+func (c *MDCodec) EmitBytes(snap *doc.Snapshot) ([]byte, error) {
+	return c.emitBytes(snap)
+}
 func (c *MDCodec) ScanMeta(src []byte) (*MetaHeader, bool) {
 	if !c.caps.Has(vocab.CapFrontmatter) {
 		return nil, false
 	}
-	var hdr MetaHeader
-	if !scanMDFrontmatterMeta(src, &hdr) {
-		return nil, false
-	}
-	return &hdr, true
+	var s MetaScanner
+	return s.Scan(FormatMarkdown, src)
 }
 func (c *MDCodec) AsNotation(caps vocab.CapabilitySet, opts NotationOptions) vocab.NotationSpec {
 	if caps == 0 {
@@ -154,16 +165,6 @@ func (c *MDCodec) AsNotation(caps vocab.CapabilitySet, opts NotationOptions) voc
 	}
 	return newNotationSpec(FormatMarkdown, caps, opts)
 }
-
-func ParseMD(src []byte) (*doc.Snapshot, error) { return defaultMDCodec.Parse(src) }
-func ParseMDWith(src []byte, schema *doc.Schema) (*doc.Snapshot, error) {
-	if schema == nil || schema == defaultMDCodec.schema {
-		return defaultMDCodec.Parse(src)
-	}
-	return NewMDCodecWithSchema(schema, vocab.CapsMarkdown).Parse(src)
-}
-func EmitMD(w io.Writer, snap *doc.Snapshot) error   { return defaultMDCodec.Emit(w, snap) }
-func EmitMDBytes(snap *doc.Snapshot) ([]byte, error) { return emitBytes(defaultMDCodec.Emit, snap) }
 
 // --- Phase 1 & 2 Native CommonMark/GFM Parser ---------------------------
 

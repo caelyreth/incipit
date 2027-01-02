@@ -424,7 +424,7 @@ func TestPlanSheetSanitizesPictureExtension(t *testing.T) {
 func TestPlanSheetStripsCommentsAndReportsLoss(t *testing.T) {
 	t.Parallel()
 	inSrc := "/meta\ntitle: Publish Test\n/\n\n# Publish Test\n\nVisible prose.\n\n/comment\nPrivate drafting note.\n/\n"
-	snap, err := syntax.NewIncCodec().Parse([]byte(inSrc))
+	snap, err := syntax.CodecFor(syntax.FormatIn).Parse([]byte(inSrc))
 	if err != nil {
 		t.Fatal(err)
 	}

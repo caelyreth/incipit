@@ -39,8 +39,9 @@ func TestApplyExternalReconcilePointersViewsCacheAndUndoRebase(t *testing.T) {
 	}
 
 	// Open an initial Markdown document with 3 paragraphs.
+	mdCodec := syntax.CodecFor(syntax.FormatMarkdown)
 	initialMD := []byte("alpha line\n\nbeta *middle* line\n\ngamma tail\n")
-	snap0, err := syntax.ParseMD(initialMD)
+	snap0, err := mdCodec.Parse(initialMD)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +86,7 @@ func TestApplyExternalReconcilePointersViewsCacheAndUndoRebase(t *testing.T) {
 	// - a new paragraph inserted between p1 and p2
 	// - p2 untouched: "gamma tail"
 	extMD := []byte("alpha! line\n\nbeta **updated** line\n\nbrand new block\n\ngamma tail\n")
-	extParsed, err := syntax.ParseMD(extMD)
+	extParsed, err := mdCodec.Parse(extMD)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,12 +121,12 @@ func TestApplyExternalReconcilePointersViewsCacheAndUndoRebase(t *testing.T) {
 	if _, has := after.Provenance(p2ID); !has {
 		t.Fatal("preserved p2ID missing reattached provenance")
 	}
-	emitted, err := syntax.EmitMDBytes(after)
+	emitted, err := mdCodec.EmitBytes(after)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if string(emitted) != string(extMD) {
-		t.Fatalf("EmitMDBytes after ApplyExternal =\n%q\nwant\n%q", string(emitted), string(extMD))
+		t.Fatalf("EmitBytes after ApplyExternal =\n%q\nwant\n%q", string(emitted), string(extMD))
 	}
 
 	// 4. Split view selections MUST stay anchored to their preserved session IDs and offsets!

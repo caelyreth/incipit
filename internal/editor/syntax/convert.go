@@ -13,8 +13,8 @@ import (
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 )
 
-// MaxMarkdownPasteBytes bounds clipboard Markdown input decoded into a slice.
-const MaxMarkdownPasteBytes = 4 << 20
+// maxMarkdownPasteBytes bounds clipboard Markdown input decoded into a slice.
+const maxMarkdownPasteBytes = 4 << 20
 
 // --- Complete 1-Way md -> in Upgrade (beta-syntax-and-md-spec.md §3.1) --
 
@@ -577,7 +577,7 @@ var defaultPasteMDCodec = NewMDCodecWithSchema(profile.Schema(), vocab.CapsAll)
 
 // ParseMarkdownSlice parses clipboard Markdown text into a normalized vocab.Slice.
 func ParseMarkdownSlice(raw string, opt MarkdownSliceOptions) (vocab.Slice, bool) {
-	if raw == "" || len(raw) > MaxMarkdownPasteBytes {
+	if raw == "" || len(raw) > maxMarkdownPasteBytes {
 		return vocab.Slice{}, false
 	}
 	clean := strings.TrimPrefix(raw, "\xEF\xBB\xBF")
@@ -592,7 +592,7 @@ func ParseMarkdownSlice(raw string, opt MarkdownSliceOptions) (vocab.Slice, bool
 
 // ParseMarkdownSliceBytes parses clipboard Markdown bytes into a normalized vocab.Slice.
 func ParseMarkdownSliceBytes(raw []byte, opt MarkdownSliceOptions) (vocab.Slice, bool) {
-	if len(raw) == 0 || len(raw) > MaxMarkdownPasteBytes {
+	if len(raw) == 0 || len(raw) > maxMarkdownPasteBytes {
 		return vocab.Slice{}, false
 	}
 	clean := raw
@@ -807,13 +807,13 @@ func hasFormattedInline(in *doc.Inline) bool {
 
 // LocalPictures extracts standalone local image references in document order.
 func LocalPictures(raw string, accept func(path string) bool) []LocalPicture {
-	if raw == "" || len(raw) > MaxMarkdownPasteBytes || accept == nil || !strings.Contains(raw, "![") {
+	if raw == "" || len(raw) > maxMarkdownPasteBytes || accept == nil || !strings.Contains(raw, "![") {
 		return nil
 	}
 	nodes, _ := defaultMDCodec.parseSliceNodes([]byte(raw), true)
 	var out []LocalPicture
 	add := func(src, alt string) {
-		if path, ok := LocalFile(src); ok && accept(path) {
+		if path, ok := localFile(src); ok && accept(path) {
 			out = append(out, LocalPicture{Source: src, Path: path, Alt: alt})
 		}
 	}
@@ -839,8 +839,8 @@ func LocalPictures(raw string, accept func(path string) bool) []LocalPicture {
 	return out
 }
 
-// LocalFile returns the local filesystem path named by source when it refers to a local file.
-func LocalFile(source string) (string, bool) { return localFileFor(source, runtime.GOOS) }
+// localFile returns the local filesystem path named by source when it refers to a local file.
+func localFile(source string) (string, bool) { return localFileFor(source, runtime.GOOS) }
 
 func localFileFor(source, goos string) (string, bool) {
 	switch {

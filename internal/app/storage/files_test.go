@@ -66,7 +66,7 @@ func TestSaveAndLoadInFileZeroNodeChurn(t *testing.T) {
 	path := filepath.Join(dir, "Essays", "tides.in")
 
 	src := []byte("/meta\ntitle: Tides\n/\n\n# Tides\n\nSome **strong** and *em* text #ocean\n\n- [ ] low tide\n- [x] high tide\n")
-	snap, err := syntax.ParseIn(src)
+	snap, err := syntax.CodecFor(FormatIn).Parse(src)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestSaveAndLoadInFileZeroNodeChurn(t *testing.T) {
 		t.Fatal("Compacted snapshot SourceFile hash mismatch")
 	}
 	// Re-emitting Compacted must be a 0-byte diff against saved bytes.
-	reemitted, err := syntax.EmitInBytes(saved.Compacted)
+	reemitted, err := syntax.CodecFor(FormatIn).EmitBytes(saved.Compacted)
 	if err != nil {
 		t.Fatal(err)
 	}

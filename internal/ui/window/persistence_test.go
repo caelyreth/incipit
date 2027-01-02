@@ -139,7 +139,7 @@ func TestStructuralViewStateAndNoSyncIndexPath(t *testing.T) {
 	}
 
 	// Verify FieldAnchor takes precedence when a block moves to a new structural index.
-	codec := syntax.NewIncCodec()
+	codec := syntax.CodecFor(syntax.FormatIn)
 	snapA, err := codec.Parse([]byte("First paragraph\n\nTarget paragraph\n"))
 	if err != nil {
 		t.Fatal(err)

@@ -12,7 +12,7 @@ import (
 func TestReadTaskIDsAreStructuralAndStableAcrossSnapshots(t *testing.T) {
 	t.Parallel()
 	src := "-- Buy milk\n-+ Ship Beta\n"
-	codec := syntax.NewIncCodec()
+	codec := syntax.CodecFor(syntax.FormatIn)
 	s1, err := codec.Parse([]byte(src))
 	if err != nil {
 		t.Fatal(err)

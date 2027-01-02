@@ -5,7 +5,6 @@
 package syntax
 
 import (
-	"bytes"
 	"io"
 	"slices"
 	"strings"
@@ -34,6 +33,82 @@ func (f FormatID) String() string {
 	}
 }
 
+// Capabilities returns the default capability set for format, or 0 if unknown.
+func (f FormatID) Capabilities() vocab.CapabilitySet {
+	switch f {
+	case FormatIn:
+		return vocab.CapsIn
+	case FormatMarkdown:
+		return vocab.CapsMarkdown
+	default:
+		return 0
+	}
+}
+
+// Ext returns the canonical file extension (including leading dot) for format,
+// or "" if unknown.
+func (f FormatID) Ext() string {
+	switch f {
+	case FormatIn:
+		return ".in"
+	case FormatMarkdown:
+		return ".md"
+	default:
+		return ""
+	}
+}
+
+// FormatForExt maps a file extension (including leading dot, case-insensitive)
+// to its FormatID. It is the single authority for recognized plain-text extensions.
+func FormatForExt(ext string) (FormatID, bool) {
+	switch strings.ToLower(ext) {
+	case ".in":
+		return FormatIn, true
+	case ".md", ".markdown", ".mdown", ".mkd":
+		return FormatMarkdown, true
+	default:
+		return 0, false
+	}
+}
+
+// CodecFor returns the default FileCodec singleton for format, or nil if unknown.
+func CodecFor(format FormatID) FileCodec {
+	switch format {
+	case FormatIn:
+		return defaultIncCodec
+	case FormatMarkdown:
+		return defaultMDCodec
+	default:
+		return nil
+	}
+}
+
+// CodecWith returns a FileCodec for format configured with schema, caps, and
+// optional features. When arguments match the format's defaults and no features
+// are supplied, it returns the shared default singleton without allocating.
+func CodecWith(format FormatID, schema *doc.Schema, caps vocab.CapabilitySet, features ...Feature) FileCodec {
+	switch format {
+	case FormatIn:
+		if len(features) == 0 && (caps == 0 || caps == vocab.CapsIn) && (schema == nil || schema == defaultIncCodec.schema) {
+			return defaultIncCodec
+		}
+		if schema == nil && caps != 0 && len(features) == 0 {
+			schema = profile.SchemaFor(caps)
+		}
+		return NewIncCodecWithSchema(schema, caps, features...)
+	case FormatMarkdown:
+		if len(features) == 0 && (caps == 0 || caps == vocab.CapsMarkdown) && (schema == nil || schema == defaultMDCodec.schema) {
+			return defaultMDCodec
+		}
+		if schema == nil && caps != 0 {
+			schema = profile.SchemaFor(caps)
+		}
+		return NewMDCodecWithSchema(schema, caps)
+	default:
+		return nil
+	}
+}
+
 // NotationOptions customizes the vocab.NotationSpec projected from a FileCodec.
 type NotationOptions struct {
 	Underscores bool
@@ -45,8 +120,12 @@ type NotationOptions struct {
 type FileCodec interface {
 	Format() FormatID
 	Capabilities() vocab.CapabilitySet
+	Schema() *doc.Schema
 	Parse(src []byte) (*doc.Snapshot, error)
+	ParseWith(src []byte, schema *doc.Schema) (*doc.Snapshot, error)
 	Emit(w io.Writer, snap *doc.Snapshot) error
+	EmitBytes(snap *doc.Snapshot) ([]byte, error)
+	ScanMeta(src []byte) (*MetaHeader, bool)
 	AsNotation(caps vocab.CapabilitySet, opts NotationOptions) vocab.NotationSpec
 }
 
@@ -56,8 +135,8 @@ type KV struct {
 	Value string
 }
 
-// MetaHeader is the structured byte-0 /meta block of a .in document, returned
-// by ParseMetaOnly and ParseBlocksOnly for fast cold library indexing.
+// MetaHeader is the structured byte-0 metadata block of a document (.in /meta
+// or .md YAML/TOML frontmatter), returned by FileCodec.ScanMeta and MetaScanner.Scan.
 type MetaHeader struct {
 	ID       string
 	Title    string
@@ -67,20 +146,6 @@ type MetaHeader struct {
 	Extra    []KV
 	RawLines []string
 	EndByte  int
-}
-
-// BlockSpan records the byte bounds and kind of one top-level block from ParseBlocksOnly.
-type BlockSpan struct {
-	Kind      doc.Kind
-	Tag       string
-	StartByte int
-	EndByte   int
-}
-
-// BlockIndex holds the byte-0 /meta header and top-level block spans of a file.
-type BlockIndex struct {
-	Meta   *MetaHeader
-	Blocks []BlockSpan
 }
 
 // SlashBlockRule registers a custom extensible "/<kind>" block in IncCodec.
@@ -178,37 +243,31 @@ func NewIncCodecWithSchema(schema *doc.Schema, caps vocab.CapabilitySet, feature
 
 var defaultIncCodec = NewIncCodec()
 
-func (*IncCodec) Format() FormatID                     { return FormatIn }
-func (c *IncCodec) Capabilities() vocab.CapabilitySet  { return c.caps }
-func (c *IncCodec) Schema() *doc.Schema                { return c.schema }
-func (c *IncCodec) Parse(src []byte) (*doc.Snapshot, error) { return c.parse(src) }
+func (*IncCodec) Format() FormatID                             { return FormatIn }
+func (c *IncCodec) Capabilities() vocab.CapabilitySet          { return c.caps }
+func (c *IncCodec) Schema() *doc.Schema                        { return c.schema }
+func (c *IncCodec) Parse(src []byte) (*doc.Snapshot, error)    { return c.parse(src) }
+func (c *IncCodec) ParseWith(src []byte, schema *doc.Schema) (*doc.Snapshot, error) {
+	if schema == nil || schema == c.schema {
+		return c.parse(src)
+	}
+	tmp := *c
+	tmp.schema = schema
+	return tmp.parse(src)
+}
 func (c *IncCodec) Emit(w io.Writer, snap *doc.Snapshot) error { return c.emit(w, snap) }
+func (c *IncCodec) EmitBytes(snap *doc.Snapshot) ([]byte, error) {
+	return c.emitBytes(snap)
+}
+func (c *IncCodec) ScanMeta(src []byte) (*MetaHeader, bool) {
+	var s MetaScanner
+	return s.Scan(FormatIn, src)
+}
 func (c *IncCodec) AsNotation(caps vocab.CapabilitySet, opts NotationOptions) vocab.NotationSpec {
 	if caps == 0 {
 		caps = c.caps
 	}
 	return newNotationSpec(FormatIn, caps, opts)
-}
-
-func ParseIn(src []byte) (*doc.Snapshot, error) { return defaultIncCodec.Parse(src) }
-func ParseInWith(src []byte, schema *doc.Schema) (*doc.Snapshot, error) {
-	if schema == nil || schema == defaultIncCodec.schema {
-		return defaultIncCodec.Parse(src)
-	}
-	return NewIncCodecWithSchema(schema, vocab.CapsIn).Parse(src)
-}
-func EmitIn(w io.Writer, snap *doc.Snapshot) error { return defaultIncCodec.Emit(w, snap) }
-func EmitInBytes(snap *doc.Snapshot) ([]byte, error) { return emitBytes(defaultIncCodec.Emit, snap) }
-
-func emitBytes(emit func(io.Writer, *doc.Snapshot) error, snap *doc.Snapshot) ([]byte, error) {
-	var buf bytes.Buffer
-	if err := emit(&buf, snap); err != nil {
-		return nil, err
-	}
-	if buf.Len() == 0 {
-		return nil, nil
-	}
-	return buf.Bytes(), nil
 }
 
 // --- Shared AST, Attr, Inline & Code-Span Helpers -----------------------

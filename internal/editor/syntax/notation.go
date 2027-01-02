@@ -18,20 +18,18 @@ const (
 	TaskDoneAltSpelling vocab.Spelling = "[X]"
 	FenceSpelling       vocab.Spelling = "```"
 	FormulaSpelling     vocab.Spelling = "$"
-	MathSpelling        vocab.Spelling = "$$"
-	DividerSpelling     vocab.Spelling = "---"
+	mathSpelling        vocab.Spelling = "$$"
+	dividerSpelling     vocab.Spelling = "---"
 	RuleChars                          = "-*_"
 )
 
 var (
 	BulletSpellings   = []vocab.Spelling{"-", "*", "+"}
 	OrderedDelimiters = []byte{'.', ')'}
-	IncSpec           = defaultIncCodec
-	MDSpec            = defaultMDCodec
 )
 
 func DefaultNotation(opts NotationOptions) vocab.NotationSpec {
-	return MDSpec.AsNotation(vocab.CapsAll, opts)
+	return defaultMDCodec.AsNotation(vocab.CapsAll, opts)
 }
 
 func ParseOrdered(s string) (int, bool) {
@@ -64,7 +62,7 @@ func TableRow(line string) []string {
 	return cells
 }
 
-func TableAligns(line string) ([]profile.Align, bool) {
+func tableAligns(line string) ([]profile.Align, bool) {
 	cells := TableRow(line)
 	if cells == nil {
 		return nil, false

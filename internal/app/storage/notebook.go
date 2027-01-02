@@ -878,15 +878,11 @@ func (s *Store) LoadPage(key PageKey, schema *doc.Schema, _ *doc.Interner) (*doc
 			format = FormatIn
 		}
 	}
-	var snap *doc.Snapshot
-	switch format {
-	case FormatMarkdown:
-		snap, err = syntax.ParseMDWith(raw, schema)
-	case FormatIn:
-		snap, err = syntax.ParseInWith(raw, schema)
-	default:
+	codec := syntax.CodecFor(format)
+	if codec == nil {
 		return nil, fmt.Errorf("%w: page %d has format %d", ErrFormat, key, format)
 	}
+	snap, err := codec.ParseWith(raw, schema)
 	if err != nil {
 		return nil, fmt.Errorf("storage: page %d: %w", key, err)
 	}
@@ -1504,7 +1500,7 @@ func (s *Store) UpgradeMarkdownToIn(key PageKey, snap *doc.Snapshot) (*doc.Snaps
 		if rerr != nil {
 			return nil, "", rerr
 		}
-		mdSnap, rerr = syntax.NewMDCodec().Parse(raw)
+		mdSnap, rerr = syntax.CodecFor(FormatMarkdown).Parse(raw)
 		if rerr != nil {
 			return nil, "", rerr
 		}

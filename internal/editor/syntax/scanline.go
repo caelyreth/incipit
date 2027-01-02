@@ -54,9 +54,6 @@ func NewLineScanner(opts LineScanOptions) LineScanner {
 	return s
 }
 
-func (s *LineScanner) Active() bool    { return s.active }
-func (s *LineScanner) LUT() *[256]uint8 { return &s.lut }
-
 func (s *LineScanner) ScanLine(ls vocab.LineSlice, base int) LineScan {
 	var out LineScan
 	if !s.active || len(ls.Raw) == 0 || ls.ProseMask == nil {
@@ -99,7 +96,7 @@ var (
 	mathLineScanner = NewLineScanner(LineScanOptions{Math: true})
 )
 
-func ScanLine(ls vocab.LineSlice, base int, opts LineScanOptions) LineScan {
+func scanLine(ls vocab.LineSlice, base int, opts LineScanOptions) LineScan {
 	sc := NewLineScanner(opts)
 	return sc.ScanLine(ls, base)
 }

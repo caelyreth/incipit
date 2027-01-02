@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/profile"
+	"github.com/caelyreth/incipit/internal/editor/vocab"
 )
 
 // --- 1. SWAR Borrow-Free Correctness ------------------------------------
@@ -77,9 +79,9 @@ func TestSWARScanCleanASCIIExhaustiveEdgeCases(t *testing.T) {
 
 func mustParseIn(t *testing.T, src string) *doc.Snapshot {
 	t.Helper()
-	snap, err := ParseIn([]byte(src))
+	snap, err := CodecFor(FormatIn).Parse([]byte(src))
 	if err != nil {
-		t.Fatalf("ParseIn failed: %v\nsrc:\n%s", err, src)
+		t.Fatalf("CodecFor(FormatIn).Parse failed: %v\nsrc:\n%s", err, src)
 	}
 	if err := snap.Validate(); err != nil {
 		t.Fatalf("Validate failed: %v\nsrc:\n%s", err, src)
@@ -89,9 +91,9 @@ func mustParseIn(t *testing.T, src string) *doc.Snapshot {
 
 func mustEmitIn(t *testing.T, snap *doc.Snapshot) string {
 	t.Helper()
-	b, err := EmitInBytes(snap)
+	b, err := CodecFor(FormatIn).EmitBytes(snap)
 	if err != nil {
-		t.Fatalf("EmitInBytes failed: %v", err)
+		t.Fatalf("CodecFor(FormatIn).EmitBytes failed: %v", err)
 	}
 	return string(b)
 }
@@ -246,9 +248,9 @@ func TestInEmptyDocumentAndSanitization(t *testing.T) {
 
 	// BOM + CRLF + NUL + invalid UTF-8 -> sanitized cleanly and validates!
 	dirty := append([]byte("\xEF\xBB\xBF= Title\r\n\r\nHel\x00lo \xFF\xFEworld\x1A!\r\n"), '\x7F')
-	snap2, err := ParseIn(dirty)
+	snap2, err := CodecFor(FormatIn).Parse(dirty)
 	if err != nil {
-		t.Fatalf("ParseIn dirty failed: %v", err)
+		t.Fatalf("CodecFor(FormatIn).Parse dirty failed: %v", err)
 	}
 	if err := snap2.Validate(); err != nil {
 		t.Fatalf("Validate dirty failed: %v", err)
@@ -436,13 +438,13 @@ func TestInUntouchedEmitFastPath(t *testing.T) {
 		}
 	}
 
-	// 5. Cross-format ParseMD -> EmitIn must emit .in syntax, never raw Markdown.
-	mdSnap, err := ParseMD([]byte("# Heading\n\nA **bold** line.\n"))
+	// 5. Cross-format FormatMarkdown -> FormatIn must emit .in syntax, never raw Markdown.
+	mdSnap, err := CodecFor(FormatMarkdown).Parse([]byte("# Heading\n\nA **bold** line.\n"))
 	if err != nil {
-		t.Fatalf("ParseMD failed: %v", err)
+		t.Fatalf("CodecFor(FormatMarkdown).Parse failed: %v", err)
 	}
 	if got := mustEmitIn(t, mdSnap); got != "= Heading\n\nA **bold** line.\n" {
-		t.Fatalf("cross-format ParseMD->EmitIn = %q, want .in syntax", got)
+		t.Fatalf("cross-format MD->In = %q, want .in syntax", got)
 	}
 }
 
@@ -498,7 +500,8 @@ func TestInRecursiveInlineScratchNoAliasing(t *testing.T) {
 		t.Fatalf("non-idempotent canonical emit:\ncanon1:\n%s\ncanon2:\n%s", canon1, canon2)
 	}
 
-	// Concurrent ParseIn + EmitIn stress to validate pool isolation under -race.
+	// Concurrent Parse + EmitBytes stress to validate pool isolation under -race.
+	inCodec := CodecFor(FormatIn)
 	var wg sync.WaitGroup
 	for g := range 8 {
 		wg.Add(1)
@@ -506,18 +509,18 @@ func TestInRecursiveInlineScratchNoAliasing(t *testing.T) {
 			defer wg.Done()
 			docSrc := fmt.Sprintf("= Doc %d\n\n%s", id, src)
 			for range 15 {
-				s, err := ParseIn([]byte(docSrc))
+				s, err := inCodec.Parse([]byte(docSrc))
 				if err != nil {
-					t.Errorf("goroutine %d ParseIn: %v", id, err)
+					t.Errorf("goroutine %d Parse: %v", id, err)
 					return
 				}
-				if out, err := EmitInBytes(s); err != nil || string(out) != docSrc {
-					t.Errorf("goroutine %d untouched EmitIn mismatch: err=%v", id, err)
+				if out, err := inCodec.EmitBytes(s); err != nil || string(out) != docSrc {
+					t.Errorf("goroutine %d untouched EmitBytes mismatch: err=%v", id, err)
 					return
 				}
-				dirtyOut, err := EmitInBytes(stripProv(s))
+				dirtyOut, err := inCodec.EmitBytes(stripProv(s))
 				if err != nil || !strings.HasPrefix(string(dirtyOut), fmt.Sprintf("= Doc %d\n", id)) {
-					t.Errorf("goroutine %d dirty EmitIn mismatch: err=%v", id, err)
+					t.Errorf("goroutine %d dirty EmitBytes mismatch: err=%v", id, err)
 					return
 				}
 			}
@@ -526,16 +529,16 @@ func TestInRecursiveInlineScratchNoAliasing(t *testing.T) {
 	wg.Wait()
 }
 
-// --- 4. ParseMetaOnly O(|meta|) & Zero-Alloc Steady-State ---------------
+// --- 4. Unified MetaScanner & Format/Codec API --------------------------
 
 func TestParseMetaOnlyO1AndZeroAllocs(t *testing.T) {
 	t.Parallel()
 	body := strings.Repeat("A paragraph of prose with *emphasis* and **strong** words.\n\n", 16000) // ~1 MiB
 	src := []byte("/meta\n/id = 01J9X4\n/title = Big Doc\n/created = 2027-01-01\n/tags = alpha, beta\n/custom.k = val\n/\n\n" + body)
 
-	hdr, ok := ParseMetaOnly(src)
+	hdr, ok := CodecFor(FormatIn).ScanMeta(src)
 	if !ok || hdr == nil {
-		t.Fatal("ParseMetaOnly missed byte-0 /meta")
+		t.Fatal("ScanMeta missed byte-0 /meta")
 	}
 	if hdr.ID != "01J9X4" || hdr.Title != "Big Doc" || hdr.Created != "2027-01-01" || len(hdr.Tags) != 2 || hdr.Tags[0] != "alpha" || hdr.Tags[1] != "beta" {
 		t.Fatalf("unexpected MetaHeader: %+v", hdr)
@@ -544,47 +547,154 @@ func TestParseMetaOnlyO1AndZeroAllocs(t *testing.T) {
 		t.Fatalf("unexpected Extra: %+v", hdr.Extra)
 	}
 
-	// Steady-state speed check on 1 MiB file: must be O(|meta|), far under 100 µs!
+	// Steady-state speed check on 1 MiB file: must be O(|meta|), far under 50 µs!
 	var sc MetaScanner
-	_, _ = sc.Scan(src) // warm slices
+	_, _ = sc.Scan(FormatIn, src) // warm slices
 	start := time.Now()
 	const iters = 200
 	for range iters {
-		h, ok := sc.Scan(src)
+		h, ok := sc.Scan(FormatIn, src)
 		if !ok || h.ID != "01J9X4" {
 			t.Fatal("scan failed")
 		}
 	}
 	perCall := time.Since(start) / iters
 	if perCall > 50*time.Microsecond {
-		t.Fatalf("ParseMetaOnly on 1 MiB took %v/op (not O(|meta|)!)", perCall)
+		t.Fatalf("MetaScanner.Scan on 1 MiB took %v/op (not O(|meta|)!)", perCall)
 	}
 
 	// Absent /meta fast-reject on 1 MiB file.
 	noMeta := []byte(body)
-	if h, ok := sc.Scan(noMeta); ok || h != nil {
+	if h, ok := sc.Scan(FormatIn, noMeta); ok || h != nil {
 		t.Fatalf("expected (nil, false) for no-meta doc, got %+v", h)
 	}
 }
 
-func TestParseBlocksOnly(t *testing.T) {
+func TestUnifiedFormatCodecAndMetaScannerAPI(t *testing.T) {
 	t.Parallel()
-	const src = "/meta\n/title = Index Test\n/\n\n= Heading\n\nPara line 1\nline 2\n\n/code go\nx := 1\n/\n\n- a\n  - b\n\n---\n"
-	idx := ParseBlocksOnly([]byte(src))
-	if idx.Meta == nil || idx.Meta.Title != "Index Test" {
-		t.Fatalf("meta = %+v", idx.Meta)
+
+	// FormatID.Capabilities & Ext.
+	if FormatIn.Capabilities() != vocab.CapsIn || FormatMarkdown.Capabilities() != vocab.CapsMarkdown || FormatID(0).Capabilities() != 0 || FormatID(99).Capabilities() != 0 {
+		t.Fatalf("Capabilities mismatch: in=%b md=%b zero=%b", FormatIn.Capabilities(), FormatMarkdown.Capabilities(), FormatID(0).Capabilities())
 	}
-	wantKinds := []doc.Kind{profile.Heading, profile.Paragraph, profile.Code, profile.List, profile.Divider}
-	if len(idx.Blocks) != len(wantKinds) {
-		t.Fatalf("got %d blocks (%+v), want %d", len(idx.Blocks), idx.Blocks, len(wantKinds))
+	if FormatIn.Ext() != ".in" || FormatMarkdown.Ext() != ".md" || FormatID(0).Ext() != "" || FormatID(99).Ext() != "" {
+		t.Fatalf("Ext mismatch: in=%q md=%q zero=%q", FormatIn.Ext(), FormatMarkdown.Ext(), FormatID(0).Ext())
 	}
-	for i, wk := range wantKinds {
-		if idx.Blocks[i].Kind != wk {
-			t.Fatalf("block %d kind = %v, want %v", i, idx.Blocks[i].Kind, wk)
+
+	// FormatForExt single authority (case-insensitive).
+	extCases := []struct {
+		ext  string
+		want FormatID
+		ok   bool
+	}{
+		{".in", FormatIn, true},
+		{".IN", FormatIn, true},
+		{".In", FormatIn, true},
+		{".md", FormatMarkdown, true},
+		{".MD", FormatMarkdown, true},
+		{".markdown", FormatMarkdown, true},
+		{".Markdown", FormatMarkdown, true},
+		{".mdown", FormatMarkdown, true},
+		{".mkd", FormatMarkdown, true},
+		{".txt", 0, false},
+		{"", 0, false},
+		{"md", 0, false},
+	}
+	for _, tc := range extCases {
+		got, ok := FormatForExt(tc.ext)
+		if got != tc.want || ok != tc.ok {
+			t.Fatalf("FormatForExt(%q) = (%v, %v), want (%v, %v)", tc.ext, got, ok, tc.want, tc.ok)
 		}
-		if idx.Blocks[i].StartByte >= idx.Blocks[i].EndByte {
-			t.Fatalf("block %d invalid span %d..%d", i, idx.Blocks[i].StartByte, idx.Blocks[i].EndByte)
+	}
+
+	// CodecFor returns default singletons or nil.
+	inCodec := CodecFor(FormatIn)
+	mdCodec := CodecFor(FormatMarkdown)
+	if inCodec != defaultIncCodec || mdCodec != defaultMDCodec {
+		t.Fatal("CodecFor did not return default singletons")
+	}
+	if CodecFor(0) != nil || CodecFor(FormatID(42)) != nil {
+		t.Fatal("CodecFor(unknown) must return nil")
+	}
+
+	// CodecWith returns default singletons when args match defaults & no features.
+	if CodecWith(FormatIn, nil, 0) != defaultIncCodec ||
+		CodecWith(FormatIn, nil, vocab.CapsIn) != defaultIncCodec ||
+		CodecWith(FormatIn, defaultIncCodec.Schema(), vocab.CapsIn) != defaultIncCodec {
+		t.Fatal("CodecWith(FormatIn, defaults) did not return defaultIncCodec singleton")
+	}
+	if CodecWith(FormatMarkdown, nil, 0) != defaultMDCodec ||
+		CodecWith(FormatMarkdown, nil, vocab.CapsMarkdown) != defaultMDCodec ||
+		CodecWith(FormatMarkdown, defaultMDCodec.Schema(), vocab.CapsMarkdown) != defaultMDCodec {
+		t.Fatal("CodecWith(FormatMarkdown, defaults) did not return defaultMDCodec singleton")
+	}
+	if CodecWith(0, nil, 0) != nil {
+		t.Fatal("CodecWith(unknown) must return nil")
+	}
+
+	// CodecWith with custom schema/caps returns a distinct configured codec.
+	allSchema := profile.Schema()
+	customIn := CodecWith(FormatIn, allSchema, vocab.CapsAll)
+	if customIn == defaultIncCodec || customIn.Schema() != allSchema || customIn.Capabilities() != vocab.CapsAll {
+		t.Fatalf("CodecWith(FormatIn, custom) mismatch: schemaMatch=%v caps=%b", customIn.Schema() == allSchema, customIn.Capabilities())
+	}
+	customMD := CodecWith(FormatMarkdown, nil, vocab.CapsMarkdown&^vocab.CapFrontmatter)
+	if customMD == defaultMDCodec || customMD.Capabilities() != vocab.CapsMarkdown&^vocab.CapFrontmatter {
+		t.Fatalf("CodecWith(FormatMarkdown, custom) mismatch: caps=%b", customMD.Capabilities())
+	}
+
+	// FileCodec.ParseWith & EmitBytes on both formats (untouched, dirty, empty).
+	for _, tc := range []struct {
+		fmt FormatID
+		src string
+	}{
+		{FormatIn, "= Title\n\nHello *world*.\n"},
+		{FormatMarkdown, "# Title\n\nHello _world_.\n"},
+	} {
+		codec := CodecFor(tc.fmt)
+		snap, err := codec.ParseWith([]byte(tc.src), allSchema)
+		if err != nil {
+			t.Fatalf("%v ParseWith: %v", tc.fmt, err)
 		}
+		if snap.Schema() != allSchema {
+			t.Fatalf("%v ParseWith did not use supplied schema", tc.fmt)
+		}
+		out, err := codec.EmitBytes(snap)
+		if err != nil || string(out) != tc.src {
+			t.Fatalf("%v EmitBytes untouched = (%q, %v), want %q", tc.fmt, string(out), err, tc.src)
+		}
+		dirtyOut, err := codec.EmitBytes(stripProv(snap))
+		if err != nil || len(dirtyOut) == 0 {
+			t.Fatalf("%v EmitBytes dirty = (%q, %v)", tc.fmt, string(dirtyOut), err)
+		}
+		if emptyOut, err := codec.EmitBytes(nil); err != nil || emptyOut != nil {
+			t.Fatalf("%v EmitBytes(nil) = (%v, %v), want (nil, nil)", tc.fmt, emptyOut, err)
+		}
+	}
+
+	// Unified MetaScanner.Scan alternating FormatIn, FormatMarkdown (YAML + TOML), missing, and unknown.
+	var sc MetaScanner
+	inMeta := []byte("/meta\n/id = in-1\n/title = In Doc\n/tags = one, two\n/k = v\n/\n\nBody\n")
+	mdYAML := []byte("---\nid: md-1\ntitle: YAML Doc\ntags: [three, four]\nauthor: ada\n---\n\nBody\n")
+	mdTOML := []byte("+++\nid = \"md-2\"\ntitle = \"TOML Doc\"\ntags = [\"five\"]\n+++\n\nBody\n")
+
+	if h, ok := sc.Scan(FormatIn, inMeta); !ok || h.ID != "in-1" || h.Title != "In Doc" || !slices.Equal(h.Tags, []string{"one", "two"}) || len(h.Extra) != 1 {
+		t.Fatalf("MetaScanner FormatIn = (%+v, %v)", h, ok)
+	}
+	if h, ok := sc.Scan(FormatMarkdown, mdYAML); !ok || h.ID != "md-1" || h.Title != "YAML Doc" || !slices.Equal(h.Tags, []string{"three", "four"}) || len(h.Extra) != 1 || h.Extra[0].Key != "author" {
+		t.Fatalf("MetaScanner FormatMarkdown YAML = (%+v, %v)", h, ok)
+	}
+	if h, ok := sc.Scan(FormatMarkdown, mdTOML); !ok || h.ID != "md-2" || h.Title != "TOML Doc" || !slices.Equal(h.Tags, []string{"five"}) || len(h.Extra) != 0 {
+		t.Fatalf("MetaScanner FormatMarkdown TOML = (%+v, %v)", h, ok)
+	}
+	if h, ok := sc.Scan(FormatIn, mdYAML); ok || h != nil {
+		t.Fatalf("MetaScanner FormatIn on YAML = (%+v, %v), want (nil, false)", h, ok)
+	}
+	if h, ok := sc.Scan(FormatMarkdown, inMeta); ok || h != nil {
+		t.Fatalf("MetaScanner FormatMarkdown on /meta = (%+v, %v), want (nil, false)", h, ok)
+	}
+	if h, ok := sc.Scan(0, inMeta); ok || h != nil {
+		t.Fatalf("MetaScanner unknown format = (%+v, %v), want (nil, false)", h, ok)
 	}
 }
 
@@ -683,9 +793,9 @@ func TestInRandomizedASTBijection(t *testing.T) {
 			t.Fatalf("iter %d: generated invalid snapshot: %v", iter, err)
 		}
 		out1 := mustEmitIn(t, snap1)
-		snap2, err := ParseIn([]byte(out1))
+		snap2, err := CodecFor(FormatIn).Parse([]byte(out1))
 		if err != nil {
-			t.Fatalf("iter %d: ParseIn failed: %v\nemitted:\n%s", iter, err, out1)
+			t.Fatalf("iter %d: Parse failed: %v\nemitted:\n%s", iter, err, out1)
 		}
 		if err := snap2.Validate(); err != nil {
 			t.Fatalf("iter %d: snap2 invalid: %v\nemitted:\n%s", iter, err, out1)
@@ -975,15 +1085,16 @@ func TestInFuzz500ArbitraryInputs(t *testing.T) {
 				buf[j] = charset[rng.IntN(len(charset))]
 			}
 		}
-		snap, err := ParseIn(buf)
+		inCodec := CodecFor(FormatIn)
+		snap, err := inCodec.Parse(buf)
 		if err != nil {
-			t.Fatalf("fuzz %d: ParseIn error: %v", i, err)
+			t.Fatalf("fuzz %d: Parse error: %v", i, err)
 		}
 		if err := snap.Validate(); err != nil {
 			t.Fatalf("fuzz %d: Validate error: %v", i, err)
 		}
 		out1 := mustEmitIn(t, stripProv(snap))
-		snap2, err := ParseIn([]byte(out1))
+		snap2, err := inCodec.Parse([]byte(out1))
 		if err != nil {
 			t.Fatalf("fuzz %d: re-parse error: %v\nout1:\n%q", i, err, out1)
 		}
@@ -1032,9 +1143,9 @@ func TestInLinearTimeDoS50K(t *testing.T) {
 	for _, tc := range payloads {
 		t.Run(tc.name, func(t *testing.T) {
 			start := time.Now()
-			snap, err := ParseIn([]byte(tc.data))
+			snap, err := CodecFor(FormatIn).Parse([]byte(tc.data))
 			if err != nil {
-				t.Fatalf("ParseIn error: %v", err)
+				t.Fatalf("Parse error: %v", err)
 			}
 			if err := snap.Validate(); err != nil {
 				t.Fatalf("Validate error: %v", err)
@@ -1082,10 +1193,11 @@ func tide(x int) int {
 
 func BenchmarkParseIn_1MiB(b *testing.B) {
 	data := make1MiBInDoc()
+	codec := CodecFor(FormatIn)
 	b.SetBytes(int64(len(data)))
 	b.ResetTimer()
 	for b.Loop() {
-		if _, err := ParseIn(data); err != nil {
+		if _, err := codec.Parse(data); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -1093,7 +1205,8 @@ func BenchmarkParseIn_1MiB(b *testing.B) {
 
 func BenchmarkEmitIn_Untouched_1MiB(b *testing.B) {
 	data := make1MiBInDoc()
-	snap, err := ParseIn(data)
+	codec := CodecFor(FormatIn)
+	snap, err := codec.Parse(data)
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -1103,7 +1216,7 @@ func BenchmarkEmitIn_Untouched_1MiB(b *testing.B) {
 	b.ResetTimer()
 	for b.Loop() {
 		out.Reset()
-		if err := EmitIn(&out, snap); err != nil {
+		if err := codec.Emit(&out, snap); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -1111,7 +1224,8 @@ func BenchmarkEmitIn_Untouched_1MiB(b *testing.B) {
 
 func BenchmarkEmitIn_Dirty_1MiB(b *testing.B) {
 	data := make1MiBInDoc()
-	snap, err := ParseIn(data)
+	codec := CodecFor(FormatIn)
+	snap, err := codec.Parse(data)
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -1122,7 +1236,7 @@ func BenchmarkEmitIn_Dirty_1MiB(b *testing.B) {
 	b.ResetTimer()
 	for b.Loop() {
 		out.Reset()
-		if err := EmitIn(&out, dirty); err != nil {
+		if err := codec.Emit(&out, dirty); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -1133,20 +1247,8 @@ func BenchmarkParseMetaOnly_1MiB(b *testing.B) {
 	var sc MetaScanner
 	b.ResetTimer()
 	for b.Loop() {
-		if _, ok := sc.Scan(data); !ok {
+		if _, ok := sc.Scan(FormatIn, data); !ok {
 			b.Fatal("meta missing")
-		}
-	}
-}
-
-func BenchmarkParseBlocksOnly_1MiB(b *testing.B) {
-	data := make1MiBInDoc()
-	b.SetBytes(int64(len(data)))
-	b.ResetTimer()
-	for b.Loop() {
-		idx := ParseBlocksOnly(data)
-		if len(idx.Blocks) == 0 {
-			b.Fatal("no blocks")
 		}
 	}
 }

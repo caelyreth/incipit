@@ -212,12 +212,11 @@ func Compile(caps vocab.CapabilitySet, values policy.Values, strict bool, featur
 	prof := profile.ProfileFor(caps, kindBundles...)
 	schema := prof.Schema()
 
-	var codec syntax.FileCodec
+	format := syntax.FormatIn
 	if !caps.HasAny(vocab.CapInOnly) && caps.HasAny(vocab.CapMDCompat) && len(syntaxFeatures) == 0 {
-		codec = syntax.NewMDCodecWithSchema(schema, caps)
-	} else {
-		codec = syntax.NewIncCodecWithSchema(schema, caps, syntaxFeatures...)
+		format = syntax.FormatMarkdown
 	}
+	codec := syntax.CodecWith(format, schema, caps, syntaxFeatures...)
 
 	nopts := notationOptionsFrom(values)
 	dialect := codec.AsNotation(caps, nopts)

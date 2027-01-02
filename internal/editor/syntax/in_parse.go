@@ -50,21 +50,36 @@ func init() {
 	inCharTable['.'] |= chInKey
 }
 
-// --- O(|meta|) Byte-0 Meta Scanner & O(n) Block-Only Scanner ------------
+// --- O(|meta|) Byte-0 Unified Meta Scanner ------------------------------
 
+// MetaScanner reuses internal MetaHeader buffers across repeated O(|meta|)
+// byte-0 metadata scans for both FormatIn (/meta) and FormatMarkdown
+// (YAML/TOML frontmatter).
 type MetaScanner struct{ hdr MetaHeader }
-
-func ParseMetaOnly(src []byte) (*MetaHeader, bool) {
-	var s MetaScanner
-	return s.Scan(src)
-}
 
 func (s *MetaScanner) reset() {
 	s.hdr.ID, s.hdr.Title, s.hdr.Created, s.hdr.Updated, s.hdr.EndByte = "", "", "", "", 0
 	s.hdr.Tags, s.hdr.Extra, s.hdr.RawLines = s.hdr.Tags[:0], s.hdr.Extra[:0], s.hdr.RawLines[:0]
 }
 
-func (s *MetaScanner) Scan(src []byte) (*MetaHeader, bool) {
+// Scan parses a byte-0 metadata header in format in O(|meta|) time.
+// The returned *MetaHeader is owned by s and overwritten on the next Scan call.
+func (s *MetaScanner) Scan(format FormatID, src []byte) (*MetaHeader, bool) {
+	switch format {
+	case FormatIn:
+		return s.scanIn(src)
+	case FormatMarkdown:
+		if !scanMDFrontmatterMeta(src, &s.hdr) {
+			return nil, false
+		}
+		return &s.hdr, true
+	default:
+		s.reset()
+		return nil, false
+	}
+}
+
+func (s *MetaScanner) scanIn(src []byte) (*MetaHeader, bool) {
 	s.reset()
 	if len(src) >= 3 && src[0] == 0xEF && src[1] == 0xBB && src[2] == 0xBF {
 		src = src[3:]
@@ -187,119 +202,6 @@ func applyMetaLine(m *MetaHeader, txt string) {
 		return
 	}
 	m.RawLines = append(m.RawLines, txt)
-}
-
-func ParseBlocksOnly(src []byte) *BlockIndex {
-	clean, _, _, _ := sanitizeInBytes(src)
-	cleanStr := string(clean)
-	lines := splitInLines(cleanStr)
-	idx := &BlockIndex{}
-	if len(lines) == 0 {
-		return idx
-	}
-	i := 0
-	if len(lines) > 0 {
-		var hdr MetaHeader
-		if end, ok := scanMetaBlock(cleanStr, lines, &hdr); ok {
-			hdr.EndByte = end
-			idx.Meta = &hdr
-			for i < len(lines) && lines[i].end <= end {
-				i++
-			}
-		}
-	}
-	for i < len(lines) {
-		ln := lines[i]
-		txt := cleanStr[ln.start:ln.end]
-		if isBlankSeq(txt) {
-			i++
-			continue
-		}
-		if n, kind, _, ok := matchSlashOpen(txt); ok {
-			j := i + 1
-			for j < len(lines) && bareSlashLen(cleanStr[lines[j].start:lines[j].end]) != n {
-				j++
-			}
-			end := lines[len(lines)-1].end
-			if j < len(lines) {
-				end, j = lines[j].end, j+1
-			}
-			idx.Blocks = append(idx.Blocks, BlockSpan{Kind: slashBlockDocKind(kind), Tag: kind, StartByte: ln.start, EndByte: end})
-			i = j
-		} else if strings.HasPrefix(txt, "/ ") {
-			j := i + 1
-			for j < len(lines) && strings.HasPrefix(cleanStr[lines[j].start:lines[j].end], "/ ") {
-				j++
-			}
-			idx.Blocks = append(idx.Blocks, BlockSpan{Kind: profile.Quote, StartByte: ln.start, EndByte: lines[j-1].end})
-			i = j
-		} else if _, _, ok := matchHeading(txt); ok {
-			idx.Blocks = append(idx.Blocks, BlockSpan{Kind: profile.Heading, StartByte: ln.start, EndByte: ln.end})
-			i++
-		} else if txt == "---" {
-			idx.Blocks = append(idx.Blocks, BlockSpan{Kind: profile.Divider, StartByte: ln.start, EndByte: ln.end})
-			i++
-		} else if style, _, _, _, ok := matchListMarker(txt); ok {
-			j := i + 1
-			for j < len(lines) {
-				next := cleanStr[lines[j].start:lines[j].end]
-				if isBlankSeq(next) {
-					if j+1 < len(lines) {
-						after := cleanStr[lines[j+1].start:lines[j+1].end]
-						if strings.HasPrefix(after, "  ") || sameListStart(after, style) {
-							j++
-							continue
-						}
-					}
-					break
-				}
-				if !strings.HasPrefix(next, "  ") && !sameListStart(next, style) {
-					break
-				}
-				j++
-			}
-			idx.Blocks = append(idx.Blocks, BlockSpan{Kind: profile.List, StartByte: ln.start, EndByte: lines[j-1].end})
-			i = j
-		} else {
-			j := i + 1
-			for j < len(lines) {
-				next := cleanStr[lines[j].start:lines[j].end]
-				if isBlankSeq(next) || isBlockStarter(next) {
-					break
-				}
-				j++
-			}
-			idx.Blocks = append(idx.Blocks, BlockSpan{Kind: profile.Paragraph, StartByte: ln.start, EndByte: lines[j-1].end})
-			i = j
-		}
-	}
-	return idx
-}
-
-func sameListStart(line string, style profile.ListStyle) bool {
-	st, _, _, explicit, ok := matchListMarker(line)
-	return ok && st == style && !explicit
-}
-
-func slashBlockDocKind(kind string) doc.Kind {
-	switch kind {
-	case "code":
-		return profile.Code
-	case "math":
-		return profile.Math
-	case "figure":
-		return profile.Figure
-	case "table":
-		return profile.Table
-	case "quote":
-		return profile.Quote
-	case "comment", "scratch":
-		return profile.Comment
-	case "divider":
-		return profile.Divider
-	default:
-		return profile.OpaqueBlock
-	}
 }
 
 // --- Full .in v1 Snapshot + Provenance Parser ---------------------------

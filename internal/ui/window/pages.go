@@ -80,8 +80,8 @@ func (a *AppState) columnElement(session *sheetSession, col workspace.ColumnID) 
 // bitmask so .in and .md sheets edit side-by-side on one engine with zero
 // format forks.
 func capsForFormat(format syntax.FormatID) vocab.CapabilitySet {
-	if format == syntax.FormatMarkdown {
-		return vocab.CapsMarkdown
+	if caps := format.Capabilities(); caps != 0 {
+		return caps
 	}
 	return vocab.CapsIn
 }

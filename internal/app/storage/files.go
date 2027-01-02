@@ -35,20 +35,13 @@ const (
 
 // DetectFormat identifies the document format from a file path's extension.
 func DetectFormat(path string) (syntax.FormatID, bool) {
-	switch strings.ToLower(filepath.Ext(path)) {
-	case ".in":
-		return FormatIn, true
-	case ".md", ".markdown", ".mdown", ".mkd":
-		return FormatMarkdown, true
-	default:
-		return 0, false
-	}
+	return syntax.FormatForExt(filepath.Ext(path))
 }
 
 // FileExt returns the canonical file extension (including leading dot) for format.
 func FileExt(format syntax.FormatID) string {
-	if format == FormatMarkdown {
-		return ".md"
+	if ext := format.Ext(); ext != "" {
+		return ext
 	}
 	return ".in"
 }
@@ -174,27 +167,19 @@ func SaveFile(path string, format syntax.FormatID, snap *doc.Snapshot, echo *Ech
 }
 
 func parsePlainBytes(raw []byte, format syntax.FormatID, caps vocab.CapabilitySet) (*doc.Snapshot, error) {
-	switch format {
-	case FormatMarkdown:
-		if caps == 0 || caps == vocab.CapsMarkdown {
-			return syntax.ParseMD(raw)
-		}
-		return syntax.NewMDCodecWithSchema(profile.SchemaFor(caps), caps).Parse(raw)
-	default:
-		if caps == 0 || caps == vocab.CapsIn {
-			return syntax.ParseIn(raw)
-		}
-		return syntax.NewIncCodecWithSchema(profile.SchemaFor(caps), caps).Parse(raw)
+	codec := syntax.CodecWith(format, nil, caps)
+	if codec == nil {
+		codec = syntax.CodecWith(FormatIn, nil, caps)
 	}
+	return codec.Parse(raw)
 }
 
 func emitPlainBytes(snap *doc.Snapshot, format syntax.FormatID) ([]byte, error) {
-	switch format {
-	case FormatMarkdown:
-		return syntax.EmitMDBytes(snap)
-	default:
-		return syntax.EmitInBytes(snap)
+	codec := syntax.CodecFor(format)
+	if codec == nil {
+		codec = syntax.CodecFor(FormatIn)
 	}
+	return codec.EmitBytes(snap)
 }
 
 // compactProvenance reattaches fresh SourceFile + detached Provenance from
@@ -288,7 +273,7 @@ func ScanMetaOnly(path string) (*syntax.MetaHeader, bool, error) {
 		return nil, false, err
 	}
 	head := buf[:n]
-	if hdr, ok := syntax.ParseMetaOnly(head); ok {
+	if hdr, ok := syntax.CodecFor(FormatIn).ScanMeta(head); ok {
 		return hdr, true, nil
 	}
 	// If the file starts with "/meta" (or BOM + "/meta") and reached 512 bytes
@@ -304,7 +289,7 @@ func ScanMetaOnly(path string) (*syntax.MetaHeader, bool, error) {
 		if rerr != nil && !errors.Is(rerr, io.EOF) && !errors.Is(rerr, io.ErrUnexpectedEOF) {
 			return nil, false, rerr
 		}
-		if hdr, ok := syntax.ParseMetaOnly(more[:n+n2]); ok {
+		if hdr, ok := syntax.CodecFor(FormatIn).ScanMeta(more[:n+n2]); ok {
 			return hdr, true, nil
 		}
 	}
@@ -317,13 +302,11 @@ func verifyContent(format syntax.FormatID, _, next *doc.Snapshot, raw []byte) er
 	if next != nil {
 		schema = next.Schema()
 	}
-	var back *doc.Snapshot
-	var err error
-	if format == FormatMarkdown {
-		back, err = syntax.ParseMDWith(raw, schema)
-	} else {
-		back, err = syntax.ParseInWith(raw, schema)
+	codec := syntax.CodecFor(format)
+	if codec == nil {
+		codec = syntax.CodecFor(FormatIn)
 	}
+	back, err := codec.ParseWith(raw, schema)
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrCorrupt, err)
 	}

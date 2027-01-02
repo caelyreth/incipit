@@ -86,7 +86,7 @@ func TestScanLineFusedAndZeroedLUT(t *testing.T) {
 
 	// Disabled options MUST have zeroed LUT entries and return no spans for them.
 	onlyAsterisks := NewLineScanner(LineScanOptions{Asterisks: true})
-	lut := onlyAsterisks.LUT()
+	lut := &onlyAsterisks.lut
 	for _, b := range []byte{'#', '_', '~', '`', '$'} {
 		if lut[b] != 0 {
 			t.Fatalf("disabled trigger %q has non-zero LUT entry %d", b, lut[b])
@@ -102,8 +102,8 @@ func TestScanLineFusedAndZeroedLUT(t *testing.T) {
 
 	// Zero-option scanner is inactive and returns empty immediately.
 	empty := NewLineScanner(LineScanOptions{})
-	if empty.Active() {
-		t.Fatal("empty scanner reported Active() == true")
+	if empty.active {
+		t.Fatal("empty scanner reported active == true")
 	}
 }
 

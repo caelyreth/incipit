@@ -54,6 +54,30 @@ func (c *MDCodec) emit(w io.Writer, snap *doc.Snapshot) error {
 	return err
 }
 
+func (c *MDCodec) emitBytes(snap *doc.Snapshot) ([]byte, error) {
+	if snap == nil || snap.Root() == nil {
+		return nil, nil
+	}
+	if sf, ok := snap.UntouchedSource(); ok && sf.Format == uint8(FormatMarkdown) {
+		if len(sf.Bytes) == 0 {
+			return nil, nil
+		}
+		return bytes.Clone(sf.Bytes), nil
+	}
+	e := &mdEmitter{snap: snap, eol: "\n"}
+	if sf := snap.SourceFile(); sf != nil && sf.Format == uint8(FormatMarkdown) {
+		if sf.HasCRLF {
+			e.eol = "\r\n"
+		}
+		e.buf.Grow(len(sf.Bytes) + 64)
+	}
+	e.emitDocument(snap.Root(), false)
+	if e.buf.Len() == 0 {
+		return nil, nil
+	}
+	return []byte(e.buf.String()), nil
+}
+
 // InToMD exports a snapshot to standard CommonMark/GFM Markdown, stripping
 // writing-only /comment blocks and returning a LossReport.
 func InToMD(snap *doc.Snapshot, picture func(media string) string) ([]byte, LossReport, error) {
