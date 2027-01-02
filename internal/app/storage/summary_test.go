@@ -164,6 +164,9 @@ func TestASummaryOfSharesIsTheWalksAcrossVersions(t *testing.T) {
 		if got := kept.Summarize(root); !got.Equal(want) {
 			t.Fatalf("step %d: a kept summarizer reads %+v, the walk %+v", step, got, want)
 		}
+		if got, _, _ := extractPageFacts(root); !got.Equal(want) {
+			t.Fatalf("step %d: extractPageFacts reads %+v, the walk %+v", step, got, want)
+		}
 		i := rng.IntN(len(blocks))
 		switch rng.IntN(4) {
 		case 0:
@@ -176,5 +179,41 @@ func TestASummaryOfSharesIsTheWalksAcrossVersions(t *testing.T) {
 		if len(blocks) == 0 {
 			blocks = append(blocks, block())
 		}
+	}
+}
+
+func TestExtractPageFactsAndCollectTasksAndMedia(t *testing.T) {
+	t.Parallel()
+	anchoredAttrs := doc.MakeAttrs(
+		doc.Field{Num: profile.FieldTask, Value: doc.Int(int64(profile.TaskOpen))},
+		doc.Field{Num: profile.FieldAnchor, Value: doc.Text("t-1")},
+	)
+	childTask := doc.NewNode(profile.Item, taskAttrs(profile.TaskDone), doc.InlineSlot(doc.TextItem("  nested   done ", nil)))
+	parentTask := doc.NewNode(profile.Item, anchoredAttrs, doc.InlineSlot(doc.TextItem("  parent   open ", nil)), doc.BlockSlot(doc.NewNode(profile.List, doc.Attrs{}, doc.BlockSlot(childTask))))
+	list := doc.NewNode(profile.List, doc.Attrs{}, doc.BlockSlot(parentTask))
+	fig1 := profile.NewFigure(profile.Schema(), profile.Picture{Media: "hash-b", Width: 4, Height: 3}, "")
+	fig2 := profile.NewFigure(profile.Schema(), profile.Picture{Media: "hash-a", Width: 4, Height: 3}, "")
+	fig3 := profile.NewFigure(profile.Schema(), profile.Picture{Media: "hash-b", Width: 4, Height: 3}, "")
+	h := doc.NewNode(profile.Heading, profile.Schema().Canonical(profile.Heading, doc.Attrs{}), doc.InlineSlot(doc.TextItem("Harbor #sea", nil)))
+	root := page(h, list, fig1, fig2, fig3)
+
+	sum, tasks, refs := extractPageFacts(root)
+	if !sum.Equal(Summarize(root)) {
+		t.Fatalf("extractPageFacts summary %+v != Summarize %+v", sum, Summarize(root))
+	}
+	wantTasks := []CachedTask{
+		{Anchor: "#t-1", Text: "parent open", Done: false},
+		{Anchor: "0.1.0.0.1.0.0.0", Text: "nested done", Done: true},
+	}
+	if !slices.Equal(tasks, wantTasks) {
+		t.Fatalf("extractPageFacts tasks = %+v, want %+v", tasks, wantTasks)
+	}
+	wantRefs := []string{"hash-a", "hash-b", "hash-b"}
+	if !slices.Equal(refs, wantRefs) {
+		t.Fatalf("extractPageFacts mediaRefs = %v, want %v", refs, wantRefs)
+	}
+	gotTasks, gotRefs := collectTasksAndMedia(root)
+	if !slices.Equal(gotTasks, wantTasks) || !slices.Equal(gotRefs, wantRefs) {
+		t.Fatalf("collectTasksAndMedia = (%+v, %v), want (%+v, %v)", gotTasks, gotRefs, wantTasks, wantRefs)
 	}
 }

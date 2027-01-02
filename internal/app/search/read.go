@@ -4,7 +4,6 @@ import (
 	"github.com/caelyreth/incipit/internal/text/query"
 
 	"slices"
-	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -73,7 +72,7 @@ func (r *reader) node(n *doc.Node, quoted bool, path []int) {
 	if task := profile.TaskOf(n); n.Kind() == profile.Item && task != profile.NoTask {
 		r.kinds["task"] = true
 		text := strings.Join(strings.Fields(n.Slot(0).Content().Text()), " ")
-		r.tasks = append(r.tasks, Task{ID: taskAnchor(n, path), Text: text, Done: task == profile.TaskDone})
+		r.tasks = append(r.tasks, Task{ID: profile.TaskAnchor(n, path), Text: text, Done: task == profile.TaskDone})
 	}
 	quoted = quoted || n.Kind() == profile.Quote
 	for si, slot := range n.Slots() {
@@ -85,20 +84,6 @@ func (r *reader) node(n *doc.Node, quoted bool, path []int) {
 		}
 		r.inline(n, slot.Content(), quoted)
 	}
-}
-
-func taskAnchor(n *doc.Node, path []int) string {
-	if v, ok := n.Attrs().Get(profile.FieldAnchor); ok && v.Text() != "" {
-		return "#" + v.Text()
-	}
-	var b strings.Builder
-	for i, idx := range path {
-		if i > 0 {
-			b.WriteByte('.')
-		}
-		b.WriteString(strconv.Itoa(idx))
-	}
-	return b.String()
 }
 
 // inline reads one inline slot of n.

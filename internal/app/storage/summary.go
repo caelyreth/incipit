@@ -2,6 +2,7 @@ package storage
 
 import (
 	"cmp"
+	"encoding/json"
 	"slices"
 	"strings"
 
@@ -14,6 +15,46 @@ import (
 // excerptRunes is how long an excerpt runs.
 const excerptRunes = 120
 
+// Summary is what a page's record shows of it in the library: its title,
+// an excerpt, how many words it holds, the tags it writes and its tasks.
+type Summary struct {
+	Title, Excerpt string
+	Words          int
+	// Tags are the tags the page writes, most written first.
+	Tags []Tag
+	// Tasks are its task items, open and done.
+	Tasks library.Tasks
+	// Picture is the media of its first figure with a picture, "" for none.
+	Picture string
+}
+
+// Tag is a tag a page writes, as first written, and how often.
+type Tag struct {
+	Name  string `json:"name"`
+	Count int    `json:"count"`
+}
+
+// Equal reports whether two summaries say the same thing.
+func (s Summary) Equal(o Summary) bool {
+	return s.Title == o.Title && s.Excerpt == o.Excerpt && s.Words == o.Words && slices.Equal(s.Tags, o.Tags) && s.Tasks == o.Tasks && s.Picture == o.Picture
+}
+
+func encodeTags(tags []Tag) string {
+	if len(tags) == 0 {
+		return "[]"
+	}
+	b, _ := json.Marshal(tags)
+	return string(b)
+}
+
+func encodeStringList(items []string) string {
+	if len(items) == 0 {
+		return "[]"
+	}
+	b, _ := json.Marshal(items)
+	return string(b)
+}
+
 // Summarize reads a page's summary: its first heading's text as its
 // title, the first other text as its excerpt, its words, the tags its
 // text writes (profile.TagsIn), most written first, its tasks, and the
@@ -21,6 +62,128 @@ const excerptRunes = 120
 func Summarize(root *doc.Node) Summary {
 	var z Summarizer
 	return z.Summarize(root)
+}
+
+// extractPageFacts computes a page's Summary, structural-anchor tasks, and
+// sorted media hash references in a single AST traversal.
+func extractPageFacts(root *doc.Node) (Summary, []CachedTask, []string) {
+	if root == nil {
+		return Summary{}, nil, nil
+	}
+	var s Summary
+	var tasks []CachedTask
+	var mediaRefs []string
+	var tags tagCounts
+	var path []int
+	titled := false
+	schema := profile.Schema()
+
+	var walk func(n *doc.Node)
+	walk = func(n *doc.Node) {
+		taskIdx := -1
+		switch n.Kind() {
+		case profile.Item:
+			if state := profile.TaskOf(n); state != profile.NoTask {
+				if state == profile.TaskDone {
+					s.Tasks.Done++
+				} else {
+					s.Tasks.Open++
+				}
+				taskIdx = len(tasks)
+				tasks = append(tasks, CachedTask{
+					Anchor: profile.TaskAnchor(n, path),
+					Done:   state == profile.TaskDone,
+				})
+			}
+		case profile.Figure:
+			if m := profile.ShapeOf(n).Media; m != "" {
+				if s.Picture == "" {
+					s.Picture = m
+				}
+				mediaRefs = append(mediaRefs, m)
+			}
+		}
+		spec, hasSpec := schema.Kind(n.Kind())
+		for si, slot := range n.Slots() {
+			if !slot.IsInline() {
+				for ci, c := range slot.Children() {
+					path = append(path, si, ci)
+					walk(c)
+					path = path[:len(path)-2]
+				}
+				continue
+			}
+			if hasSpec && !spec.Slots[si].Literal && spec.Slots[si].Marks != nil {
+				for _, tag := range profile.TagsIn(slot.Content(), 0, slot.Len()) {
+					tags.add(tag.Name)
+				}
+			}
+			text := strings.Join(strings.Fields(slot.Content().Text()), " ")
+			if si == 0 && taskIdx >= 0 {
+				tasks[taskIdx].Text = text
+			}
+			s.Words += vocab.CountWords(text)
+			if text != "" && si == 0 {
+				if !titled && n.Kind() == profile.Heading {
+					s.Title, titled = text, true
+				} else if s.Excerpt == "" {
+					s.Excerpt = text
+				}
+			}
+		}
+	}
+	walk(root)
+	if r := []rune(s.Excerpt); len(r) > excerptRunes {
+		s.Excerpt = string(r[:excerptRunes])
+	}
+	s.Tags = tags.ranked()
+	slices.Sort(mediaRefs)
+	return s, tasks, mediaRefs
+}
+
+// collectTasksAndMedia collects a page's structural-anchor tasks and sorted
+// media hash references in a single AST traversal.
+func collectTasksAndMedia(root *doc.Node) ([]CachedTask, []string) {
+	if root == nil {
+		return nil, nil
+	}
+	var tasks []CachedTask
+	var refs []string
+	var path []int
+	var walk func(n *doc.Node)
+	walk = func(n *doc.Node) {
+		switch n.Kind() {
+		case profile.Item:
+			if state := profile.TaskOf(n); state != profile.NoTask {
+				text := ""
+				if n.NumSlots() > 0 && n.Slot(0).IsInline() {
+					text = strings.Join(strings.Fields(n.Slot(0).Content().Text()), " ")
+				}
+				tasks = append(tasks, CachedTask{
+					Anchor: profile.TaskAnchor(n, path),
+					Text:   text,
+					Done:   state == profile.TaskDone,
+				})
+			}
+		case profile.Figure:
+			if m := profile.ShapeOf(n).Media; m != "" {
+				refs = append(refs, m)
+			}
+		}
+		for si, sl := range n.Slots() {
+			if sl.IsInline() {
+				continue
+			}
+			for ci, c := range sl.Children() {
+				path = append(path, si, ci)
+				walk(c)
+				path = path[:len(path)-2]
+			}
+		}
+	}
+	walk(root)
+	slices.Sort(refs)
+	return tasks, refs
 }
 
 // Summarizer reads the summaries of one page as it changes. Each node's

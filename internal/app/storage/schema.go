@@ -12,7 +12,7 @@ import (
 // from the plain-file notebook truth.
 const (
 	cacheApplicationID = 0x494e4343
-	cacheSchemaVersion = 2
+	cacheSchemaVersion = 3
 )
 
 var errCacheRebuild = errors.New("storage: cache schema mismatch")
@@ -28,7 +28,6 @@ CREATE TABLE files (
 	created   INTEGER NOT NULL,
 	updated   INTEGER NOT NULL,
 	viewed    INTEGER,
-	meta_only INTEGER NOT NULL DEFAULT 0,
 	is_stub   INTEGER NOT NULL DEFAULT 0,
 	seed      INTEGER NOT NULL DEFAULT 0,
 	doc_id    TEXT    NOT NULL DEFAULT '',

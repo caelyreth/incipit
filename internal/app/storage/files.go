@@ -8,12 +8,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/caelyreth/incipit/internal/editor/doc"
-	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/editor/syntax"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 )
@@ -200,40 +197,9 @@ func savePreparedFile(path string, format syntax.FormatID, snap *doc.Snapshot, p
 		hash = sha256.Sum256(out)
 	}
 
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return nil, err
-	}
-	// Record before publication so an eager filesystem watcher cannot race
-	// ahead of the echo table; remove on failure and refresh after rename.
-	if echo != nil {
-		echo.Record(path, hash)
-	}
-	err := writePreparedFile(path, func(w io.Writer) error {
-		if len(out) == 0 {
-			return nil
-		}
-		_, werr := w.Write(out)
-		return werr
-	}, nil)
+	size, mtimeNS, fid, err := writeEchoFile(path, out, hash, echo)
 	if err != nil {
-		if echo != nil {
-			echo.Remove(path, hash)
-		}
 		return nil, err
-	}
-	if echo != nil {
-		echo.Record(path, hash)
-	}
-	var size int64 = int64(len(out))
-	var mtimeNS int64
-	var fid fileID
-	if info, serr := os.Stat(path); serr == nil {
-		size = info.Size()
-		mtimeNS = info.ModTime().UnixNano()
-		fid = fileIDFromInfo(path, info)
-	}
-	if !fid.valid() {
-		fid = fileIDForPath(path)
 	}
 	compacted := compactProvenanceWith(snap, out, hash, format, reparsed)
 	return &SavedFile{
@@ -246,6 +212,70 @@ func savePreparedFile(path string, format syntax.FormatID, snap *doc.Snapshot, p
 		Compacted: compacted,
 		fid:       fid,
 	}, nil
+}
+
+// writeEchoFile atomically publishes data to path, suppresses watcher echoes
+// before and after publication, and returns the published file's stat metadata.
+func writeEchoFile(path string, data []byte, hash [32]byte, echo *EchoTable) (size, mtimeNS int64, fid fileID, err error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return 0, 0, fileID{}, err
+	}
+	// Record before publication so an eager filesystem watcher cannot race
+	// ahead of the echo table; remove on failure and refresh after rename.
+	if echo != nil {
+		echo.Record(path, hash)
+	}
+	err = writePreparedFile(path, func(w io.Writer) error {
+		if len(data) == 0 {
+			return nil
+		}
+		_, werr := w.Write(data)
+		return werr
+	}, nil)
+	if err != nil {
+		if echo != nil {
+			echo.Remove(path, hash)
+		}
+		return 0, 0, fileID{}, err
+	}
+	if echo != nil {
+		echo.Record(path, hash)
+	}
+	size = int64(len(data))
+	if info, serr := os.Stat(path); serr == nil {
+		size = info.Size()
+		mtimeNS = info.ModTime().UnixNano()
+		fid = fileIDFromInfo(path, info)
+	}
+	if !fid.valid() {
+		fid = fileIDForPath(path)
+	}
+	return size, mtimeNS, fid, nil
+}
+
+// IgnoreWatchPath reports whether a notebook path (relative or absolute)
+// belongs to an internal directory (.nosync, .git, .incipit, Backups, Recovery,
+// Media, Search Index, search), a hidden dotfile, or an atomic staging temp
+// file (.tmp / .tmp. / .partial) that external-change watchers should ignore.
+func IgnoreWatchPath(rel string, isDir bool) bool {
+	cleaned := filepath.Clean(rel)
+	for _, seg := range strings.Split(filepath.ToSlash(cleaned), "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			continue
+		}
+		if isReservedTopEntry(seg) || seg == workspaceMetaDir || seg == ".git" {
+			return true
+		}
+	}
+	if isDir {
+		return false
+	}
+	base := filepath.Base(cleaned)
+	return base == ".DS_Store" ||
+		strings.HasPrefix(base, ".") ||
+		strings.Contains(base, ".tmp.") ||
+		strings.HasSuffix(base, ".tmp") ||
+		strings.HasSuffix(base, ".partial")
 }
 
 func parsePlainBytes(raw []byte, format syntax.FormatID, caps vocab.CapabilitySet) (*doc.Snapshot, error) {
@@ -264,14 +294,10 @@ func emitPlainBytes(snap *doc.Snapshot, format syntax.FormatID) ([]byte, error) 
 	return codec.EmitBytes(snap)
 }
 
-// compactProvenance reattaches fresh SourceFile + detached Provenance from
+// compactProvenanceWith reattaches fresh SourceFile + detached Provenance from
 // the just-written bytes onto snap's existing node IDs via WithProvenance,
 // releasing any older SourceFile buffers while preserving 100% of *doc.Node
 // pointers and keeping Store/Presenter caches warm.
-func compactProvenance(snap *doc.Snapshot, written []byte, hash [32]byte, format syntax.FormatID) *doc.Snapshot {
-	return compactProvenanceWith(snap, written, hash, format, nil)
-}
-
 func compactProvenanceWith(snap *doc.Snapshot, written []byte, hash [32]byte, format syntax.FormatID, reparsed *doc.Snapshot) *doc.Snapshot {
 	if sf, ok := snap.UntouchedSource(); ok && sf.Format == uint8(format) && sf.Hash == hash && bytes.Equal(sf.Bytes, written) {
 		return snap
@@ -353,35 +379,6 @@ func rebindSourceFile(p doc.Provenance, f *doc.SourceFile) doc.Provenance {
 	return p
 }
 
-func trimUTF8BOM(b []byte) []byte {
-	if len(b) >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF {
-		return b[3:]
-	}
-	return b
-}
-
-func hasMetaHeaderPrefix(format syntax.FormatID, trimmed []byte) bool {
-	switch format {
-	case FormatIn:
-		i := 0
-		for i < len(trimmed) && trimmed[i] == '/' {
-			i++
-		}
-		if i == 0 || !bytes.HasPrefix(trimmed[i:], []byte("meta")) {
-			return false
-		}
-		rest := trimmed[i+len("meta"):]
-		return len(rest) == 0 || rest[0] == '\n' || rest[0] == '\r' || rest[0] == ' ' || rest[0] == '\t'
-	case FormatMarkdown:
-		return bytes.HasPrefix(trimmed, []byte("---\n")) ||
-			bytes.HasPrefix(trimmed, []byte("---\r\n")) ||
-			bytes.HasPrefix(trimmed, []byte("+++\n")) ||
-			bytes.HasPrefix(trimmed, []byte("+++\r\n"))
-	default:
-		return false
-	}
-}
-
 // ScanMetaOnly reads at most the first ~512 bytes of a .in or .md file and
 // scans its byte-0 metadata header (.in /meta or .md YAML/TOML frontmatter)
 // without reading or parsing the body. If a metadata header starts at byte 0
@@ -406,16 +403,19 @@ func ScanMetaOnly(path string) (*syntax.MetaHeader, bool, error) {
 		return nil, false, err
 	}
 	head := buf[:n]
-	trimmed := trimUTF8BOM(head)
 	if hdr, ok := codec.ScanMeta(head); ok {
 		// FormatIn treats an unclosed /meta at EOF as closed; if the header
 		// reached the end of the 512 B prefix, expand to 4 KiB so long /meta
 		// headers are not truncated.
+		trimmed := head
+		if len(trimmed) >= 3 && trimmed[0] == 0xEF && trimmed[1] == 0xBB && trimmed[2] == 0xBF {
+			trimmed = trimmed[3:]
+		}
 		if n < len(buf) || format != FormatIn || hdr.EndByte+bytes.Count(trimmed, []byte{'\r'}) < len(trimmed)-1 {
 			return hdr, true, nil
 		}
 	}
-	if n == len(buf) && hasMetaHeaderPrefix(format, trimmed) {
+	if n == len(buf) && syntax.HasMetaHeaderPrefix(format, head) {
 		more := make([]byte, metaScanMaxBytes)
 		copy(more, head)
 		n2, rerr := io.ReadFull(f, more[n:])
@@ -471,73 +471,4 @@ type CachedTask struct {
 	Anchor string
 	Text   string
 	Done   bool
-}
-
-func collectTasks(root *doc.Node) []CachedTask {
-	var out []CachedTask
-	var path []int
-	var walk func(n *doc.Node)
-	walk = func(n *doc.Node) {
-		if n.Kind() == profile.Item {
-			if state := profile.TaskOf(n); state != profile.NoTask {
-				anchor := ""
-				if v, ok := n.Attrs().Get(profile.FieldAnchor); ok && v.Text() != "" {
-					anchor = "#" + v.Text()
-				} else {
-					var b strings.Builder
-					for i, idx := range path {
-						if i > 0 {
-							b.WriteByte('.')
-						}
-						b.WriteString(strconv.Itoa(idx))
-					}
-					anchor = b.String()
-				}
-				text := ""
-				if n.NumSlots() > 0 && n.Slot(0).IsInline() {
-					text = strings.Join(strings.Fields(n.Slot(0).Content().Text()), " ")
-				}
-				out = append(out, CachedTask{
-					Anchor: anchor,
-					Text:   text,
-					Done:   state == profile.TaskDone,
-				})
-			}
-		}
-		for si, sl := range n.Slots() {
-			if sl.IsInline() {
-				continue
-			}
-			for ci, c := range sl.Children() {
-				path = append(path, si, ci)
-				walk(c)
-				path = path[:len(path)-2]
-			}
-		}
-	}
-	walk(root)
-	return out
-}
-
-func collectMediaRefs(root *doc.Node) []string {
-	var refs []string
-	var walk func(n *doc.Node)
-	walk = func(n *doc.Node) {
-		if n.Kind() == profile.Figure {
-			if m := profile.ShapeOf(n).Media; m != "" {
-				refs = append(refs, m)
-			}
-		}
-		for _, sl := range n.Slots() {
-			if sl.IsInline() {
-				continue
-			}
-			for _, c := range sl.Children() {
-				walk(c)
-			}
-		}
-	}
-	walk(root)
-	slices.Sort(refs)
-	return refs
 }

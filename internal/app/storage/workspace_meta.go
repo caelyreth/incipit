@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -31,12 +30,9 @@ type WorkspaceMeta struct {
 	Trash        []TrashMeta
 }
 
-// SmartFolderMeta describes a query-backed smart folder.
-type SmartFolderMeta struct {
-	ID       int64
-	Parent   int64
-	Name     string
-	Query    string
+// displayMeta holds the shared sidebar presentation fields embedded by
+// SmartFolderMeta, FolderMeta, and TrashMeta.
+type displayMeta struct {
 	Icon     string
 	Color    uint8
 	Position int
@@ -44,15 +40,20 @@ type SmartFolderMeta struct {
 	Listed   bool
 }
 
+// SmartFolderMeta describes a query-backed smart folder.
+type SmartFolderMeta struct {
+	ID     int64
+	Parent int64
+	Name   string
+	Query  string
+	displayMeta
+}
+
 // FolderMeta describes presentation and ordering overrides for a real folder.
 type FolderMeta struct {
-	Path     string
-	ID       int64
-	Icon     string
-	Color    uint8
-	Position int
-	Pinned   bool
-	Listed   bool
+	Path string
+	ID   int64
+	displayMeta
 }
 
 // SheetMeta describes ordering, pin state, and stable key for a sheet file.
@@ -70,11 +71,7 @@ type TrashMeta struct {
 	ID           int64
 	IsFolder     bool
 	TrashedMS    int64
-	Icon         string
-	Color        uint8
-	Position     int
-	Pinned       bool
-	Listed       bool
+	displayMeta
 }
 
 // WorkspaceMetaPath returns <root>/.incipit/workspace.toml.
@@ -102,28 +99,8 @@ func SaveWorkspaceMeta(root string, meta *WorkspaceMeta, echo *EchoTable) error 
 		meta = &WorkspaceMeta{Version: workspaceMetaVer}
 	}
 	out := MarshalWorkspaceMeta(meta)
-	target := WorkspaceMetaPath(root)
-	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-		return err
-	}
-	hash := sha256.Sum256(out)
-	if echo != nil {
-		echo.Record(target, hash)
-	}
-	err := writePreparedFile(target, func(w io.Writer) error {
-		_, werr := w.Write(out)
-		return werr
-	}, nil)
-	if err != nil {
-		if echo != nil {
-			echo.Remove(target, hash)
-		}
-		return err
-	}
-	if echo != nil {
-		echo.Record(target, hash)
-	}
-	return nil
+	_, _, _, err := writeEchoFile(WorkspaceMetaPath(root), out, sha256.Sum256(out), echo)
+	return err
 }
 
 // MarshalWorkspaceMeta emits meta as deterministic, human-readable TOML.
@@ -150,54 +127,22 @@ func MarshalWorkspaceMeta(meta *WorkspaceMeta) []byte {
 		}
 		writeTOMLString(&b, "name", s.Name)
 		writeTOMLString(&b, "query", s.Query)
-		if s.Icon != "" {
-			writeTOMLString(&b, "icon", s.Icon)
-		}
-		if s.Color != 0 {
-			writeTOMLInt(&b, "color", int64(s.Color))
-		}
-		if s.Position != 0 {
-			writeTOMLInt(&b, "position", int64(s.Position))
-		}
-		if s.Pinned {
-			writeTOMLBool(&b, "pinned", true)
-		}
-		if s.Listed {
-			writeTOMLBool(&b, "listed", true)
-		}
+		writeDisplayTOML(&b, s.displayMeta)
 	}
 
 	folders := slices.Clone(meta.Folders)
-	slices.SortFunc(folders, func(a, b FolderMeta) int {
-		return cmp.Compare(a.Path, b.Path)
-	})
+	slices.SortFunc(folders, func(a, b FolderMeta) int { return cmp.Compare(a.Path, b.Path) })
 	for _, f := range folders {
 		b.WriteString("\n[[folders]]\n")
 		writeTOMLString(&b, "path", filepath.ToSlash(f.Path))
 		if f.ID != 0 {
 			writeTOMLInt(&b, "id", f.ID)
 		}
-		if f.Icon != "" {
-			writeTOMLString(&b, "icon", f.Icon)
-		}
-		if f.Color != 0 {
-			writeTOMLInt(&b, "color", int64(f.Color))
-		}
-		if f.Position != 0 {
-			writeTOMLInt(&b, "position", int64(f.Position))
-		}
-		if f.Pinned {
-			writeTOMLBool(&b, "pinned", true)
-		}
-		if f.Listed {
-			writeTOMLBool(&b, "listed", true)
-		}
+		writeDisplayTOML(&b, f.displayMeta)
 	}
 
 	sheets := slices.Clone(meta.Sheets)
-	slices.SortFunc(sheets, func(a, b SheetMeta) int {
-		return cmp.Compare(a.Path, b.Path)
-	})
+	slices.SortFunc(sheets, func(a, b SheetMeta) int { return cmp.Compare(a.Path, b.Path) })
 	for _, s := range sheets {
 		b.WriteString("\n[[sheets]]\n")
 		writeTOMLString(&b, "path", filepath.ToSlash(s.Path))
@@ -213,9 +158,7 @@ func MarshalWorkspaceMeta(meta *WorkspaceMeta) []byte {
 	}
 
 	trash := slices.Clone(meta.Trash)
-	slices.SortFunc(trash, func(a, b TrashMeta) int {
-		return cmp.Compare(a.TrashPath, b.TrashPath)
-	})
+	slices.SortFunc(trash, func(a, b TrashMeta) int { return cmp.Compare(a.TrashPath, b.TrashPath) })
 	for _, tr := range trash {
 		b.WriteString("\n[[trash]]\n")
 		writeTOMLString(&b, "trash_path", filepath.ToSlash(tr.TrashPath))
@@ -231,24 +174,28 @@ func MarshalWorkspaceMeta(meta *WorkspaceMeta) []byte {
 		if tr.TrashedMS != 0 {
 			writeTOMLInt(&b, "trashed_ms", tr.TrashedMS)
 		}
-		if tr.Icon != "" {
-			writeTOMLString(&b, "icon", tr.Icon)
-		}
-		if tr.Color != 0 {
-			writeTOMLInt(&b, "color", int64(tr.Color))
-		}
-		if tr.Position != 0 {
-			writeTOMLInt(&b, "position", int64(tr.Position))
-		}
-		if tr.Pinned {
-			writeTOMLBool(&b, "pinned", true)
-		}
-		if tr.Listed {
-			writeTOMLBool(&b, "listed", true)
-		}
+		writeDisplayTOML(&b, tr.displayMeta)
 	}
 
 	return b.Bytes()
+}
+
+func writeDisplayTOML(b *bytes.Buffer, d displayMeta) {
+	if d.Icon != "" {
+		writeTOMLString(b, "icon", d.Icon)
+	}
+	if d.Color != 0 {
+		writeTOMLInt(b, "color", int64(d.Color))
+	}
+	if d.Position != 0 {
+		writeTOMLInt(b, "position", int64(d.Position))
+	}
+	if d.Pinned {
+		writeTOMLBool(b, "pinned", true)
+	}
+	if d.Listed {
+		writeTOMLBool(b, "listed", true)
+	}
 }
 
 // UnmarshalWorkspaceMeta parses a workspace.toml document.
@@ -298,15 +245,27 @@ func UnmarshalWorkspaceMeta(data []byte) (*WorkspaceMeta, error) {
 	return meta, nil
 }
 
+func assignDisplayField(d *displayMeta, key, val string) error {
+	switch key {
+	case "icon":
+		return assignTOMLString(&d.Icon, val)
+	case "color":
+		return assignTOMLUint8(&d.Color, val)
+	case "position":
+		return assignTOMLInt(&d.Position, val)
+	case "pinned":
+		return assignTOMLBool(&d.Pinned, val)
+	case "listed":
+		return assignTOMLBool(&d.Listed, val)
+	}
+	return nil
+}
+
 func assignWorkspaceField(meta *WorkspaceMeta, section, key, val string) error {
 	switch section {
 	case "", "workspace":
 		if key == "version" {
-			n, err := parseTOMLInt(val)
-			if err != nil {
-				return err
-			}
-			meta.Version = int(n)
+			return assignTOMLInt(&meta.Version, val)
 		}
 	case "smart_folders":
 		if len(meta.SmartFolders) == 0 {
@@ -315,59 +274,15 @@ func assignWorkspaceField(meta *WorkspaceMeta, section, key, val string) error {
 		s := &meta.SmartFolders[len(meta.SmartFolders)-1]
 		switch key {
 		case "id":
-			n, err := parseTOMLInt(val)
-			if err != nil {
-				return err
-			}
-			s.ID = n
+			return assignTOMLInt64(&s.ID, val)
 		case "parent":
-			n, err := parseTOMLInt(val)
-			if err != nil {
-				return err
-			}
-			s.Parent = n
+			return assignTOMLInt64(&s.Parent, val)
 		case "name":
-			v, err := parseTOMLString(val)
-			if err != nil {
-				return err
-			}
-			s.Name = v
+			return assignTOMLString(&s.Name, val)
 		case "query":
-			v, err := parseTOMLString(val)
-			if err != nil {
-				return err
-			}
-			s.Query = v
-		case "icon":
-			v, err := parseTOMLString(val)
-			if err != nil {
-				return err
-			}
-			s.Icon = v
-		case "color":
-			n, err := parseTOMLInt(val)
-			if err != nil {
-				return err
-			}
-			s.Color = uint8(n)
-		case "position":
-			n, err := parseTOMLInt(val)
-			if err != nil {
-				return err
-			}
-			s.Position = int(n)
-		case "pinned":
-			b, err := parseTOMLBool(val)
-			if err != nil {
-				return err
-			}
-			s.Pinned = b
-		case "listed":
-			b, err := parseTOMLBool(val)
-			if err != nil {
-				return err
-			}
-			s.Listed = b
+			return assignTOMLString(&s.Query, val)
+		default:
+			return assignDisplayField(&s.displayMeta, key, val)
 		}
 	case "folders":
 		if len(meta.Folders) == 0 {
@@ -376,47 +291,11 @@ func assignWorkspaceField(meta *WorkspaceMeta, section, key, val string) error {
 		f := &meta.Folders[len(meta.Folders)-1]
 		switch key {
 		case "path":
-			v, err := parseTOMLString(val)
-			if err != nil {
-				return err
-			}
-			f.Path = filepath.ToSlash(v)
+			return assignTOMLPath(&f.Path, val)
 		case "id":
-			n, err := parseTOMLInt(val)
-			if err != nil {
-				return err
-			}
-			f.ID = n
-		case "icon":
-			v, err := parseTOMLString(val)
-			if err != nil {
-				return err
-			}
-			f.Icon = v
-		case "color":
-			n, err := parseTOMLInt(val)
-			if err != nil {
-				return err
-			}
-			f.Color = uint8(n)
-		case "position":
-			n, err := parseTOMLInt(val)
-			if err != nil {
-				return err
-			}
-			f.Position = int(n)
-		case "pinned":
-			b, err := parseTOMLBool(val)
-			if err != nil {
-				return err
-			}
-			f.Pinned = b
-		case "listed":
-			b, err := parseTOMLBool(val)
-			if err != nil {
-				return err
-			}
-			f.Listed = b
+			return assignTOMLInt64(&f.ID, val)
+		default:
+			return assignDisplayField(&f.displayMeta, key, val)
 		}
 	case "sheets":
 		if len(meta.Sheets) == 0 {
@@ -425,29 +304,13 @@ func assignWorkspaceField(meta *WorkspaceMeta, section, key, val string) error {
 		s := &meta.Sheets[len(meta.Sheets)-1]
 		switch key {
 		case "path":
-			v, err := parseTOMLString(val)
-			if err != nil {
-				return err
-			}
-			s.Path = filepath.ToSlash(v)
+			return assignTOMLPath(&s.Path, val)
 		case "id":
-			n, err := parseTOMLInt(val)
-			if err != nil {
-				return err
-			}
-			s.ID = n
+			return assignTOMLInt64(&s.ID, val)
 		case "position":
-			n, err := parseTOMLInt(val)
-			if err != nil {
-				return err
-			}
-			s.Position = int(n)
+			return assignTOMLInt(&s.Position, val)
 		case "pinned":
-			b, err := parseTOMLBool(val)
-			if err != nil {
-				return err
-			}
-			s.Pinned = b
+			return assignTOMLBool(&s.Pinned, val)
 		}
 	case "trash":
 		if len(meta.Trash) == 0 {
@@ -456,68 +319,68 @@ func assignWorkspaceField(meta *WorkspaceMeta, section, key, val string) error {
 		tr := &meta.Trash[len(meta.Trash)-1]
 		switch key {
 		case "trash_path":
-			v, err := parseTOMLString(val)
-			if err != nil {
-				return err
-			}
-			tr.TrashPath = filepath.ToSlash(v)
+			return assignTOMLPath(&tr.TrashPath, val)
 		case "original_path":
-			v, err := parseTOMLString(val)
-			if err != nil {
-				return err
-			}
-			tr.OriginalPath = filepath.ToSlash(v)
+			return assignTOMLPath(&tr.OriginalPath, val)
 		case "id":
-			n, err := parseTOMLInt(val)
-			if err != nil {
-				return err
-			}
-			tr.ID = n
+			return assignTOMLInt64(&tr.ID, val)
 		case "is_folder":
-			b, err := parseTOMLBool(val)
-			if err != nil {
-				return err
-			}
-			tr.IsFolder = b
+			return assignTOMLBool(&tr.IsFolder, val)
 		case "trashed_ms":
-			n, err := parseTOMLInt(val)
-			if err != nil {
-				return err
-			}
-			tr.TrashedMS = n
-		case "icon":
-			v, err := parseTOMLString(val)
-			if err != nil {
-				return err
-			}
-			tr.Icon = v
-		case "color":
-			n, err := parseTOMLInt(val)
-			if err != nil {
-				return err
-			}
-			tr.Color = uint8(n)
-		case "position":
-			n, err := parseTOMLInt(val)
-			if err != nil {
-				return err
-			}
-			tr.Position = int(n)
-		case "pinned":
-			b, err := parseTOMLBool(val)
-			if err != nil {
-				return err
-			}
-			tr.Pinned = b
-		case "listed":
-			b, err := parseTOMLBool(val)
-			if err != nil {
-				return err
-			}
-			tr.Listed = b
+			return assignTOMLInt64(&tr.TrashedMS, val)
+		default:
+			return assignDisplayField(&tr.displayMeta, key, val)
 		}
 	}
 	return nil
+}
+
+func assignTOMLString(dst *string, val string) error {
+	v, err := parseTOMLString(val)
+	if err == nil {
+		*dst = v
+	}
+	return err
+}
+
+func assignTOMLPath(dst *string, val string) error {
+	v, err := parseTOMLString(val)
+	if err == nil {
+		*dst = filepath.ToSlash(v)
+	}
+	return err
+}
+
+func assignTOMLInt64(dst *int64, val string) error {
+	n, err := parseTOMLInt(val)
+	if err == nil {
+		*dst = n
+	}
+	return err
+}
+
+func assignTOMLInt(dst *int, val string) error {
+	n, err := parseTOMLInt(val)
+	if err == nil {
+		*dst = int(n)
+	}
+	return err
+}
+
+func assignTOMLUint8(dst *uint8, val string) error {
+	n, err := parseTOMLInt(val)
+	if err == nil {
+		*dst = uint8(n)
+	}
+	return err
+}
+
+func assignTOMLBool(dst *bool, val string) error {
+	b, err := parseTOMLBool(val)
+	if err == nil {
+		*dst = b
+	}
+	return err
 }
 
 func writeTOMLString(b *bytes.Buffer, key, val string) {
@@ -545,8 +408,7 @@ func writeTOMLBool(b *bytes.Buffer, key string, val bool) {
 }
 
 func stripTOMLComment(line string) string {
-	inQuotes := false
-	escaped := false
+	inQuotes, escaped := false, false
 	for i := 0; i < len(line); i++ {
 		c := line[i]
 		if escaped {

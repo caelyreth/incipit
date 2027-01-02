@@ -72,6 +72,16 @@ func (s *Store) sweepMedia(ctx context.Context, now time.Time) error {
 }
 
 func (s *Store) dropUnusedMedia(ctx context.Context, now time.Time) error {
+	hasExpired := false
+	for _, media := range s.media {
+		if now.Sub(media.Added) >= mediaGrace {
+			hasExpired = true
+			break
+		}
+	}
+	if !hasExpired {
+		return nil
+	}
 	uses, err := s.mediaUses(ctx)
 	if err != nil {
 		return err
@@ -153,7 +163,8 @@ func keepUsedInArchive(path string, unused map[string]bool) error {
 		if err != nil {
 			return fmt.Errorf("storage: backup %s: %w", filepath.Base(path), err)
 		}
-		for _, hash := range collectMediaRefs(snap.Root()) {
+		_, refs := collectTasksAndMedia(snap.Root())
+		for _, hash := range refs {
 			delete(unused, hash)
 		}
 		if len(unused) == 0 {

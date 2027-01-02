@@ -243,19 +243,19 @@ func TestWorkspaceMetaTOMLRoundTrip(t *testing.T) {
 	want := &WorkspaceMeta{
 		Version: 1,
 		SmartFolders: []SmartFolderMeta{
-			{ID: 10, Name: "Open \"Tasks\" #1", Query: "tag:#work status:open", Icon: "check", Color: 3, Position: 0, Pinned: true, Listed: true},
-			{ID: 11, Parent: 10, Name: "Nested", Query: "has:task", Position: 1},
+			{ID: 10, Name: "Open \"Tasks\" #1", Query: "tag:#work status:open", displayMeta: displayMeta{Icon: "check", Color: 3, Position: 0, Pinned: true, Listed: true}},
+			{ID: 11, Parent: 10, Name: "Nested", Query: "has:task", displayMeta: displayMeta{Position: 1}},
 		},
 		Folders: []FolderMeta{
-			{Path: "Essays", ID: 2, Icon: "book", Color: 5, Position: 0, Pinned: true, Listed: false},
-			{Path: "Essays/Drafts", ID: 3, Position: 1, Listed: true},
+			{Path: "Essays", ID: 2, displayMeta: displayMeta{Icon: "book", Color: 5, Position: 0, Pinned: true, Listed: false}},
+			{Path: "Essays/Drafts", ID: 3, displayMeta: displayMeta{Position: 1, Listed: true}},
 		},
 		Sheets: []SheetMeta{
 			{Path: "Essays/Drafts/note.md", ID: 42, Position: 0, Pinned: true},
 			{Path: "Essays/tides.in", ID: 41, Position: 1},
 		},
 		Trash: []TrashMeta{
-			{TrashPath: ".trash/old.in", OriginalPath: "Essays/old.in", ID: 99, TrashedMS: 1700000000000, Position: 2},
+			{TrashPath: ".trash/old.in", OriginalPath: "Essays/old.in", ID: 99, TrashedMS: 1700000000000, displayMeta: displayMeta{Position: 2}},
 		},
 	}
 
@@ -597,5 +597,123 @@ func TestAutosaveSingleEmitCompactionAndUntouchedSkip(t *testing.T) {
 		if got := reloaded.Root().Slot(0).Child(1).Text(); got != tc.edit {
 			t.Fatalf("%s: reloaded text = %q, want %q", tc.name, got, tc.edit)
 		}
+	}
+}
+
+func TestIgnoreWatchPath(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		path  string
+		isDir bool
+		want  bool
+	}{
+		{"/nb/.nosync/cache.sqlite-wal", false, true},
+		{"/nb/.nosync", true, true},
+		{"/nb/.git/objects/ab/cd", false, true},
+		{"/nb/.incipit/workspace.toml", false, true},
+		{"/nb/Backups/2027.tar.gz", false, true},
+		{"/nb/Recovery/2027/workspace.toml", false, true},
+		{"/nb/Media/aa/hash.png", false, true},
+		{"/nb/Search Index/segment", false, true},
+		{"/nb/search/store", false, true},
+		{"/nb/.DS_Store", false, true},
+		{"/nb/.hidden.in", false, true},
+		{"/nb/note.in.tmp.1234", false, true},
+		{"/nb/note.in.tmp", false, true},
+		{"/nb/note.in.partial", false, true},
+		{"/nb/.trash/old.in", false, false},
+		{"/nb/.trash", true, false},
+		{"/nb/note.in", false, false},
+		{"/nb/notes/draft.md", false, false},
+		{"/nb/notes", true, false},
+		{"/Users/dev/.gemini/tmp/nb/note.in", false, false},
+	}
+	for _, tc := range cases {
+		if got := IgnoreWatchPath(tc.path, tc.isDir); got != tc.want {
+			t.Errorf("IgnoreWatchPath(%q, %v) = %v, want %v", tc.path, tc.isDir, got, tc.want)
+		}
+	}
+}
+
+func TestOpenSkipsSyncWhenNoExpiredMediaAndSyncExternalPopulatesSnapshot(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "alpha.in"), []byte("= Alpha\n\nBody.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	// No expired media => Open must not have triggered an extra syncIndex.
+	var cachedCount int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM files`).Scan(&cachedCount); err != nil {
+		t.Fatal(err)
+	}
+	if cachedCount != 0 {
+		t.Fatalf("Open synced %d files eagerly with no expired media, want 0", cachedCount)
+	}
+
+	nb, err := s.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(nb.Pages) != 1 {
+		t.Fatalf("Load pages = %d, want 1", len(nb.Pages))
+	}
+
+	// Add an external full file + a meta-only stub, and verify Snapshot population.
+	if err := os.WriteFile(filepath.Join(root, "beta.md"), []byte("# Beta\n\nHello external.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "stub.in"), []byte("/meta\n/title = StubOnly\n/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ext, err := s.SyncExternal(nb.NextKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ext.Added) != 2 {
+		t.Fatalf("SyncExternal Added = %d, want 2", len(ext.Added))
+	}
+	for _, ch := range ext.Added {
+		switch ch.RelPath {
+		case "beta.md":
+			if ch.Snapshot == nil {
+				t.Fatal("SyncExternal did not populate Snapshot for non-stub beta.md")
+			}
+		case "stub.in":
+			if ch.Snapshot != nil {
+				t.Fatal("SyncExternal populated Snapshot for meta-only stub.in")
+			}
+		default:
+			t.Fatalf("unexpected added path %q", ch.RelPath)
+		}
+	}
+
+	// Pure rename (unchanged bytes) => Modified with nil Snapshot (moveOnly).
+	if err := os.Rename(filepath.Join(root, "beta.md"), filepath.Join(root, "beta-renamed.md")); err != nil {
+		t.Fatal(err)
+	}
+	ext2, err := s.SyncExternal(ext.NextKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ext2.Modified) != 1 || ext2.Modified[0].RelPath != "beta-renamed.md" || ext2.Modified[0].Snapshot != nil {
+		t.Fatalf("rename SyncExternal = %+v, want 1 moveOnly Modified with nil Snapshot", ext2.Modified)
+	}
+
+	// External content edit => Modified with non-nil Snapshot.
+	if err := os.WriteFile(filepath.Join(root, "beta-renamed.md"), []byte("# Beta\n\nUpdated body.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ext3, err := s.SyncExternal(ext2.NextKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ext3.Modified) != 1 || ext3.Modified[0].Snapshot == nil {
+		t.Fatalf("edit SyncExternal = %+v, want 1 Modified with non-nil Snapshot", ext3.Modified)
 	}
 }
