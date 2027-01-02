@@ -11,27 +11,19 @@ import (
 	"github.com/caelyreth/incipit/internal/editor/profile"
 )
 
-// emit writes snap as .in v1 bytes to w.
-// Untouched nodes carrying valid doc.Provenance.Raw emit their exact original
-// bytes verbatim (0-byte diff); dirty or synthesized nodes emit canonical .in v1.
 func (c *IncCodec) emit(w io.Writer, snap *doc.Snapshot) error {
 	if snap == nil || snap.Root() == nil {
 		return nil
 	}
-	e := &inEmitter{
-		codec: c,
-		snap:  snap,
-	}
+	e := &inEmitter{codec: c, snap: snap}
 	if sf := snap.SourceFile(); sf != nil && sf.HasBOM {
 		e.buf.WriteString("\xEF\xBB\xBF")
 	}
-
 	root := snap.Root()
 	children := root.Slot(0).Children()
 	if len(children) == 0 {
 		return nil
 	}
-
 	allUntouched := true
 	for i, child := range children {
 		forceOrdStart := i > 0 && isOrderedList(child) && isOrderedList(children[i-1])
@@ -42,14 +34,10 @@ func (c *IncCodec) emit(w io.Writer, snap *doc.Snapshot) error {
 			} else {
 				e.buf.WriteString("\n\n")
 			}
-		} else if hasProv && prov.LeadTrivia != nil && prov.LeadTrivia.Valid() {
-			// Preserve leading trivia only if block 0 was originally at file start
-			// (no inter-block blank lines leaked when original block 0 was deleted).
-			if prov.LeadTrivia.Start == 0 || (snap.SourceFile() != nil && snap.SourceFile().HasBOM && prov.LeadTrivia.Start == 3) {
-				e.buf.Write(prov.LeadTrivia.Bytes())
-			}
+		} else if hasProv && prov.LeadTrivia != nil && prov.LeadTrivia.Valid() &&
+			(prov.LeadTrivia.Start == 0 || (snap.SourceFile() != nil && snap.SourceFile().HasBOM && prov.LeadTrivia.Start == 3)) {
+			e.buf.Write(prov.LeadTrivia.Bytes())
 		}
-
 		if e.canUseRaw(child, prov, hasProv, "", forceOrdStart) {
 			e.buf.Write(prov.Raw.Bytes())
 		} else {
@@ -57,13 +45,11 @@ func (c *IncCodec) emit(w io.Writer, snap *doc.Snapshot) error {
 			e.emitBlock(child, "", forceOrdStart)
 		}
 	}
-
 	if rProv, ok := snap.Provenance(root.ID()); ok && rProv.TrailTrivia != nil && rProv.TrailTrivia.Valid() && allUntouched {
 		e.buf.Write(rProv.TrailTrivia.Bytes())
 	} else if e.buf.Len() > 0 && e.buf.String()[e.buf.Len()-1] != '\n' {
 		e.buf.WriteByte('\n')
 	}
-
 	if e.buf.Len() == 0 {
 		return nil
 	}
@@ -77,24 +63,29 @@ type inEmitter struct {
 	buf   strings.Builder
 }
 
-func (e *inEmitter) canUseRaw(n *doc.Node, prov doc.Provenance, hasProv bool, indent string, forceOrdStart bool) bool {
-	if !hasProv || prov.Raw == nil || !prov.Raw.Valid() {
-		return false
+func firstLineOf(s string) string {
+	if nl := strings.IndexByte(s, '\n'); nl >= 0 {
+		return s[:nl]
 	}
-	if prov.OrigPrefix != indent {
+	return s
+}
+
+func writeKV(b *strings.Builder, indent, key, val string) {
+	b.WriteString(indent)
+	b.WriteByte('/')
+	b.WriteString(key)
+	b.WriteString(" = ")
+	b.WriteString(val)
+	b.WriteByte('\n')
+}
+
+func (e *inEmitter) canUseRaw(n *doc.Node, prov doc.Provenance, hasProv bool, indent string, forceOrdStart bool) bool {
+	if !hasProv || prov.Raw == nil || !prov.Raw.Valid() || prov.OrigPrefix != indent {
 		return false
 	}
 	if forceOrdStart && isOrderedList(n) {
-		// Ensure raw starts with an explicit +<digits> marker so adjacent ordered lists don't merge.
-		raw := string(prov.Raw.Bytes())
-		line0 := raw
-		if nl := strings.IndexByte(line0, '\n'); nl >= 0 {
-			line0 = line0[:nl]
-		}
-		_, _, _, explicit, ok := matchListMarker(stripIndent(line0, len(indent)))
-		if !ok || !explicit {
-			return false
-		}
+		_, _, _, explicit, ok := matchListMarker(stripIndent(firstLineOf(string(prov.Raw.Bytes())), len(indent)))
+		return ok && explicit
 	}
 	return true
 }
@@ -103,10 +94,7 @@ func isOrderedList(n *doc.Node) bool {
 	if n == nil || n.Kind() != profile.List {
 		return false
 	}
-	if v, ok := n.Attrs().Get(profile.FieldListStyle); ok {
-		return profile.ListStyle(v.Int()) == profile.Ordered
-	}
-	return false
+	return profile.ListStyle(attrInt(n, profile.FieldListStyle, int(profile.Bullet))) == profile.Ordered
 }
 
 func literalFenceWidth(body string) int {
@@ -114,8 +102,7 @@ func literalFenceWidth(body string) int {
 	if body == "" {
 		return n
 	}
-	start := 0
-	for i := 0; i <= len(body); i++ {
+	for start, i := 0, 0; i <= len(body); i++ {
 		if i == len(body) || body[i] == '\n' {
 			if k := bareSlashLen(body[start:i]); k >= n {
 				n = k + 1
@@ -132,7 +119,6 @@ func (e *inEmitter) blockFenceWidth(n *doc.Node) int {
 		if attrText(n, profile.FieldAnchor) != "" {
 			return 1
 		}
-		return 0
 	case profile.Code, profile.Math, profile.OpaqueBlock:
 		return literalFenceWidth(n.Slot(0).Content().Text())
 	case profile.Figure, profile.Table:
@@ -143,9 +129,7 @@ func (e *inEmitter) blockFenceWidth(n *doc.Node) int {
 		}
 		maxChild := 0
 		for _, c := range n.Slot(0).Children() {
-			if w := e.maxSlashWidthInSubtree(c); w > maxChild {
-				maxChild = w
-			}
+			maxChild = max(maxChild, e.maxSlashWidthInSubtree(c))
 		}
 		return maxChild + 1
 	default:
@@ -154,19 +138,16 @@ func (e *inEmitter) blockFenceWidth(n *doc.Node) int {
 				return literalFenceWidth(body)
 			}
 		}
-		return 0
 	}
+	return 0
 }
 
 func (e *inEmitter) maxSlashWidthInSubtree(n *doc.Node) int {
 	w := e.blockFenceWidth(n)
 	for _, sl := range n.Slots() {
-		if sl.IsInline() {
-			continue
-		}
-		for _, c := range sl.Children() {
-			if cw := e.maxSlashWidthInSubtree(c); cw > w {
-				w = cw
+		if !sl.IsInline() {
+			for _, c := range sl.Children() {
+				w = max(w, e.maxSlashWidthInSubtree(c))
 			}
 		}
 	}
@@ -181,19 +162,10 @@ func isCompactQuoteNode(n *doc.Node) bool {
 	if len(kids) != 1 {
 		return false
 	}
-	if kids[0].Kind() == profile.Paragraph {
-		return true
-	}
-	if kids[0].Kind() == profile.Quote {
-		return isCompactQuoteNode(kids[0])
-	}
-	return false
+	return kids[0].Kind() == profile.Paragraph || (kids[0].Kind() == profile.Quote && isCompactQuoteNode(kids[0]))
 }
 
 func (e *inEmitter) findCustomBlockRule(n *doc.Node) *SlashBlockRule {
-	if len(e.codec.blocks) == 0 {
-		return nil
-	}
 	for _, r := range e.codec.blocks {
 		if r.Emit != nil {
 			if _, _, _, ok := r.Emit(n); ok {
@@ -208,10 +180,8 @@ func (e *inEmitter) emitBlock(n *doc.Node, indent string, forceOrdStart bool) {
 	switch n.Kind() {
 	case profile.Meta:
 		e.emitMetaNode(n)
-
 	case profile.Heading:
-		level := min(max(attrInt(n, profile.FieldLevel, 1), 1), 6)
-		anchor := attrText(n, profile.FieldAnchor)
+		level, anchor := min(max(attrInt(n, profile.FieldLevel, 1), 1), 6), attrText(n, profile.FieldAnchor)
 		e.buf.WriteString(indent)
 		for range level {
 			e.buf.WriteByte('=')
@@ -223,7 +193,6 @@ func (e *inEmitter) emitBlock(n *doc.Node, indent string, forceOrdStart bool) {
 		}
 		e.buf.WriteString(text)
 		writeAnchorSuffix(&e.buf, text, anchor)
-
 	case profile.Paragraph:
 		anchor := attrText(n, profile.FieldAnchor)
 		lines := splitDocItemsByNewline(docItemsOf(n.Slot(0).Content()))
@@ -236,30 +205,23 @@ func (e *inEmitter) emitBlock(n *doc.Node, indent string, forceOrdStart bool) {
 			}
 			e.buf.WriteString(indent)
 			isLast := i == len(lines)-1
-			raw := e.emitInlineLine(ln, false, false, isLast && anchor == "")
-			raw = escapeBOLIfNeeded(raw, false, isLast && anchor == "")
+			raw := escapeBOLIfNeeded(e.emitInlineLine(ln, false, false, isLast && anchor == ""), false, isLast && anchor == "")
 			e.buf.WriteString(raw)
 			if isLast {
 				writeAnchorSuffix(&e.buf, raw, anchor)
 			}
 		}
-
 	case profile.Divider:
-		anchor := attrText(n, profile.FieldAnchor)
-		if anchor != "" {
+		if anchor := attrText(n, profile.FieldAnchor); anchor != "" {
 			e.buf.WriteString(indent)
 			e.buf.WriteString("/divider\n")
-			e.buf.WriteString(indent)
-			e.buf.WriteString("/id = ")
-			e.buf.WriteString(anchor)
-			e.buf.WriteByte('\n')
+			writeKV(&e.buf, indent, "id", anchor)
 			e.buf.WriteString(indent)
 			e.buf.WriteByte('/')
 			return
 		}
 		e.buf.WriteString(indent)
 		e.buf.WriteString("---")
-
 	case profile.Quote:
 		if isCompactQuoteNode(n) {
 			sub := &inEmitter{codec: e.codec, snap: e.snap}
@@ -275,53 +237,39 @@ func (e *inEmitter) emitBlock(n *doc.Node, indent string, forceOrdStart bool) {
 			return
 		}
 		e.emitContainerSlashBlock("quote", n, indent)
-
 	case profile.Comment:
 		flavor := attrText(n, profile.FieldFlavor)
 		if flavor != "scratch" {
 			flavor = "comment"
 		}
 		e.emitContainerSlashBlock(flavor, n, indent)
-
 	case profile.List:
 		style := profile.ListStyle(attrInt(n, profile.FieldListStyle, int(profile.Bullet)))
 		start := attrInt(n, profile.FieldListStart, 1)
-		items := n.Slot(0).Children()
-		for i, item := range items {
+		for i, item := range n.Slot(0).Children() {
 			if i > 0 {
 				e.buf.WriteByte('\n')
 			}
 			prov, hasProv := e.snap.Provenance(item.ID())
 			if e.canUseItemRaw(item, prov, hasProv, indent, style, start, i == 0, forceOrdStart) {
 				e.buf.Write(prov.Raw.Bytes())
-				continue
+			} else {
+				e.emitListItem(style, start, i == 0, forceOrdStart, item, indent)
 			}
-			e.emitListItem(style, start, i == 0, forceOrdStart, item, indent)
 		}
-
 	case profile.Code:
-		info := attrText(n, profile.FieldInfo)
-		anchor := attrText(n, profile.FieldAnchor)
-		body := n.Slot(0).Content().Text()
-		emitLiteralSlashBlock(&e.buf, "code", info, anchor, body, indent, true)
-
+		emitLiteralSlashBlock(&e.buf, "code", attrText(n, profile.FieldInfo), attrText(n, profile.FieldAnchor), n.Slot(0).Content().Text(), indent, true)
 	case profile.Math:
 		dialect := ""
 		if profile.MathDialect(attrInt(n, profile.FieldDialect, int(profile.DialectTeX))) == profile.DialectTypst {
 			dialect = "typst"
 		}
-		anchor := attrText(n, profile.FieldAnchor)
-		body := n.Slot(0).Content().Text()
-		emitLiteralSlashBlock(&e.buf, "math", dialect, anchor, body, indent, true)
-
+		emitLiteralSlashBlock(&e.buf, "math", dialect, attrText(n, profile.FieldAnchor), n.Slot(0).Content().Text(), indent, true)
 	case profile.OpaqueBlock:
-		flavor := attrText(n, profile.FieldFlavor)
-		info := attrText(n, profile.FieldInfo)
-		anchor := attrText(n, profile.FieldAnchor)
-		body := n.Slot(0).Content().Text()
+		flavor, info, body := attrText(n, profile.FieldFlavor), attrText(n, profile.FieldInfo), n.Slot(0).Content().Text()
 		switch flavor {
 		case "raw":
-			emitLiteralSlashBlock(&e.buf, "raw", info, anchor, body, indent, true)
+			emitLiteralSlashBlock(&e.buf, "raw", info, attrText(n, profile.FieldAnchor), body, indent, true)
 		case "ref":
 			emitLiteralSlashBlock(&e.buf, "ref", "", "", body, indent, false)
 		default:
@@ -330,18 +278,14 @@ func (e *inEmitter) emitBlock(n *doc.Node, indent string, forceOrdStart bool) {
 			}
 			emitLiteralSlashBlock(&e.buf, flavor, info, "", body, indent, false)
 		}
-
 	case profile.Figure:
 		e.emitFigureNode(n, indent)
-
 	case profile.Table:
 		e.emitTableNode(n, indent)
-
 	default:
 		if rule := e.findCustomBlockRule(n); rule != nil {
 			if args, headers, body, ok := rule.Emit(n); ok {
-				fw := literalFenceWidth(body)
-				fence := strings.Repeat("/", fw)
+				fence := strings.Repeat("/", literalFenceWidth(body))
 				e.buf.WriteString(indent)
 				e.buf.WriteString(fence)
 				e.buf.WriteString(rule.Kind)
@@ -351,28 +295,13 @@ func (e *inEmitter) emitBlock(n *doc.Node, indent string, forceOrdStart bool) {
 				}
 				e.buf.WriteByte('\n')
 				for _, kv := range headers {
-					e.buf.WriteString(indent)
-					e.buf.WriteByte('/')
-					e.buf.WriteString(kv.Key)
-					e.buf.WriteString(" = ")
-					e.buf.WriteString(kv.Value)
-					e.buf.WriteByte('\n')
+					writeKV(&e.buf, indent, kv.Key, kv.Value)
 				}
 				if body != "" {
-					firstLine := body
-					if nl := strings.IndexByte(firstLine, '\n'); nl >= 0 {
-						firstLine = firstLine[:nl]
-					}
-					if _, _, isKV := matchHeaderKV(firstLine); isKV {
+					if _, _, isKV := matchHeaderKV(firstLineOf(body)); isKV {
 						e.buf.WriteByte('\n')
 					}
-					for _, ln := range strings.Split(body, "\n") {
-						if ln != "" {
-							e.buf.WriteString(indent)
-							e.buf.WriteString(ln)
-						}
-						e.buf.WriteByte('\n')
-					}
+					writeIndentedBody(&e.buf, body, indent)
 				}
 				e.buf.WriteString(indent)
 				e.buf.WriteString(fence)
@@ -385,52 +314,38 @@ func (e *inEmitter) canUseItemRaw(item *doc.Node, prov doc.Provenance, hasProv b
 	if !hasProv || prov.Raw == nil || !prov.Raw.Valid() || prov.OrigPrefix != indent {
 		return false
 	}
-	raw := string(prov.Raw.Bytes())
-	line0 := raw
-	if nl := strings.IndexByte(line0, '\n'); nl >= 0 {
-		line0 = line0[:nl]
-	}
-	st, gotStart, gotTask, explicit, ok := matchListMarker(stripIndent(line0, len(indent)))
-	if !ok || st != style {
-		return false
-	}
-	wantTask := profile.Task(attrInt(item, profile.FieldTask, int(profile.NoTask)))
-	if gotTask != wantTask {
+	st, gotStart, gotTask, explicit, ok := matchListMarker(stripIndent(firstLineOf(string(prov.Raw.Bytes())), len(indent)))
+	if !ok || st != style || gotTask != profile.Task(attrInt(item, profile.FieldTask, int(profile.NoTask))) {
 		return false
 	}
 	if first && style == profile.Ordered {
-		if forceOrdStart && !explicit {
-			return false
-		}
-		if start != 1 && (!explicit || gotStart != start) {
-			return false
-		}
-		if start == 1 && explicit && gotStart != 1 {
+		if (forceOrdStart && !explicit) || (start != 1 && (!explicit || gotStart != start)) || (start == 1 && explicit && gotStart != 1) {
 			return false
 		}
 	}
 	return true
 }
 
+func metaKVOf(rec doc.Attrs) (k, v string) {
+	if fk, ok := rec.Get(profile.FieldMetaKey); ok {
+		k = fk.Text()
+	}
+	if fv, ok := rec.Get(profile.FieldMetaValue); ok {
+		v = fv.Text()
+	}
+	return k, v
+}
+
 func (e *inEmitter) emitMetaNode(n *doc.Node) {
-	v, ok := n.Attrs().Get(profile.FieldMetaEntries)
 	var records []doc.Attrs
-	if ok && v.Kind() == doc.ValueList {
+	if v, ok := n.Attrs().Get(profile.FieldMetaEntries); ok && v.Kind() == doc.ValueList {
 		records = v.Records()
 	}
 	fw := 1
 	for _, rec := range records {
-		kvKey := ""
-		kvVal := ""
-		if fk, ok := rec.Get(profile.FieldMetaKey); ok {
-			kvKey = fk.Text()
-		}
-		if fv, ok := rec.Get(profile.FieldMetaValue); ok {
-			kvVal = fv.Text()
-		}
-		if kvKey == "" {
-			if k := bareSlashLen(kvVal); k >= fw {
-				fw = k + 1
+		if k, v := metaKVOf(rec); k == "" {
+			if sl := bareSlashLen(v); sl >= fw {
+				fw = sl + 1
 			}
 		}
 	}
@@ -438,55 +353,33 @@ func (e *inEmitter) emitMetaNode(n *doc.Node) {
 	e.buf.WriteString(fence)
 	e.buf.WriteString("meta\n")
 	for _, rec := range records {
-		kvKey := ""
-		kvVal := ""
-		if fk, ok := rec.Get(profile.FieldMetaKey); ok {
-			kvKey = fk.Text()
-		}
-		if fv, ok := rec.Get(profile.FieldMetaValue); ok {
-			kvVal = fv.Text()
-		}
-		if kvKey == "" {
-			e.buf.WriteString(kvVal)
+		if k, v := metaKVOf(rec); k == "" {
+			e.buf.WriteString(v)
 			e.buf.WriteByte('\n')
-			continue
+		} else {
+			writeKV(&e.buf, "", k, v)
 		}
-		e.buf.WriteByte('/')
-		e.buf.WriteString(kvKey)
-		e.buf.WriteString(" = ")
-		e.buf.WriteString(kvVal)
-		e.buf.WriteByte('\n')
 	}
 	e.buf.WriteString(fence)
 }
 
 func (e *inEmitter) emitListItem(style profile.ListStyle, start int, first, forceOrdStart bool, item *doc.Node, indent string) {
-	task := profile.Task(attrInt(item, profile.FieldTask, int(profile.NoTask)))
-	anchor := attrText(item, profile.FieldAnchor)
-
+	task, anchor := profile.Task(attrInt(item, profile.FieldTask, int(profile.NoTask))), attrText(item, profile.FieldAnchor)
 	e.buf.WriteString(indent)
 	if style == profile.Bullet {
-		switch task {
-		case profile.TaskOpen:
-			e.buf.WriteString("-- ")
-		case profile.TaskDone:
-			e.buf.WriteString("-+ ")
-		default:
-			e.buf.WriteString("- ")
-		}
+		e.buf.WriteByte('-')
 	} else {
 		e.buf.WriteByte('+')
 		if first && (start != 1 || forceOrdStart) {
 			e.buf.WriteString(strconv.Itoa(start))
 		}
-		switch task {
-		case profile.TaskOpen:
-			e.buf.WriteString("- ")
-		case profile.TaskDone:
-			e.buf.WriteString("+ ")
-		default:
-			e.buf.WriteByte(' ')
-		}
+	}
+	if task == profile.TaskOpen {
+		e.buf.WriteString("- ")
+	} else if task == profile.TaskDone {
+		e.buf.WriteString("+ ")
+	} else {
+		e.buf.WriteByte(' ')
 	}
 
 	childIndent := indent + "  "
@@ -511,7 +404,6 @@ func (e *inEmitter) emitListItem(style profile.ListStyle, start int, first, forc
 			writeAnchorSuffix(&e.buf, raw, anchor)
 		}
 	}
-
 	children := item.Slot(1).Children()
 	for i, child := range children {
 		if i == 0 && child.Kind() == profile.List {
@@ -529,9 +421,21 @@ func (e *inEmitter) emitListItem(style profile.ListStyle, start int, first, forc
 	}
 }
 
+func writeIndentedBody(b *strings.Builder, body, indent string) {
+	for start, i := 0, 0; i <= len(body); i++ {
+		if i == len(body) || body[i] == '\n' {
+			if ln := body[start:i]; ln != "" {
+				b.WriteString(indent)
+				b.WriteString(ln)
+			}
+			b.WriteByte('\n')
+			start = i + 1
+		}
+	}
+}
+
 func emitLiteralSlashBlock(b *strings.Builder, kind, info, anchor, body, indent string, escapeArgs bool) {
-	n := literalFenceWidth(body)
-	fence := strings.Repeat("/", n)
+	fence := strings.Repeat("/", literalFenceWidth(body))
 	b.WriteString(indent)
 	b.WriteString(fence)
 	b.WriteString(kind)
@@ -549,46 +453,26 @@ func emitLiteralSlashBlock(b *strings.Builder, kind, info, anchor, body, indent 
 	}
 	b.WriteByte('\n')
 	if body != "" {
-		start := 0
-		for i := 0; i <= len(body); i++ {
-			if i == len(body) || body[i] == '\n' {
-				ln := body[start:i]
-				if ln != "" {
-					b.WriteString(indent)
-					b.WriteString(ln)
-				}
-				b.WriteByte('\n')
-				start = i + 1
-			}
-		}
+		writeIndentedBody(b, body, indent)
 	}
 	b.WriteString(indent)
 	b.WriteString(fence)
 }
 
 func (e *inEmitter) emitContainerSlashBlock(kind string, n *doc.Node, indent string) {
-	fw := e.blockFenceWidth(n)
-	fence := strings.Repeat("/", fw)
+	fence := strings.Repeat("/", e.blockFenceWidth(n))
 	e.buf.WriteString(indent)
 	e.buf.WriteString(fence)
 	e.buf.WriteString(kind)
 	e.buf.WriteByte('\n')
-
 	if anchor := attrText(n, profile.FieldAnchor); anchor != "" {
-		e.buf.WriteString(indent)
-		e.buf.WriteString("/id = ")
-		e.buf.WriteString(anchor)
-		e.buf.WriteByte('\n')
+		writeKV(&e.buf, indent, "id", anchor)
 	}
 	if n.Kind() == profile.Comment {
 		if author := attrText(n, profile.FieldAuthor); author != "" {
-			e.buf.WriteString(indent)
-			e.buf.WriteString("/author = ")
-			e.buf.WriteString(author)
-			e.buf.WriteByte('\n')
+			writeKV(&e.buf, indent, "author", author)
 		}
 	}
-
 	children := n.Slot(0).Children()
 	if len(children) > 0 {
 		sub := &inEmitter{codec: e.codec, snap: e.snap}
@@ -605,11 +489,7 @@ func (e *inEmitter) emitContainerSlashBlock(kind string, n *doc.Node, indent str
 			}
 		}
 		bs := sub.buf.String()
-		firstLine := bs
-		if nl := strings.IndexByte(firstLine, '\n'); nl >= 0 {
-			firstLine = firstLine[:nl]
-		}
-		if _, _, isKV := matchHeaderKV(stripIndent(firstLine, len(indent))); isKV {
+		if _, _, isKV := matchHeaderKV(stripIndent(firstLineOf(bs), len(indent))); isKV {
 			e.buf.WriteByte('\n')
 		}
 		e.buf.WriteString(bs)
@@ -620,13 +500,9 @@ func (e *inEmitter) emitContainerSlashBlock(kind string, n *doc.Node, indent str
 }
 
 func (e *inEmitter) emitFigureNode(n *doc.Node, indent string) {
-	media := attrText(n, profile.FieldMedia)
-	anchor := attrText(n, profile.FieldAnchor)
+	media, anchor := attrText(n, profile.FieldMedia), attrText(n, profile.FieldAnchor)
 	align := profile.Align(attrInt(n, profile.FieldAlign, int(profile.AlignCenter)))
-	span := attrInt(n, profile.FieldSpan, 0)
-	width := attrInt(n, profile.FieldWidth, 0)
-	height := attrInt(n, profile.FieldHeight, 0)
-
+	span, width, height := attrInt(n, profile.FieldSpan, 0), attrInt(n, profile.FieldWidth, 0), attrInt(n, profile.FieldHeight, 0)
 	e.buf.WriteString(indent)
 	e.buf.WriteString("/figure")
 	if media != "" {
@@ -635,36 +511,20 @@ func (e *inEmitter) emitFigureNode(n *doc.Node, indent string) {
 	}
 	e.buf.WriteByte('\n')
 	if anchor != "" {
-		e.buf.WriteString(indent)
-		e.buf.WriteString("/id = ")
-		e.buf.WriteString(anchor)
-		e.buf.WriteByte('\n')
+		writeKV(&e.buf, indent, "id", anchor)
 	}
 	if align != profile.AlignCenter {
-		e.buf.WriteString(indent)
-		e.buf.WriteString("/align = ")
-		e.buf.WriteString(alignName(align))
-		e.buf.WriteByte('\n')
+		writeKV(&e.buf, indent, "align", alignName(align))
 	}
 	if span > 0 {
-		e.buf.WriteString(indent)
-		e.buf.WriteString("/span = ")
-		e.buf.WriteString(strconv.Itoa(span))
-		e.buf.WriteByte('\n')
+		writeKV(&e.buf, indent, "span", strconv.Itoa(span))
 	}
 	if width > 0 && height > 0 {
-		e.buf.WriteString(indent)
-		e.buf.WriteString("/size = ")
-		e.buf.WriteString(strconv.Itoa(width))
-		e.buf.WriteByte('x')
-		e.buf.WriteString(strconv.Itoa(height))
-		e.buf.WriteByte('\n')
+		writeKV(&e.buf, indent, "size", strconv.Itoa(width)+"x"+strconv.Itoa(height))
 	}
 	if capItems := docItemsOf(n.Slot(0).Content()); len(capItems) > 0 {
-		cap := e.emitInlineLine(capItems, false, false, false)
-		cap = escapeBOLIfNeeded(cap, true, false)
 		e.buf.WriteString(indent)
-		e.buf.WriteString(cap)
+		e.buf.WriteString(escapeBOLIfNeeded(e.emitInlineLine(capItems, false, false, false), true, false))
 		e.buf.WriteByte('\n')
 	}
 	e.buf.WriteString(indent)
@@ -672,8 +532,7 @@ func (e *inEmitter) emitFigureNode(n *doc.Node, indent string) {
 }
 
 func (e *inEmitter) emitTableNode(n *doc.Node, indent string) {
-	anchor := attrText(n, profile.FieldAnchor)
-	hasHeader := attrBool(n, profile.FieldHeader, true)
+	anchor, hasHeader := attrText(n, profile.FieldAnchor), attrBool(n, profile.FieldHeader, true)
 	var cols []tableColSpec
 	if v, ok := n.Attrs().Get(profile.FieldColumns); ok && v.Kind() == doc.ValueList {
 		for _, rec := range v.Records() {
@@ -690,70 +549,59 @@ func (e *inEmitter) emitTableNode(n *doc.Node, indent string) {
 			cols = append(cols, cs)
 		}
 	}
-
 	e.buf.WriteString(indent)
 	e.buf.WriteString("/table\n")
 	if anchor != "" {
-		e.buf.WriteString(indent)
-		e.buf.WriteString("/id = ")
-		e.buf.WriteString(anchor)
-		e.buf.WriteByte('\n')
+		writeKV(&e.buf, indent, "id", anchor)
 	}
 	if hasNonDefaultTableCols(cols) {
-		e.buf.WriteString(indent)
-		e.buf.WriteString("/columns = ")
+		var cb strings.Builder
 		for i, col := range cols {
 			if i > 0 {
-				e.buf.WriteString(", ")
+				cb.WriteString(", ")
 			}
-			e.buf.WriteString(alignName(col.align))
+			cb.WriteString(alignName(col.align))
 			if col.width > 0 {
-				e.buf.WriteByte(' ')
-				e.buf.WriteString(strconv.Itoa(col.width))
+				cb.WriteByte(' ')
+				cb.WriteString(strconv.Itoa(col.width))
 			}
 			if col.fit {
-				e.buf.WriteString(" fit")
+				cb.WriteString(" fit")
 			}
 		}
-		e.buf.WriteByte('\n')
+		writeKV(&e.buf, indent, "columns", cb.String())
 	}
 	if !hasHeader {
-		e.buf.WriteString(indent)
-		e.buf.WriteString("/header = false\n")
+		writeKV(&e.buf, indent, "header", "false")
 	}
-
-	rows := n.Slot(0).Children()
 	numCols := len(cols)
-	for _, row := range rows {
+	for _, row := range n.Slot(0).Children() {
 		cells := row.Slot(0).Children()
 		cellLines := make([][]string, numCols)
 		maxLines := 1
-		for j := 0; j < numCols; j++ {
+		for j := range numCols {
 			if j < len(cells) {
-				items := docItemsOf(cells[j].Slot(0).Content())
-				if len(items) > 0 {
+				if items := docItemsOf(cells[j].Slot(0).Content()); len(items) > 0 {
 					parts := splitDocItemsByNewline(items)
 					ss := make([]string, len(parts))
 					for k, p := range parts {
 						ss[k] = e.emitInlineLine(p, true, false, false)
 					}
 					cellLines[j] = ss
-					if len(ss) > maxLines {
-						maxLines = len(ss)
-					}
+					maxLines = max(maxLines, len(ss))
 					continue
 				}
 			}
 			cellLines[j] = []string{""}
 		}
-		for ln := 0; ln < maxLines; ln++ {
+		for ln := range maxLines {
 			e.buf.WriteString(indent)
 			if ln == 0 {
 				e.buf.WriteString("| ")
 			} else {
 				e.buf.WriteString("|+ ")
 			}
-			for j := 0; j < numCols; j++ {
+			for j := range numCols {
 				if j > 0 {
 					e.buf.WriteString(" | ")
 				}
@@ -844,9 +692,7 @@ func escapeBOLIfNeeded(line string, inStructured, checkBareAnchor bool) string {
 	}
 	need := isBlockStarter(line) || bareSlashLen(line) > 0
 	if !need && inStructured {
-		if _, _, ok := matchHeaderKV(line); ok {
-			need = true
-		}
+		_, _, need = matchHeaderKV(line)
 	}
 	if !need && checkBareAnchor && line[0] == '^' && isValidAnchor(line[1:]) {
 		need = true
@@ -859,7 +705,6 @@ func escapeBOLIfNeeded(line string, inStructured, checkBareAnchor bool) string {
 
 // --- Inline Canonical Emission (§6.2) -----------------------------------
 
-// emitSegment is a normalized inline segment ready for canonical .in emission.
 type emitSegKind uint8
 
 const (
@@ -871,15 +716,12 @@ const (
 )
 
 type emitSeg struct {
-	kind     emitSegKind
-	text     string
-	mask     uint8
-	dest     string
-	children []emitSeg
-	dialect  string
-	extKind  string
-	extArgs  string
-	rich     bool
+	kind                        emitSegKind
+	text, dest, dialect         string
+	extKind, extArgs            string
+	mask                        uint8
+	rich                        bool
+	children                    []emitSeg
 }
 
 func linkURLOf(ms *doc.MarkSet) (string, bool) {
@@ -932,18 +774,16 @@ func (e *inEmitter) buildEmitSegs(items []doc.Item, allowLinks bool) []emitSeg {
 					}
 					break
 				}
-				kids := e.buildEmitSegs(items[i:j], false)
-				segs = append(segs, emitSeg{kind: segLink, dest: url, children: kids})
+				segs = append(segs, emitSeg{kind: segLink, dest: url, children: e.buildEmitSegs(items[i:j], false)})
 				i = j
 				continue
 			}
 		}
 		if it.Marks != nil && it.Marks.Has(profile.CodeMark) {
 			segs = append(segs, emitSeg{kind: segCode, text: it.Text})
-			i++
-			continue
+		} else {
+			segs = append(segs, emitSeg{kind: segText, text: it.Text, mask: proseMaskOf(it.Marks)})
 		}
-		segs = append(segs, emitSeg{kind: segText, text: it.Text, mask: proseMaskOf(it.Marks)})
 		i++
 	}
 	return normalizeEmitSegs(segs)
@@ -957,27 +797,21 @@ func (e *inEmitter) nodeToEmitSeg(n *doc.Node) emitSeg {
 			d = "typst"
 		}
 		return emitSeg{kind: segFormula, dialect: d, text: n.Slot(0).Content().Text()}
-
 	case profile.ExtInline:
-		kind := attrText(n, profile.FieldFlavor)
-		args := attrText(n, profile.FieldArgs)
-		items := docItemsOf(n.Slot(0).Content())
+		kind, args := attrText(n, profile.FieldFlavor), attrText(n, profile.FieldArgs)
 		if isKnownRichExt(kind) {
-			return emitSeg{kind: segExt, extKind: kind, extArgs: args, rich: true, children: e.buildEmitSegs(items, false)}
+			return emitSeg{kind: segExt, extKind: kind, extArgs: args, rich: true, children: e.buildEmitSegs(docItemsOf(n.Slot(0).Content()), false)}
 		}
 		return emitSeg{kind: segExt, extKind: kind, extArgs: args, text: n.Slot(0).Content().Text()}
-
 	case profile.OpaqueInline:
-		flavor := attrText(n, profile.FieldFlavor)
+		flavor, raw := attrText(n, profile.FieldFlavor), attrText(n, profile.FieldRaw)
 		if flavor == "" {
 			flavor = "html"
 		}
-		raw := attrText(n, profile.FieldRaw)
 		if raw == "" && n.NumSlots() > 0 {
 			raw = n.Slot(0).Content().Text()
 		}
 		return emitSeg{kind: segExt, extKind: "raw", extArgs: flavor, text: raw}
-
 	default:
 		for _, r := range e.codec.inlines {
 			if r.Emit != nil {
@@ -993,8 +827,6 @@ func (e *inEmitter) nodeToEmitSeg(n *doc.Node) emitSeg {
 	}
 }
 
-// normalizeEmitSegs hoists leading/trailing spaces outside Em/Strong/Strike runs
-// and coalesces adjacent text runs with identical marks (§6.2).
 func normalizeEmitSegs(segs []emitSeg) []emitSeg {
 	var flat []emitSeg
 	for _, s := range segs {
@@ -1005,7 +837,6 @@ func normalizeEmitSegs(segs []emitSeg) []emitSeg {
 			flat = append(flat, s)
 			continue
 		}
-		// Hoist leading/trailing Unicode whitespace out of marked prose runs.
 		lo := 0
 		for lo < len(s.text) {
 			r, sz := utf8.DecodeRuneInString(s.text[lo:])
@@ -1015,7 +846,7 @@ func normalizeEmitSegs(segs []emitSeg) []emitSeg {
 			lo += sz
 		}
 		if lo == len(s.text) {
-			flat = append(flat, emitSeg{kind: segText, text: s.text, mask: 0})
+			flat = append(flat, emitSeg{kind: segText, text: s.text})
 			continue
 		}
 		hi := len(s.text)
@@ -1027,11 +858,11 @@ func normalizeEmitSegs(segs []emitSeg) []emitSeg {
 			hi -= sz
 		}
 		if lo > 0 {
-			flat = append(flat, emitSeg{kind: segText, text: s.text[:lo], mask: 0})
+			flat = append(flat, emitSeg{kind: segText, text: s.text[:lo]})
 		}
 		flat = append(flat, emitSeg{kind: segText, text: s.text[lo:hi], mask: s.mask})
 		if hi < len(s.text) {
-			flat = append(flat, emitSeg{kind: segText, text: s.text[hi:], mask: 0})
+			flat = append(flat, emitSeg{kind: segText, text: s.text[hi:]})
 		}
 	}
 	out := make([]emitSeg, 0, len(flat))
@@ -1046,8 +877,7 @@ func normalizeEmitSegs(segs []emitSeg) []emitSeg {
 }
 
 func (e *inEmitter) emitInlineLine(items []doc.Item, inTable, inLink, escapeTrailingAnchor bool) string {
-	segs := e.buildEmitSegs(items, !inLink)
-	return emitSegLine(segs, inTable, inLink, escapeTrailingAnchor)
+	return emitSegLine(e.buildEmitSegs(items, !inLink), inTable, inLink, escapeTrailingAnchor)
 }
 
 func emitSegLine(segs []emitSeg, inTable, inLink, escapeTrailingAnchor bool) string {
@@ -1090,23 +920,20 @@ func emitSegLine(segs []emitSeg, inTable, inLink, escapeTrailingAnchor bool) str
 
 	firstTransitionByte := func(from, to uint8) byte {
 		diff := from ^ to
-		if diff == 0 {
+		switch {
+		case diff == 0:
 			return 0
-		}
-		if from&inMaskStrike != 0 && to&inMaskStrike == 0 {
+		case from&inMaskStrike != 0 && to&inMaskStrike == 0:
 			return '+'
-		}
-		if diff&(inMaskEm|inMaskStrong) != 0 {
+		case diff&(inMaskEm|inMaskStrong) != 0:
 			return '*'
-		}
-		if from&inMaskStrike == 0 && to&inMaskStrike != 0 {
+		case from&inMaskStrike == 0 && to&inMaskStrike != 0:
 			return '+'
 		}
 		return 0
 	}
 
-	lastDollarIdx := -1
-	lastCloseBracketIdx := -1
+	lastDollarIdx, lastCloseBracketIdx := -1, -1
 	for i, s := range segs {
 		if segContainsByte(s, '$') {
 			lastDollarIdx = i
@@ -1116,27 +943,21 @@ func emitSegLine(segs []emitSeg, inTable, inLink, escapeTrailingAnchor bool) str
 		}
 	}
 
-	afterArglessExt := false
-	afterDollarFormula := false
-
+	afterArglessExt, afterDollarFormula := false, false
 	for i, s := range segs {
 		var nextByte byte
 		nextNonSpace := false
 		if i+1 < len(segs) {
 			nextByte = firstSegEmittedByte(segs[i+1])
-			nextNonSpace = startsNonSpaceSeg(segs[i+1])
+			nextNonSpace = segs[i+1].kind != segText || segs[i+1].mask != 0 || !startsWithSpaceSeq(segs[i+1].text)
 		}
-		prevNonSpace := b.Len() > 0 && !endsWithSpace(b.String())
-		hasLaterDollar := i < lastDollarIdx
-		hasLaterBracket := i < lastCloseBracketIdx
+		prevNonSpace := b.Len() > 0 && !endsWithSpaceSeq(b.String())
 
 		switch s.kind {
 		case segCode:
 			transition(0)
 			writeCodeSpan(&b, s.text, false)
-			afterArglessExt = false
-			afterDollarFormula = false
-
+			afterArglessExt, afterDollarFormula = false, false
 		case segText:
 			openDelim := transition(s.mask)
 			var nextTarget uint8
@@ -1149,21 +970,12 @@ func emitSegLine(segs []emitSeg, inTable, inLink, escapeTrailingAnchor bool) str
 				nb = nextByte
 			}
 			emitInLiteralRun(&b, s.text, inLitCtx{
-				inTable:         inTable,
-				inLink:          inLink,
-				openDelim:       openDelim,
-				closeDelim:      closeDelim,
-				nextByte:        nb,
-				prevNonSpace:    prevNonSpace || openDelim != 0,
-				nextNonSpace:    nextNonSpace || closeDelim != 0,
-				hasLaterDollar:  hasLaterDollar,
-				hasLaterBracket: hasLaterBracket,
-				afterArglessExt: afterArglessExt,
-				afterDollar:     afterDollarFormula,
+				inTable: inTable, inLink: inLink, openDelim: openDelim, closeDelim: closeDelim, nextByte: nb,
+				prevNonSpace: prevNonSpace || openDelim != 0, nextNonSpace: nextNonSpace || closeDelim != 0,
+				hasLaterDollar: i < lastDollarIdx, hasLaterBracket: i < lastCloseBracketIdx,
+				afterArglessExt: afterArglessExt, afterDollar: afterDollarFormula,
 			})
-			afterArglessExt = false
-			afterDollarFormula = false
-
+			afterArglessExt, afterDollarFormula = false, false
 		case segFormula:
 			transition(0)
 			var prevByte byte
@@ -1181,14 +993,13 @@ func emitSegLine(segs []emitSeg, inTable, inLink, escapeTrailingAnchor bool) str
 					dialect = "tex"
 				}
 				b.WriteString("/math[")
-				writeEscapedBrackets(&b, s.text)
+				writeEscapedPair(&b, s.text, '[', ']')
 				b.WriteString("](")
-				writeEscapedParens(&b, dialect)
+				writeEscapedPair(&b, dialect, '(', ')')
 				b.WriteByte(')')
 				afterDollarFormula = false
 			}
 			afterArglessExt = false
-
 		case segLink:
 			transition(0)
 			b.WriteByte('[')
@@ -1196,9 +1007,7 @@ func emitSegLine(segs []emitSeg, inTable, inLink, escapeTrailingAnchor bool) str
 			b.WriteString("](")
 			writeInLinkDest(&b, s.dest)
 			b.WriteByte(')')
-			afterArglessExt = false
-			afterDollarFormula = false
-
+			afterArglessExt, afterDollarFormula = false, false
 		case segExt:
 			transition(0)
 			b.WriteByte('/')
@@ -1207,12 +1016,12 @@ func emitSegLine(segs []emitSeg, inTable, inLink, escapeTrailingAnchor bool) str
 			if s.rich {
 				b.WriteString(emitSegLine(s.children, inTable, true, false))
 			} else {
-				writeEscapedBrackets(&b, s.text)
+				writeEscapedPair(&b, s.text, '[', ']')
 			}
 			b.WriteByte(']')
 			if s.extArgs != "" {
 				b.WriteByte('(')
-				writeEscapedParens(&b, s.extArgs)
+				writeEscapedPair(&b, s.extArgs, '(', ')')
 				b.WriteByte(')')
 				afterArglessExt = false
 			} else {
@@ -1222,7 +1031,6 @@ func emitSegLine(segs []emitSeg, inTable, inLink, escapeTrailingAnchor bool) str
 		}
 	}
 	transition(0)
-
 	out := b.String()
 	if escapeTrailingAnchor {
 		out = escapeTrailingAnchorIfNeeded(out)
@@ -1236,17 +1044,8 @@ func segContainsByte(s emitSeg, b byte) bool {
 		return b == '$' || strings.IndexByte(s.text, b) >= 0
 	case segText, segCode:
 		return strings.IndexByte(s.text, b) >= 0
-	case segLink:
-		if strings.IndexByte(s.dest, b) >= 0 {
-			return true
-		}
-		for _, c := range s.children {
-			if segContainsByte(c, b) {
-				return true
-			}
-		}
-	case segExt:
-		if strings.IndexByte(s.text, b) >= 0 || strings.IndexByte(s.extArgs, b) >= 0 {
+	case segLink, segExt:
+		if strings.IndexByte(s.dest, b) >= 0 || strings.IndexByte(s.text, b) >= 0 || strings.IndexByte(s.extArgs, b) >= 0 {
 			return true
 		}
 		for _, c := range s.children {
@@ -1263,10 +1062,10 @@ func firstSegEmittedByte(s emitSeg) byte {
 	case segCode:
 		return '`'
 	case segText:
+		if s.mask&(inMaskStrong|inMaskEm) != 0 {
+			return '*'
+		}
 		if s.mask != 0 {
-			if s.mask&(inMaskStrong|inMaskEm) != 0 {
-				return '*'
-			}
 			return '+'
 		}
 		if len(s.text) > 0 {
@@ -1282,18 +1081,9 @@ func firstSegEmittedByte(s emitSeg) byte {
 	return 0
 }
 
-func startsNonSpaceSeg(s emitSeg) bool {
-	if s.kind != segText || s.mask != 0 {
-		return true
-	}
-	return !startsWithSpace(s.text)
-}
-
 func canEmitDollarFormula(src string, nextByte byte) bool {
-	if src == "" || startsWithSpace(src) || endsWithSpace(src) || src[0] == '$' {
-		return false
-	}
-	if nextByte == '$' || (nextByte >= '0' && nextByte <= '9') {
+	if src == "" || startsWithSpaceSeq(src) || endsWithSpaceSeq(src) || src[0] == '$' ||
+		nextByte == '$' || (nextByte >= '0' && nextByte <= '9') {
 		return false
 	}
 	bs := 0
@@ -1317,98 +1107,75 @@ func canEmitDollarFormula(src string, nextByte byte) bool {
 	return true
 }
 
-func writeEscapedBrackets(b *strings.Builder, s string) {
+func writeEscapedPair(b *strings.Builder, s string, open, close byte) {
 	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c == '\\' || c == '[' || c == ']' {
+		if c := s[i]; c == '\\' || c == open || c == close {
 			b.WriteByte('\\')
 		}
-		b.WriteByte(c)
-	}
-}
-
-func writeEscapedParens(b *strings.Builder, s string) {
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c == '\\' || c == '(' || c == ')' {
-			b.WriteByte('\\')
-		}
-		b.WriteByte(c)
+		b.WriteByte(s[i])
 	}
 }
 
 func writeInLinkDest(b *strings.Builder, dest string) {
 	needAngles := len(dest) > 0 && dest[0] == '<'
-	depth := 0
 	if !needAngles {
+		depth := 0
 		for i := 0; i < len(dest); i++ {
-			c := dest[i]
-			if c == ' ' || c == '\t' {
+			switch dest[i] {
+			case ' ', '\t':
 				needAngles = true
-				break
-			}
-			if c == '(' {
+			case '(':
 				depth++
-			} else if c == ')' {
+			case ')':
 				depth--
 				if depth < 0 {
 					needAngles = true
-					break
 				}
 			}
+			if needAngles {
+				break
+			}
 		}
-		if depth != 0 {
-			needAngles = true
-		}
+		needAngles = needAngles || depth != 0
 	}
 	if needAngles {
 		b.WriteByte('<')
-		for i := 0; i < len(dest); i++ {
-			if dest[i] == '>' || dest[i] == '<' || dest[i] == '\\' {
-				b.WriteByte('\\')
-			}
-			b.WriteByte(dest[i])
-		}
+		writeEscapedPair(b, dest, '<', '>')
 		b.WriteByte('>')
 		return
 	}
-	for i := 0; i < len(dest); i++ {
-		if dest[i] == '\\' {
-			b.WriteString(`\\`)
-		} else {
-			b.WriteByte(dest[i])
-		}
-	}
+	writeEscapedPair(b, dest, '\\', '\\')
 }
 
 type inLitCtx struct {
-	inTable         bool
-	inLink          bool
-	openDelim       byte
-	closeDelim      byte
-	nextByte        byte
-	prevNonSpace    bool
-	nextNonSpace    bool
-	hasLaterDollar  bool
-	hasLaterBracket bool
-	afterArglessExt bool
-	afterDollar     bool
+	inTable, inLink               bool
+	openDelim, closeDelim         byte
+	nextByte                      byte
+	prevNonSpace, nextNonSpace    bool
+	hasLaterDollar, hasLaterBracket bool
+	afterArglessExt, afterDollar  bool
 }
 
 func emitInLiteralRun(b *strings.Builder, s string, ctx inLitCtx) {
-	n := len(s)
-	for i := 0; i < n; {
-		c := s[i]
-		switch c {
+	for i, n := 0, len(s); i < n; {
+		start := i
+		for i < n && inCharTable[s[i]]&chInEscape == 0 {
+			i++
+		}
+		if i > start {
+			b.WriteString(s[start:i])
+			if i >= n {
+				break
+			}
+		}
+		switch c := s[i]; c {
 		case '\\':
 			k := countRun(s, i, '\\')
-			var next byte
+			next := ctx.nextByte
 			if i+k < n {
 				next = s[i+k]
-			} else {
-				next = ctx.nextByte
 			}
-			if k == 1 && (next == 0 || !isInEscapeByte(next)) {
+			if k == 1 && (next == 0 || inCharTable[next]&chInEscape == 0) {
 				b.WriteByte('\\')
 			} else {
 				for range 2 * k {
@@ -1416,16 +1183,14 @@ func emitInLiteralRun(b *strings.Builder, s string, ctx inLitCtx) {
 				}
 			}
 			i += k
-
 		case '`':
 			b.WriteString("\\`")
 			i++
-
 		case '*':
 			run := countRun(s, i, '*')
 			adjDelim := (i == 0 && ctx.openDelim == '*') || (i+run == n && ctx.closeDelim == '*')
-			canOpen := (i+run < n && !startsWithSpace(s[i+run:])) || (i+run == n && ctx.nextNonSpace)
-			canClose := (i > 0 && !endsWithSpace(s[:i])) || (i == 0 && ctx.prevNonSpace)
+			canOpen := (i+run < n && !startsWithSpaceSeq(s[i+run:])) || (i+run == n && ctx.nextNonSpace)
+			canClose := (i > 0 && !endsWithSpaceSeq(s[:i])) || (i == 0 && ctx.prevNonSpace)
 			if adjDelim || (run <= 3 && (canOpen || canClose)) {
 				for range run {
 					b.WriteString(`\*`)
@@ -1434,30 +1199,25 @@ func emitInLiteralRun(b *strings.Builder, s string, ctx inLitCtx) {
 				b.WriteString(s[i : i+run])
 			}
 			i += run
-
 		case '+':
 			run := countRun(s, i, '+')
-			adjDelim := (i == 0 && ctx.openDelim == '+') || (i+run == n && ctx.closeDelim == '+')
-			if adjDelim {
+			if (i == 0 && ctx.openDelim == '+') || (i+run == n && ctx.closeDelim == '+') {
 				for range run {
 					b.WriteString(`\+`)
 				}
-				i += run
-				continue
-			}
-			if run == 2 {
-				blocked := i > 0 && i+2 < n && isASCIIAlnum(s[i-1]) && isASCIIAlnum(s[i+2])
-				canOpen := (i+2 < n && !startsWithSpace(s[i+2:])) || (i+2 == n && ctx.nextNonSpace)
-				canClose := (i > 0 && !endsWithSpace(s[:i])) || (i == 0 && ctx.prevNonSpace)
+			} else if run == 2 {
+				blocked := i > 0 && i+2 < n && inCharTable[s[i-1]]&chInAlnum != 0 && inCharTable[s[i+2]]&chInAlnum != 0
+				canOpen := (i+2 < n && !startsWithSpaceSeq(s[i+2:])) || (i+2 == n && ctx.nextNonSpace)
+				canClose := (i > 0 && !endsWithSpaceSeq(s[:i])) || (i == 0 && ctx.prevNonSpace)
 				if !blocked && (canOpen || canClose) {
 					b.WriteString(`\++`)
-					i += 2
-					continue
+				} else {
+					b.WriteString("++")
 				}
+			} else {
+				b.WriteString(s[i : i+run])
 			}
-			b.WriteString(s[i : i+run])
 			i += run
-
 		case '$':
 			if i == 0 && ctx.afterDollar {
 				b.WriteString(`\$`)
@@ -1467,7 +1227,7 @@ func emitInLiteralRun(b *strings.Builder, s string, ctx inLitCtx) {
 			run := countRun(s, i, '$')
 			if run == 1 {
 				_, _, okInRun := findClosingDollar(s, i)
-				canOpen := (i+1 < n && s[i+1] != '$' && !startsWithSpace(s[i+1:])) || (i+1 == n && ctx.nextNonSpace && ctx.nextByte != '$')
+				canOpen := (i+1 < n && s[i+1] != '$' && !startsWithSpaceSeq(s[i+1:])) || (i+1 == n && ctx.nextNonSpace && ctx.nextByte != '$')
 				if okInRun || ((ctx.hasLaterDollar || ctx.inTable) && canOpen) {
 					b.WriteString(`\$`)
 					i++
@@ -1476,7 +1236,6 @@ func emitInLiteralRun(b *strings.Builder, s string, ctx inLitCtx) {
 			}
 			b.WriteString(s[i : i+run])
 			i += run
-
 		case '[':
 			if ctx.inLink || ctx.hasLaterBracket || strings.Contains(s[i+1:], "](") {
 				b.WriteString(`\[`)
@@ -1484,7 +1243,6 @@ func emitInLiteralRun(b *strings.Builder, s string, ctx inLitCtx) {
 				b.WriteByte('[')
 			}
 			i++
-
 		case ']':
 			if ctx.inLink {
 				b.WriteString(`\]`)
@@ -1492,7 +1250,6 @@ func emitInLiteralRun(b *strings.Builder, s string, ctx inLitCtx) {
 				b.WriteByte(']')
 			}
 			i++
-
 		case '(':
 			if i == 0 && ctx.afterArglessExt {
 				b.WriteString(`\(`)
@@ -1500,7 +1257,6 @@ func emitInLiteralRun(b *strings.Builder, s string, ctx inLitCtx) {
 				b.WriteByte('(')
 			}
 			i++
-
 		case '/':
 			if looksLikeExtOpen(s, i) {
 				b.WriteString(`\/`)
@@ -1508,7 +1264,6 @@ func emitInLiteralRun(b *strings.Builder, s string, ctx inLitCtx) {
 				b.WriteByte('/')
 			}
 			i++
-
 		case '|':
 			if ctx.inTable {
 				b.WriteString(`\|`)
@@ -1516,7 +1271,6 @@ func emitInLiteralRun(b *strings.Builder, s string, ctx inLitCtx) {
 				b.WriteByte('|')
 			}
 			i++
-
 		default:
 			b.WriteByte(c)
 			i++
@@ -1529,18 +1283,14 @@ func looksLikeExtOpen(s string, i int) bool {
 		return false
 	}
 	j := i + 2
-	for j < len(s) && isKindChar(s[j]) {
+	for j < len(s) && inCharTable[s[j]]&chInKind != 0 {
 		j++
 	}
 	return j-(i+1) <= 32 && j < len(s) && s[j] == '['
 }
 
 func escapeTrailingAnchorIfNeeded(line string) string {
-	idx := strings.LastIndexByte(line, '^')
-	if idx <= 0 || line[idx-1] != ' ' {
-		return line
-	}
-	if isValidAnchor(line[idx+1:]) {
+	if idx := strings.LastIndexByte(line, '^'); idx > 0 && line[idx-1] == ' ' && isValidAnchor(line[idx+1:]) {
 		return line[:idx] + `\^` + line[idx+1:]
 	}
 	return line
