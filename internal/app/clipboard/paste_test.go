@@ -75,6 +75,32 @@ func TestLocalPicturesWaitToBeKept(t *testing.T) {
 	}
 }
 
+func TestReadMarkdownBOMCRLFAndFastPath(t *testing.T) {
+	t.Parallel()
+	accept := func(string) bool { return true }
+	raw := "\xEF\xBB\xBF## Title\r\n\r\nText with **bold** and `code`.\r\n\r\n- item 1\r\n- item 2\r\n"
+	c, reads := clip(t, map[string]string{FormatText: raw}, accept)
+	if got := kinds(c.Paste.Slice); len(got) != 3 || got[0] != "heading" || got[1] != "paragraph" || got[2] != "list" {
+		t.Fatalf("BOM+CRLF markdown paste failed: kinds=%v", got)
+	}
+	if len(c.Pictures) != 0 || c.Paste.Text != raw {
+		t.Fatalf("unexpected pictures=%v or text mismatch", c.Pictures)
+	}
+	for f, n := range reads {
+		if n > 1 {
+			t.Fatalf("%s read %d times", f, n)
+		}
+	}
+	// FormatMarkdown overrides FormatText while preserving FormatText in Paste.Text.
+	c, _ = clip(t, map[string]string{
+		FormatMarkdown: "## From MD\n\n![pic](/tmp/p.png)",
+		FormatText:     "plain fallback",
+	}, accept)
+	if len(c.Pictures) != 1 || c.Pictures[0].Source != "/tmp/p.png" || c.Paste.Text != "plain fallback" {
+		t.Fatalf("FormatMarkdown picture paste mismatch: pics=%+v text=%q", c.Pictures, c.Paste.Text)
+	}
+}
+
 // BenchmarkReadPaste measures external Markdown and HTML clipboard
 // translation into normalized vocab.Slices at 8 KiB and 64 KiB.
 func BenchmarkReadPaste(b *testing.B) {

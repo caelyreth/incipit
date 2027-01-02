@@ -40,30 +40,38 @@ func Read(read func(format string) []byte, accept func(path string) bool) Clip {
 			return Clip{Paste: vocab.Paste{Slice: slice, Text: vocab.PlainText(profile.Profile, slice)}}
 		}
 	}
-	text := string(read(FormatText))
+	rawText := read(FormatText)
 	if raw := read(FormatHTML); len(raw) > 0 {
 		if slice, rich := html.Parse(raw); rich && !slice.Empty() {
+			text := string(rawText)
 			if text == "" {
 				text = vocab.PlainText(profile.Profile, slice)
 			}
 			return Clip{Paste: vocab.Paste{Slice: slice, Text: text}}
 		}
 	}
-	if strings.Contains(text, "\t") {
+	text := string(rawText)
+	if strings.IndexByte(text, '\t') >= 0 {
 		if slice, ok := TableText(text); ok {
 			return Clip{Paste: vocab.Paste{Slice: slice, Text: text}}
 		}
 	}
-	source := text
-	if md := string(read(FormatMarkdown)); md != "" {
-		source = md
+	rawSource := rawText
+	var source string
+	if rawMD := read(FormatMarkdown); len(rawMD) > 0 {
+		rawSource = rawMD
+		if accept != nil {
+			source = string(rawMD)
+		}
+	} else {
+		source = text
 	}
-	if accept != nil {
+	if accept != nil && len(rawSource) > 0 {
 		if pics := syntax.LocalPictures(source, accept); len(pics) > 0 {
 			return Clip{Paste: vocab.Paste{Text: text}, Pictures: pics, text: source}
 		}
 	}
-	if slice, ok := syntax.ParseMarkdownSlice(source, syntax.MarkdownSliceOptions{}); ok && !slice.Empty() {
+	if slice, ok := syntax.ParseMarkdownSliceBytes(rawSource, syntax.MarkdownSliceOptions{}); ok && !slice.Empty() {
 		return Clip{Paste: vocab.Paste{Slice: slice, Text: text}}
 	}
 	return Clip{Paste: vocab.Paste{Text: text}}

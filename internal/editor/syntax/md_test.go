@@ -1090,3 +1090,190 @@ func TestMDDirtyEmitMultilinePlainLinkBOLEscaping(t *testing.T) {
 		t.Fatalf("multiline link title inside ATX heading was not flattened to single line:\n%q", got)
 	}
 }
+
+func TestMDToInSnapshotParityAndEdgeCases(t *testing.T) {
+	t.Parallel()
+
+	// Nil snapshot and empty input edge cases.
+	emptySnap, err := MDToInSnapshot(nil)
+	if err != nil {
+		t.Fatalf("MDToInSnapshot(nil) error: %v", err)
+	}
+	if err := emptySnap.Validate(); err != nil {
+		t.Fatalf("MDToInSnapshot(nil) invalid: %v", err)
+	}
+	if len(emptySnap.Root().Slot(0).Children()) != 0 {
+		t.Fatalf("MDToInSnapshot(nil) had %d children, want 0", len(emptySnap.Root().Slot(0).Children()))
+	}
+	if out, err := MDToIn(nil); err != nil || out != nil {
+		t.Fatalf("MDToIn(nil) = (%q, %v), want (nil, nil)", out, err)
+	}
+
+	cases := []struct {
+		name      string
+		md        string
+		mustHave  []string
+		mustOmit  []string
+	}{
+		{
+			name: "no-refdefs-full-constructs",
+			md: "\xEF\xBB\xBF+++\r\ntitle = \"TOML Note\"\r\ntags = [\"go\", \"perf\"]\r\n+++\r\n\r\n" +
+				"# H1\r\n\r\n###### H6\r\n\r\n---\r\n\r\n" +
+				"Plain paragraph.\r\n\r\n" +
+				"Marks: *em1*_em2_, **strong**, ~~strike~~, `code`, $a+b$, [link](https://example.com \"DropTitle\"), <em>raw</em>, inline ![alt](pic.png) here, and[^n1].\r\n\r\n" +
+				"```\r\nplain code\r\n```\r\n\r\n" +
+				"```go\r\nvar x = 1\r\n```\r\n\r\n" +
+				"```go\r\nvar y = 2\r\n```\r\n\r\n" +
+				"$$\r\nx^2 + y^2 = z^2\r\n$$\r\n\r\n" +
+				"> Outer quote\r\n>\r\n> > Inner quote\r\n\r\n" +
+				"- [ ] open\r\n- [x] done\r\n  5. ordered from 5\r\n  6. ordered six\r\n\r\n" +
+				"| A | B | C |\r\n| :--- | :---: | ---: |\r\n| l1<br>l2<br/>l3<br />l4 | *cell* | $m$ |\r\n\r\n" +
+				"[^n1]: Footnote text\r\n",
+			mustHave: []string{
+				"/meta\n/title = TOML Note\n/tags = go, perf\n/",
+				"= H1",
+				"====== H6",
+				"---",
+				"*em1em2*",
+				"[link](https://example.com)",
+				"/raw[<em>](html)",
+				"/raw[!\\[alt\\](pic.png)](md)",
+				"/fn[n1]",
+				"/code\nplain code\n/",
+				"/code go\nvar x = 1\n/",
+				"/code go\nvar y = 2\n/",
+				"/math\nx^2 + y^2 = z^2\n/",
+				"-- open",
+				"-+ done",
+				"|+ l2 |  |  |",
+				"|+ l4 |  |  |",
+			},
+			mustOmit: []string{"DropTitle", "/ref\n"},
+		},
+		{
+			name: "with-refdefs-in-nested-containers",
+			md: "---\ntitle: Nested Refs\n---\n\n" +
+				"> Quote with [qref]\n\n" +
+				"- List item with [lref][]\n\n" +
+				"| Col |\n| --- |\n| Cell [tref][t-id] |\n\n" +
+				"[qref]: https://example.com/q\n" +
+				"[lref]: https://example.com/l\n" +
+				"[t-id]: https://example.com/t\n" +
+				"[unused.key]: https://example.com/u\n" +
+				"[Bad Key]: https://example.com/bad\n",
+			mustHave: []string{
+				"[qref](https://example.com/q)",
+				"[lref](https://example.com/l)",
+				"[tref](https://example.com/t)",
+				"/ref\n/unused.key = https://example.com/u\n/",
+				"/raw refdef\n[Bad Key]: https://example.com/bad\n/",
+			},
+			mustOmit: []string{"[qref]:", "[lref]:", "[t-id]:"},
+		},
+		{
+			name: "non-flat-frontmatter-fallback",
+			md: "---\nnested:\n  - a\n  - b\n---\n\nBody.\n",
+			mustHave: []string{"/raw frontmatter\n", "Body."},
+			mustOmit: []string{"/meta\n"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			direct, err := MDToIn([]byte(tc.md))
+			if err != nil {
+				t.Fatalf("MDToIn failed: %v", err)
+			}
+			mdSnap, err := ParseMD([]byte(tc.md))
+			if err != nil {
+				t.Fatalf("ParseMD failed: %v", err)
+			}
+			inSnap, err := MDToInSnapshot(mdSnap)
+			if err != nil {
+				t.Fatalf("MDToInSnapshot failed: %v", err)
+			}
+			if err := inSnap.Validate(); err != nil {
+				t.Fatalf("Validate(MDToInSnapshot) failed: %v", err)
+			}
+			viaSnap, err := EmitInBytes(inSnap)
+			if err != nil {
+				t.Fatalf("EmitInBytes failed: %v", err)
+			}
+			if !bytes.Equal(direct, viaSnap) {
+				t.Fatalf("MDToIn != ParseMD+MDToInSnapshot+EmitIn:\ndirect:\n%s\nviaSnap:\n%s", direct, viaSnap)
+			}
+			s := string(direct)
+			for _, sub := range tc.mustHave {
+				if !strings.Contains(s, sub) {
+					t.Errorf("missing %q in:\n%s", sub, s)
+				}
+			}
+			for _, sub := range tc.mustOmit {
+				if strings.Contains(s, sub) {
+					t.Errorf("unexpected %q in:\n%s", sub, s)
+				}
+			}
+			// Round-trip parse & validate the emitted .in bytes.
+			rt, err := ParseIn(direct)
+			if err != nil {
+				t.Fatalf("ParseIn(MDToIn) failed: %v\n%s", err, s)
+			}
+			if err := rt.Validate(); err != nil {
+				t.Fatalf("Validate(ParseIn) failed: %v", err)
+			}
+		})
+	}
+}
+
+func TestParseMarkdownSliceBOMCRLFAndInlineImages(t *testing.T) {
+	t.Parallel()
+
+	// BOM-only / empty returns false for both string and bytes entrypoints.
+	for _, raw := range []string{"", "\xEF\xBB\xBF"} {
+		if _, ok := ParseMarkdownSlice(raw, MarkdownSliceOptions{}); ok {
+			t.Fatalf("ParseMarkdownSlice(%q) unexpectedly succeeded", raw)
+		}
+		if _, ok := ParseMarkdownSliceBytes([]byte(raw), MarkdownSliceOptions{}); ok {
+			t.Fatalf("ParseMarkdownSliceBytes(%q) unexpectedly succeeded", raw)
+		}
+	}
+
+	// Clean LF vs BOM+CRLF vs bare CR produce identical slices for both string & bytes.
+	const lf = "## Heading\n\nParagraph with **bold** and $x^2$.\n\n- one\n- two\n"
+	const bomCRLF = "\xEF\xBB\xBF## Heading\r\n\r\nParagraph with **bold** and $x^2$.\r\n\r\n- one\r\n- two\r\n"
+	const bareCR = "## Heading\r\rParagraph with **bold** and $x^2$.\r\r- one\r- two\r"
+
+	for _, variant := range []string{lf, bomCRLF, bareCR} {
+		s1, ok1 := ParseMarkdownSlice(variant, MarkdownSliceOptions{})
+		s2, ok2 := ParseMarkdownSliceBytes([]byte(variant), MarkdownSliceOptions{})
+		if !ok1 || !ok2 || len(s1.Nodes) != 3 || len(s2.Nodes) != 3 {
+			t.Fatalf("variant %q: ok=(%v,%v) nodes=(%d,%d)", variant, ok1, ok2, len(s1.Nodes), len(s2.Nodes))
+		}
+		if s1.Nodes[0].Kind() != profile.Heading || s1.Nodes[1].Kind() != profile.Paragraph || s1.Nodes[2].Kind() != profile.List {
+			t.Fatalf("unexpected kinds: %v %v %v", s1.Nodes[0].Kind(), s1.Nodes[1].Kind(), s1.Nodes[2].Kind())
+		}
+	}
+
+	// Standalone image line inside a multi-line paragraph splits cleanly into Figure when Picture resolves.
+	mixed := "Before **bold**\n![bay](/tmp/bay.png)\nAfter line\n"
+	sl, ok := ParseMarkdownSlice(mixed, MarkdownSliceOptions{
+		Picture: func(src string) (profile.Picture, bool) {
+			if src == "/tmp/bay.png" {
+				return profile.Picture{Media: "media-bay"}, true
+			}
+			return profile.Picture{}, false
+		},
+	})
+	if !ok || len(sl.Nodes) != 3 || sl.Nodes[0].Kind() != profile.Paragraph || sl.Nodes[1].Kind() != profile.Figure || sl.Nodes[2].Kind() != profile.Paragraph {
+		t.Fatalf("standalone image split failed: ok=%v nodes=%d", ok, len(sl.Nodes))
+	}
+
+	// LocalPictures fast-path returns nil when no "![" exists, and finds standalone images when present.
+	if pics := LocalPictures("# Heading\n\nPlain **bold** without images.", func(string) bool { return true }); len(pics) != 0 {
+		t.Fatalf("expected 0 pictures, got %+v", pics)
+	}
+	if pics := LocalPictures(mixed, func(p string) bool { return strings.HasSuffix(p, ".png") }); len(pics) != 1 || pics[0].Source != "/tmp/bay.png" || pics[0].Alt != "bay" {
+		t.Fatalf("unexpected LocalPictures: %+v", pics)
+	}
+}
