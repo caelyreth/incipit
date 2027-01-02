@@ -1396,28 +1396,7 @@ func (p *inParser) resolveInMarks(toks []inTok) []doc.Item {
 			out = append(out, doc.NodeItem(tk.node))
 		case inTokLink:
 			linkMark := doc.Mark{Kind: profile.Link, Attrs: makeLinkAttrs(tk.linkDest, "", profile.LinkInline, "")}
-			for _, kid := range tk.linkKids {
-				if kid.Node != nil {
-					out = append(out, kid)
-					continue
-				}
-				ms := kid.Marks
-				if ms == nil {
-					ms = p.marks.Empty()
-				}
-				if active != 0 && !ms.Has(profile.CodeMark) {
-					if active&inMaskEm != 0 {
-						ms = ms.With(doc.Mark{Kind: profile.Emphasis})
-					}
-					if active&inMaskStrong != 0 {
-						ms = ms.With(doc.Mark{Kind: profile.Strong})
-					}
-					if active&inMaskStrike != 0 {
-						ms = ms.With(doc.Mark{Kind: profile.Strike})
-					}
-				}
-				out = append(out, doc.TextItem(kid.Text, ms.With(linkMark)))
-			}
+			out = appendLinkKids(out, tk.linkKids, p.proseMarkSet(active), p.marks.Empty(), linkMark)
 		}
 	}
 	return coalesceDocItems(out)
@@ -1668,29 +1647,8 @@ func scanBalancedParens(s string, start int, forbidSpace bool) (val string, end 
 }
 
 func matchInLink(s string, start int) (label, dest string, end int, foundClose, hitParenEOL, ok bool) {
-	depth, i := 1, start+1
-	for i < len(s) && depth > 0 {
-		switch s[i] {
-		case '\\':
-			i = min(i+2, len(s))
-		case '`':
-			run := countRun(s, i, '`')
-			if ce := findClosingBackticks(s, i+run, run); ce >= 0 {
-				i = ce + run
-			} else {
-				i += run
-			}
-		case '[':
-			depth++
-			i++
-		case ']':
-			depth--
-			i++
-		default:
-			i++
-		}
-	}
-	if depth != 0 {
+	i := scanBracketSpan(s, start, true)
+	if i < 0 {
 		return "", "", 0, false, false, false
 	}
 	if i >= len(s) || s[i] != '(' {

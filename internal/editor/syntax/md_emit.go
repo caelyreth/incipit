@@ -1262,7 +1262,7 @@ func emitMDPlainText(b *strings.Builder, s string, inTable bool) {
 				b.WriteByte('|')
 			}
 		case '*':
-			run := countRunBytes(bs, i, '*')
+			run := countRun(bs, i, '*')
 			co, cc := computeMDFlanking(bs, i, run, '*')
 			if co || cc {
 				for range run {
@@ -1273,7 +1273,7 @@ func emitMDPlainText(b *strings.Builder, s string, inTable bool) {
 			}
 			i += run - 1
 		case '_':
-			run := countRunBytes(bs, i, '_')
+			run := countRun(bs, i, '_')
 			co, cc := computeMDFlanking(bs, i, run, '_')
 			if co || cc {
 				for range run {
@@ -1284,7 +1284,7 @@ func emitMDPlainText(b *strings.Builder, s string, inTable bool) {
 			}
 			i += run - 1
 		case '~':
-			run := countRunBytes(bs, i, '~')
+			run := countRun(bs, i, '~')
 			if run <= 2 {
 				co, cc := computeMDFlanking(bs, i, run, '~')
 				if co || cc {
@@ -1314,7 +1314,7 @@ func emitMDPlainText(b *strings.Builder, s string, inTable bool) {
 				b.WriteByte('<')
 			}
 		case '$':
-			if _, _, ok := findClosingDollarBytes(bs, i); ok {
+			if _, _, ok := findClosingDollar(bs, i); ok {
 				b.WriteString(`\$`)
 			} else {
 				b.WriteByte('$')

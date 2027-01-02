@@ -378,3 +378,60 @@ func splitLF(s string) []string {
 func splitLinesAny(s string) []string {
 	return strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n")
 }
+
+// scanBracketSpan finds the matching ']' for '[' at s[start], respecting escapes
+// and (when skipCode is true) inline backtick spans. Returns the index after ']', or -1.
+func scanBracketSpan[S byteSeq](s S, start int, skipCode bool) int {
+	depth, i, n := 1, start+1, len(s)
+	for i < n && depth > 0 {
+		switch s[i] {
+		case '\\':
+			i = min(i+2, n)
+		case '`':
+			if skipCode {
+				run := countRun(s, i, '`')
+				if ce := findClosingBackticks(s, i+run, run); ce >= 0 {
+					i = ce + run
+				} else {
+					i += run
+				}
+			} else {
+				i++
+			}
+		case '[':
+			depth++
+			i++
+		case ']':
+			depth--
+			i++
+		default:
+			i++
+		}
+	}
+	if depth != 0 {
+		return -1
+	}
+	return i
+}
+
+// appendLinkKids appends link child items to out, merging outer prose marks
+// (when non-empty and kid is not CodeMark) and applying linkMark.
+func appendLinkKids(out, kids []doc.Item, outer, empty *doc.MarkSet, linkMark doc.Mark) []doc.Item {
+	for _, kid := range kids {
+		if kid.Node != nil {
+			out = append(out, kid)
+			continue
+		}
+		ms := kid.Marks
+		if ms == nil {
+			ms = empty
+		}
+		if outer != empty && !ms.Has(profile.CodeMark) {
+			for _, m := range outer.Marks() {
+				ms = ms.With(m)
+			}
+		}
+		out = append(out, doc.TextItem(kid.Text, ms.With(linkMark)))
+	}
+	return out
+}

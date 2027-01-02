@@ -44,17 +44,10 @@ func init() {
 	for _, c := range []byte{'\\', '`', '$', '|'} {
 		mdCharTable[c] |= mdChTableTrig
 	}
-	for c := byte(0x21); c <= 0x2F; c++ {
-		mdCharTable[c] |= mdChPunct
-	}
-	for c := byte(0x3A); c <= 0x40; c++ {
-		mdCharTable[c] |= mdChPunct
-	}
-	for c := byte(0x5B); c <= 0x60; c++ {
-		mdCharTable[c] |= mdChPunct
-	}
-	for c := byte(0x7B); c <= 0x7E; c++ {
-		mdCharTable[c] |= mdChPunct
+	for _, rng := range [][2]byte{{0x21, 0x2F}, {0x3A, 0x40}, {0x5B, 0x60}, {0x7B, 0x7E}} {
+		for c := rng[0]; c <= rng[1]; c++ {
+			mdCharTable[c] |= mdChPunct
+		}
 	}
 	for _, c := range []byte{' ', '\t', '\n', '\r', '\v', '\f'} {
 		mdCharTable[c] |= mdChSpace
@@ -80,15 +73,10 @@ type MDCodec struct {
 	schema *doc.Schema
 }
 
-// NewMDCodec constructs a CommonMark/GFM codec using profile.SchemaFor(vocab.CapsMarkdown).
 func NewMDCodec() *MDCodec {
-	return &MDCodec{
-		caps:   vocab.CapsMarkdown,
-		schema: profile.SchemaFor(vocab.CapsMarkdown),
-	}
+	return &MDCodec{caps: vocab.CapsMarkdown, schema: profile.SchemaFor(vocab.CapsMarkdown)}
 }
 
-// NewMDCodecWithSchema constructs an MDCodec backed by a caller-supplied schema.
 func NewMDCodecWithSchema(schema *doc.Schema, caps vocab.CapabilitySet) *MDCodec {
 	c := NewMDCodec()
 	if schema != nil {
@@ -102,27 +90,11 @@ func NewMDCodecWithSchema(schema *doc.Schema, caps vocab.CapabilitySet) *MDCodec
 
 var defaultMDCodec = NewMDCodec()
 
-// Format returns FormatMarkdown.
-func (*MDCodec) Format() FormatID { return FormatMarkdown }
-
-// Capabilities returns the capability set for this codec.
-func (c *MDCodec) Capabilities() vocab.CapabilitySet { return c.caps }
-
-// Schema returns the doc.Schema used by this codec.
-func (c *MDCodec) Schema() *doc.Schema { return c.schema }
-
-// Parse parses CommonMark/GFM bytes into a validated *doc.Snapshot with
-// detached Model C+ provenance.
-func (c *MDCodec) Parse(src []byte) (*doc.Snapshot, error) {
-	return c.parse(src, false)
-}
-
-// Emit writes snap as CommonMark/GFM bytes with Model C+ minimal-diff semantics.
-func (c *MDCodec) Emit(w io.Writer, snap *doc.Snapshot) error {
-	return c.emit(w, snap)
-}
-
-// AsNotation projects a read-only vocab.NotationSpec for Markdown mode.
+func (*MDCodec) Format() FormatID                     { return FormatMarkdown }
+func (c *MDCodec) Capabilities() vocab.CapabilitySet  { return c.caps }
+func (c *MDCodec) Schema() *doc.Schema                { return c.schema }
+func (c *MDCodec) Parse(src []byte) (*doc.Snapshot, error) { return c.parse(src, false) }
+func (c *MDCodec) Emit(w io.Writer, snap *doc.Snapshot) error { return c.emit(w, snap) }
 func (c *MDCodec) AsNotation(caps vocab.CapabilitySet, opts NotationOptions) vocab.NotationSpec {
 	if caps == 0 {
 		caps = c.caps
@@ -130,60 +102,42 @@ func (c *MDCodec) AsNotation(caps vocab.CapabilitySet, opts NotationOptions) voc
 	return newNotationSpec(FormatMarkdown, caps, opts)
 }
 
-// ParseMD parses CommonMark/GFM bytes using the default CapsMarkdown codec.
 func ParseMD(src []byte) (*doc.Snapshot, error) { return defaultMDCodec.Parse(src) }
-
-// ParseMDWith parses CommonMark/GFM bytes using a caller-supplied schema.
 func ParseMDWith(src []byte, schema *doc.Schema) (*doc.Snapshot, error) {
 	if schema == nil || schema == defaultMDCodec.schema {
 		return defaultMDCodec.Parse(src)
 	}
 	return NewMDCodecWithSchema(schema, vocab.CapsMarkdown).Parse(src)
 }
-
-// EmitMD writes snap as CommonMark/GFM bytes using the default CapsMarkdown codec.
-func EmitMD(w io.Writer, snap *doc.Snapshot) error { return defaultMDCodec.Emit(w, snap) }
-
-// EmitMDBytes returns snap serialized as CommonMark/GFM bytes.
+func EmitMD(w io.Writer, snap *doc.Snapshot) error   { return defaultMDCodec.Emit(w, snap) }
 func EmitMDBytes(snap *doc.Snapshot) ([]byte, error) { return emitBytes(defaultMDCodec.Emit, snap) }
 
 // --- Phase 1 & 2 Native CommonMark/GFM Parser ---------------------------
 
 type mdLine struct {
-	origStart  uint32
-	origEnd    uint32
-	innerStart uint32
-	innerEnd   uint32
+	origStart, origEnd   uint32
+	innerStart, innerEnd uint32
 }
 
 type mdRefEntry struct {
-	origLabel string
-	url       string
-	title     string
-	blockID   doc.ID
+	origLabel, url, title string
+	blockID               doc.ID
 }
 
-type mdSpan struct {
-	start uint32
-	end   uint32
-}
+type mdSpan struct{ start, end uint32 }
 
-// mdDraftNode is a lightweight Phase-1 block node whose inline text is parsed
-// in Phase 2 once the full LinkRefTable has been collected.
 type mdDraftNode struct {
 	id         doc.ID
 	kind       doc.Kind
 	attrs      doc.Attrs
-	literal    string // for Code, Math, OpaqueBlock
+	literal    string
 	inlineLns  []mdSpan
-	singleLine bool // Heading, Figure caption (Lines: false)
+	singleLine bool
 	children   []*mdDraftNode
-	// List item head lines (hoisted from first Paragraph child in Phase 1/2).
-	itemHead []mdSpan
-	itemBody []*mdDraftNode
-	// Table structure.
-	tableCols []profile.Align
-	tableRows [][]mdSpan
+	itemHead   []mdSpan
+	itemBody   []*mdDraftNode
+	tableCols  []profile.Align
+	tableRows  [][]mdSpan
 }
 
 type mdParser struct {
@@ -203,8 +157,8 @@ type mdParser struct {
 	hasTilde     bool
 	hasFM        bool
 	hasTypst     bool
-	noSetext     bool // true for clipboard paste mode (ParseMarkdownSlice)
-	sliceMode    bool // true when building fresh (id==0) slice nodes without Snapshot/Provenance
+	noSetext     bool
+	sliceMode    bool
 	lastRefLabel string
 	codeMS       *doc.MarkSet
 }
@@ -235,15 +189,87 @@ func (p *mdParser) setProv(id doc.ID, rawStart, rawEnd, leadStart, leadEnd uint3
 	if p.prov == nil {
 		return
 	}
-	pr := doc.Provenance{
-		Raw:        p.slice(rawStart, rawEnd),
-		OrigPrefix: origPrefix,
-		Style:      style,
-	}
+	pr := doc.Provenance{Raw: p.slice(rawStart, rawEnd), OrigPrefix: origPrefix, Style: style}
 	if leadEnd > leadStart {
 		pr.LeadTrivia = p.slice(leadStart, leadEnd)
 	}
 	p.prov[id] = pr
+}
+
+func (p *mdParser) canon0(kind doc.Kind) doc.Attrs {
+	return p.schema.Canonical(kind, doc.Attrs{})
+}
+
+func (p *mdParser) canon1(kind doc.Kind, num uint16, val doc.Value) doc.Attrs {
+	return p.schema.Canonical(kind, doc.MakeAttrs(doc.Field{Num: num, Value: val}))
+}
+
+func (p *mdParser) canon2(kind doc.Kind, n1 uint16, v1 doc.Value, n2 uint16, v2 doc.Value) doc.Attrs {
+	return p.schema.Canonical(kind, doc.MakeAttrs(doc.Field{Num: n1, Value: v1}, doc.Field{Num: n2, Value: v2}))
+}
+
+func (p *mdParser) opaqueInline(flavor, raw, slotText string) *doc.Node {
+	return doc.NewNodeWithID(p.allocID(), profile.OpaqueInline,
+		p.canon2(profile.OpaqueInline, profile.FieldFlavor, doc.Text(flavor), profile.FieldRaw, doc.Text(raw)),
+		"", doc.InlineSlot(doc.TextItem(slotText, p.marks.Empty())))
+}
+
+func splitMDLines(src []byte, startOff uint32) []mdLine {
+	n := uint32(len(src))
+	lines := make([]mdLine, 0, max(len(src)/48, 8))
+	for pos := startOff; pos < n; {
+		le := pos + uint32(findNewline(src[pos:]))
+		ce := le
+		if ce > pos && src[ce-1] == '\r' {
+			ce--
+		}
+		lines = append(lines, mdLine{pos, ce, pos, ce})
+		pos = min(le+1, n)
+	}
+	return lines
+}
+
+func (c *MDCodec) newParser(src []byte, sf *doc.SourceFile, marks *doc.Interner, noSetext, sliceMode bool) *mdParser {
+	p := &mdParser{
+		codec: c, schema: c.schema, marks: marks, sf: sf, src: src,
+		hasDelim: c.caps.Has(vocab.CapUnderscoreEmphasis), hasHTML: c.caps.Has(vocab.CapOpaqueHTML),
+		hasRefLink: c.caps.Has(vocab.CapRefLinks), hasSetext: c.caps.Has(vocab.CapSetextHeading) && !noSetext,
+		hasIndCode: c.caps.Has(vocab.CapIndentedCode), hasTilde: c.caps.Has(vocab.CapTildeFence),
+		hasFM: c.caps.Has(vocab.CapFrontmatter), hasTypst: c.caps.Has(vocab.CapMathTypst),
+		noSetext: noSetext, sliceMode: sliceMode,
+	}
+	if !sliceMode {
+		p.prov = make(map[doc.ID]doc.Provenance, max(len(src)/64, 8))
+	}
+	return p
+}
+
+func (p *mdParser) parseTopDrafts(src []byte, hasBOM bool) ([]*mdDraftNode, uint32) {
+	if len(src) == 0 {
+		return nil, 0
+	}
+	startOff := uint32(0)
+	if hasBOM {
+		startOff = 3
+	}
+	lines := splitMDLines(src, startOff)
+	var topDrafts []*mdDraftNode
+	prevEnd, lineIdx := uint32(0), 0
+	if p.hasFM && len(lines) >= 2 {
+		if fmEnd, delim, ok := matchMDFrontmatter(src, lines); ok {
+			bStart, bEnd := lines[0].origStart, lines[fmEnd].origEnd
+			id := p.allocID()
+			topDrafts = append(topDrafts, &mdDraftNode{
+				id: id, kind: profile.OpaqueBlock,
+				attrs:   p.canon1(profile.OpaqueBlock, profile.FieldFlavor, doc.Text("frontmatter")),
+				literal: sanitizeMDLiteral(src[bStart:bEnd]),
+			})
+			p.setProv(id, bStart, bEnd, prevEnd, bStart, "", doc.StyleToken{Delim: delim, FenceLen: 3})
+			prevEnd, lineIdx = bEnd, fmEnd+1
+		}
+	}
+	bodyDrafts, lastEnd := p.parseBlockSlice(lines[lineIdx:], "", 0, prevEnd)
+	return append(topDrafts, bodyDrafts...), lastEnd
 }
 
 func (c *MDCodec) parseSliceNodes(src []byte, noSetext bool) ([]*doc.Node, *doc.Interner) {
@@ -251,67 +277,9 @@ func (c *MDCodec) parseSliceNodes(src []byte, noSetext bool) ([]*doc.Node, *doc.
 	if len(src) == 0 {
 		return nil, marks
 	}
-	p := &mdParser{
-		codec:      c,
-		schema:     c.schema,
-		marks:      marks,
-		src:        src,
-		hasDelim:   c.caps.Has(vocab.CapUnderscoreEmphasis),
-		hasHTML:    c.caps.Has(vocab.CapOpaqueHTML),
-		hasRefLink: c.caps.Has(vocab.CapRefLinks),
-		hasSetext:  c.caps.Has(vocab.CapSetextHeading) && !noSetext,
-		hasIndCode: c.caps.Has(vocab.CapIndentedCode),
-		hasTilde:   c.caps.Has(vocab.CapTildeFence),
-		hasFM:      c.caps.Has(vocab.CapFrontmatter),
-		hasTypst:   c.caps.Has(vocab.CapMathTypst),
-		noSetext:   noSetext,
-		sliceMode:  true,
-	}
 	hasBOM := len(src) >= 3 && src[0] == 0xEF && src[1] == 0xBB && src[2] == 0xBF
-	startOff := uint32(0)
-	if hasBOM {
-		startOff = 3
-	}
-	n := uint32(len(src))
-	lines := make([]mdLine, 0, max(len(src)/48, 8))
-	pos := startOff
-	for pos < n {
-		nl := findNewline(src[pos:])
-		le := pos + uint32(nl)
-		contentEnd := le
-		if contentEnd > pos && src[contentEnd-1] == '\r' {
-			contentEnd--
-		}
-		lines = append(lines, mdLine{
-			origStart:  pos,
-			origEnd:    contentEnd,
-			innerStart: pos,
-			innerEnd:   contentEnd,
-		})
-		if le < n {
-			pos = le + 1
-		} else {
-			pos = n
-		}
-	}
-	var topDrafts []*mdDraftNode
-	lineIdx := 0
-	if p.hasFM && len(lines) >= 2 {
-		if fmEnd, _, ok := matchMDFrontmatter(src, lines); ok {
-			bStart := lines[0].origStart
-			bEnd := lines[fmEnd].origEnd
-			topDrafts = append(topDrafts, &mdDraftNode{
-				kind: profile.OpaqueBlock,
-				attrs: p.schema.Canonical(profile.OpaqueBlock, doc.MakeAttrs(
-					doc.Field{Num: profile.FieldFlavor, Value: doc.Text("frontmatter")},
-				)),
-				literal: sanitizeMDLiteral(src[bStart:bEnd]),
-			})
-			lineIdx = fmEnd + 1
-		}
-	}
-	bodyDrafts, _ := p.parseBlockSlice(lines[lineIdx:], "", 0, 0)
-	topDrafts = append(topDrafts, bodyDrafts...)
+	p := c.newParser(src, nil, marks, noSetext, true)
+	topDrafts, _ := p.parseTopDrafts(src, hasBOM)
 	topNodes := make([]*doc.Node, len(topDrafts))
 	for i, d := range topDrafts {
 		topNodes[i] = p.materialize(d)
@@ -323,110 +291,24 @@ func (c *MDCodec) parse(src []byte, noSetext bool) (*doc.Snapshot, error) {
 	marks := doc.NewInterner()
 	rawCopy := bytes.Clone(src)
 	hasBOM := len(rawCopy) >= 3 && rawCopy[0] == 0xEF && rawCopy[1] == 0xBB && rawCopy[2] == 0xBF
-	hasCRLF := false
-	if nl := findNewline(rawCopy); nl < len(rawCopy) && nl > 0 && rawCopy[nl-1] == '\r' {
-		hasCRLF = true
-	}
+	nl := findNewline(rawCopy)
+	hasCRLF := nl < len(rawCopy) && nl > 0 && rawCopy[nl-1] == '\r'
 	var sf *doc.SourceFile
 	if len(rawCopy) > 0 {
-		sf = &doc.SourceFile{
-			Bytes:   rawCopy,
-			Hash:    sha256.Sum256(rawCopy),
-			HasCRLF: hasCRLF,
-			HasBOM:  hasBOM,
-		}
+		sf = &doc.SourceFile{Bytes: rawCopy, Hash: sha256.Sum256(rawCopy), HasCRLF: hasCRLF, HasBOM: hasBOM}
 	}
-
-	p := &mdParser{
-		codec:      c,
-		schema:     c.schema,
-		marks:      marks,
-		sf:         sf,
-		src:        rawCopy,
-		prov:       make(map[doc.ID]doc.Provenance, max(len(rawCopy)/64, 8)),
-		hasDelim:   c.caps.Has(vocab.CapUnderscoreEmphasis),
-		hasHTML:    c.caps.Has(vocab.CapOpaqueHTML),
-		hasRefLink: c.caps.Has(vocab.CapRefLinks),
-		hasSetext:  c.caps.Has(vocab.CapSetextHeading) && !noSetext,
-		hasIndCode: c.caps.Has(vocab.CapIndentedCode),
-		hasTilde:   c.caps.Has(vocab.CapTildeFence),
-		hasFM:      c.caps.Has(vocab.CapFrontmatter),
-		hasTypst:   c.caps.Has(vocab.CapMathTypst),
-		noSetext:   noSetext,
-	}
-
+	p := c.newParser(rawCopy, sf, marks, noSetext, false)
 	rootID := p.allocID()
-	var topDrafts []*mdDraftNode
-
-	if len(rawCopy) > 0 {
-		startOff := uint32(0)
-		if hasBOM {
-			startOff = 3
-		}
-		n := uint32(len(rawCopy))
-		lines := make([]mdLine, 0, max(len(rawCopy)/48, 8))
-		pos := startOff
-		for pos < n {
-			nl := findNewline(rawCopy[pos:])
-			le := pos + uint32(nl)
-			contentEnd := le
-			if contentEnd > pos && rawCopy[contentEnd-1] == '\r' {
-				contentEnd--
-			}
-			lines = append(lines, mdLine{
-				origStart:  pos,
-				origEnd:    contentEnd,
-				innerStart: pos,
-				innerEnd:   contentEnd,
-			})
-			if le < n {
-				pos = le + 1
-			} else {
-				pos = n
-			}
-		}
-
-		prevEnd := uint32(0)
-		lineIdx := 0
-
-		// Byte-0 YAML/TOML frontmatter (§2.2).
-		if p.hasFM && len(lines) >= 2 {
-			if fmEnd, delim, ok := matchMDFrontmatter(rawCopy, lines); ok {
-				bStart := lines[0].origStart
-				bEnd := lines[fmEnd].origEnd
-				id := p.allocID()
-				lit := sanitizeMDLiteral(rawCopy[bStart:bEnd])
-				d := &mdDraftNode{
-					id:   id,
-					kind: profile.OpaqueBlock,
-					attrs: p.schema.Canonical(profile.OpaqueBlock, doc.MakeAttrs(
-						doc.Field{Num: profile.FieldFlavor, Value: doc.Text("frontmatter")},
-					)),
-					literal: lit,
-				}
-				p.setProv(id, bStart, bEnd, prevEnd, bStart, "", doc.StyleToken{Delim: delim, FenceLen: 3})
-				topDrafts = append(topDrafts, d)
-				prevEnd = bEnd
-				lineIdx = fmEnd + 1
-			}
-		}
-
-		bodyDrafts, lastEnd := p.parseBlockSlice(lines[lineIdx:], "", 0, prevEnd)
-		topDrafts = append(topDrafts, bodyDrafts...)
-		if lastEnd < n {
-			p.prov[rootID] = doc.Provenance{TrailTrivia: p.slice(lastEnd, n)}
-		}
+	topDrafts, lastEnd := p.parseTopDrafts(rawCopy, hasBOM)
+	if len(rawCopy) > 0 && lastEnd < uint32(len(rawCopy)) {
+		p.prov[rootID] = doc.Provenance{TrailTrivia: p.slice(lastEnd, uint32(len(rawCopy)))}
 	}
-
-	// Phase 2: materialize *doc.Node tree (parsing inlines with complete LinkRefTable).
 	topNodes := make([]*doc.Node, len(topDrafts))
 	for i, d := range topDrafts {
 		topNodes[i] = p.materialize(d)
 	}
 	assignChildOrds(topNodes)
-
-	root := doc.NewNodeWithID(rootID, profile.Page, doc.Attrs{}, "", doc.BlockSlot(topNodes...))
-	snap, err := doc.NewSnapshot(c.schema, marks, root, uint64(p.nextID)+1)
+	snap, err := doc.NewSnapshot(c.schema, marks, doc.NewNodeWithID(rootID, profile.Page, doc.Attrs{}, "", doc.BlockSlot(topNodes...)), uint64(p.nextID)+1)
 	if err != nil {
 		return nil, err
 	}
@@ -436,23 +318,21 @@ func (c *MDCodec) parse(src []byte, noSetext bool) (*doc.Snapshot, error) {
 	return snap, nil
 }
 
+func (p *mdParser) materializeChildren(drafts []*mdDraftNode) []*doc.Node {
+	kids := make([]*doc.Node, len(drafts))
+	for i, c := range drafts {
+		kids[i] = p.materialize(c)
+	}
+	assignChildOrds(kids)
+	return kids
+}
+
 func (p *mdParser) materialize(d *mdDraftNode) *doc.Node {
 	switch d.kind {
-	case profile.Paragraph:
-		items := p.parseMDInlineLines(d.inlineLns, false)
-		return doc.NewNodeWithID(d.id, profile.Paragraph, d.attrs, "", doc.InlineSlot(items...))
-
-	case profile.Heading:
-		items := p.parseMDInlineLines(d.inlineLns, true)
-		return doc.NewNodeWithID(d.id, profile.Heading, d.attrs, "", doc.InlineSlot(items...))
-
-	case profile.Figure:
-		items := p.parseMDInlineLines(d.inlineLns, true)
-		return doc.NewNodeWithID(d.id, profile.Figure, d.attrs, "", doc.InlineSlot(items...))
-
+	case profile.Paragraph, profile.Heading, profile.Figure:
+		return doc.NewNodeWithID(d.id, d.kind, d.attrs, "", doc.InlineSlot(p.parseMDInlineLines(d.inlineLns, d.singleLine)...))
 	case profile.Divider:
 		return doc.NewNodeWithID(d.id, profile.Divider, d.attrs, "")
-
 	case profile.Code, profile.Math, profile.OpaqueBlock:
 		var slot doc.Slot
 		if d.literal != "" {
@@ -461,36 +341,19 @@ func (p *mdParser) materialize(d *mdDraftNode) *doc.Node {
 			slot = doc.InlineSlot()
 		}
 		return doc.NewNodeWithID(d.id, d.kind, d.attrs, "", slot)
-
 	case profile.Quote, profile.List:
-		kids := make([]*doc.Node, len(d.children))
-		for i, c := range d.children {
-			kids[i] = p.materialize(c)
-		}
-		assignChildOrds(kids)
-		return doc.NewNodeWithID(d.id, d.kind, d.attrs, "", doc.BlockSlot(kids...))
-
+		return doc.NewNodeWithID(d.id, d.kind, d.attrs, "", doc.BlockSlot(p.materializeChildren(d.children)...))
 	case profile.Item:
-		headItems := p.parseMDInlineLines(d.itemHead, false)
-		bodyNodes := make([]*doc.Node, len(d.itemBody))
-		for i, c := range d.itemBody {
-			bodyNodes[i] = p.materialize(c)
-		}
-		assignChildOrds(bodyNodes)
-		return doc.NewNodeWithID(d.id, profile.Item, d.attrs, "", doc.InlineSlot(headItems...), doc.BlockSlot(bodyNodes...))
-
+		return doc.NewNodeWithID(d.id, profile.Item, d.attrs, "",
+			doc.InlineSlot(p.parseMDInlineLines(d.itemHead, false)...),
+			doc.BlockSlot(p.materializeChildren(d.itemBody)...))
 	case profile.Table:
-		numCols := len(d.tableCols)
-		if numCols == 0 {
-			numCols = 1
-		}
+		numCols := max(len(d.tableCols), 1)
 		colRecs := make([]doc.Attrs, numCols)
 		for i := range numCols {
-			var cf []doc.Field
 			if i < len(d.tableCols) && d.tableCols[i] != profile.AlignStart {
-				cf = append(cf, doc.Field{Num: profile.FieldColumnAlign, Value: doc.Int(int64(d.tableCols[i]))})
+				colRecs[i] = doc.MakeAttrs(doc.Field{Num: profile.FieldColumnAlign, Value: doc.Int(int64(d.tableCols[i]))})
 			}
-			colRecs[i] = doc.MakeAttrs(cf...)
 		}
 		rows := make([]*doc.Node, len(d.tableRows))
 		for r, rawCells := range d.tableRows {
@@ -506,23 +369,19 @@ func (p *mdParser) materialize(d *mdDraftNode) *doc.Node {
 			rows[r] = doc.NewNodeWithID(p.allocID(), profile.Row, doc.Attrs{}, "", doc.BlockSlot(cells...))
 		}
 		assignChildOrds(rows)
-		attrs := p.schema.Canonical(profile.Table, doc.MakeAttrs(
-			doc.Field{Num: profile.FieldColumns, Value: doc.List(colRecs...)},
-			doc.Field{Num: profile.FieldHeader, Value: doc.Bool(true)},
-		))
-		return doc.NewNodeWithID(d.id, profile.Table, attrs, "", doc.BlockSlot(rows...))
+		return doc.NewNodeWithID(d.id, profile.Table, p.canon2(profile.Table,
+			profile.FieldColumns, doc.List(colRecs...),
+			profile.FieldHeader, doc.Bool(true),
+		), "", doc.BlockSlot(rows...))
 	}
 	return doc.NewNodeWithID(d.id, d.kind, d.attrs, "")
 }
 
-// sanitizeMDLiteral removes '\r', NUL, and doc.NodeByte (0x1A) and replaces
-// invalid UTF-8 sequences with U+FFFD so doc.Validate() always passes.
 func sanitizeMDLiteral(b []byte) string {
 	if len(b) == 0 {
 		return ""
 	}
-	clean := true
-	checkedUTF8 := false
+	clean, checkedUTF8 := true, false
 	for i := 0; i < len(b); i++ {
 		c := b[i]
 		if c == '\r' || c == 0 || c == doc.NodeByte {
@@ -543,15 +402,13 @@ func sanitizeMDLiteral(b []byte) string {
 	var sb strings.Builder
 	sb.Grow(len(b))
 	for i := 0; i < len(b); {
-		c := b[i]
-		if c < 0x80 {
+		if c := b[i]; c < 0x80 {
 			switch c {
 			case '\r':
+				sb.WriteByte('\n')
 				if i+1 < len(b) && b[i+1] == '\n' {
-					sb.WriteByte('\n')
 					i += 2
 				} else {
-					sb.WriteByte('\n')
 					i++
 				}
 			case 0, doc.NodeByte:
@@ -584,16 +441,13 @@ func matchMDFrontmatter(src []byte, lines []mdLine) (closeIdx int, delim byte, o
 	} else {
 		return 0, 0, false
 	}
-	l1 := src[lines[1].innerStart:lines[1].innerEnd]
-	if isMDBlankBytes(l1) {
+	if isBlankSeq(src[lines[1].innerStart:lines[1].innerEnd]) {
 		return 0, 0, false
 	}
 	for i := 1; i < len(lines); i++ {
-		li := trimRightMDSpaces(src[lines[i].innerStart:lines[i].innerEnd])
-		if delim == '-' && len(li) == 3 && ((li[0] == '-' && li[1] == '-' && li[2] == '-') || (li[0] == '.' && li[1] == '.' && li[2] == '.')) {
-			return i, delim, true
-		}
-		if delim == '+' && len(li) == 3 && li[0] == '+' && li[1] == '+' && li[2] == '+' {
+		li := trimRightSpaces(src[lines[i].innerStart:lines[i].innerEnd])
+		if len(li) == 3 && ((delim == '-' && ((li[0] == '-' && li[1] == '-' && li[2] == '-') || (li[0] == '.' && li[1] == '.' && li[2] == '.'))) ||
+			(delim == '+' && li[0] == '+' && li[1] == '+' && li[2] == '+')) {
 			return i, delim, true
 		}
 	}
@@ -602,213 +456,123 @@ func matchMDFrontmatter(src []byte, lines []mdLine) (closeIdx int, delim byte, o
 
 func (p *mdParser) parseBlockSlice(lines []mdLine, origPrefix string, depth int, prevEnd uint32) ([]*mdDraftNode, uint32) {
 	var out []*mdDraftNode
-	i := 0
-	n := len(lines)
-
-	for i < n {
+	for i, n := 0, len(lines); i < n; {
 		ln := lines[i]
 		text := p.src[ln.innerStart:ln.innerEnd]
-		if isMDBlankBytes(text) {
+		if isBlankSeq(text) {
 			i++
 			continue
 		}
+		var d *mdDraftNode
+		var next int
+		var end uint32
 		if depth >= maxMDNestingDepth {
-			d, next, end := p.parseMDParagraphOrSpecial(lines, i, origPrefix, prevEnd)
-			out = append(out, d)
-			prevEnd = end
-			i = next
-			continue
-		}
-
-		indent, stripped := countMDIndentCols(text)
-		bStart := ln.origStart
-
-		// 1. 4-space indented code block.
-		if p.hasIndCode && indent >= 4 {
-			d, next, end := p.parseIndentedCode(lines, i, origPrefix, prevEnd)
-			out = append(out, d)
-			prevEnd = end
-			i = next
-			continue
-		}
-
-		rest := text[stripped:]
-		c0 := rest[0]
-
-		// 2. Fenced code block (``` or ~~~).
-		if c0 == '`' || (c0 == '~' && p.hasTilde) {
-			if delim, fLen, info, ok := matchMDFencedCodeOpen(rest); ok {
-				d, next, end := p.parseFencedCode(lines, i, origPrefix, prevEnd, indent, delim, fLen, info)
-				out = append(out, d)
-				prevEnd = end
-				i = next
-				continue
-			}
-		}
-
-		// 3. Math block ($$).
-		if c0 == '$' && len(rest) >= 2 && rest[1] == '$' {
-			if fLen, dialect, ok := matchMDMathBlockOpen(rest); ok {
-				d, next, end := p.parseMathBlock(lines, i, origPrefix, prevEnd, fLen, dialect)
-				out = append(out, d)
-				prevEnd = end
-				i = next
-				continue
-			}
-		}
-
-		// 4. ATX heading.
-		if c0 == '#' {
-			if level, cOff, cLen, hasClosing, ok := matchATXHeading(rest); ok {
-				bEnd := ln.origEnd
-				var flags uint8
-				if hasClosing {
-					flags |= mdFlagClosingHashes
+			d, next, end = p.parseMDParagraphOrSpecial(lines, i, origPrefix, prevEnd)
+		} else {
+			indent, stripped := countMDIndentCols(text)
+			bStart, rest := ln.origStart, text[stripped:]
+			switch c0 := rest[0]; {
+			case p.hasIndCode && indent >= 4:
+				d, next, end = p.parseIndentedCode(lines, i, origPrefix, prevEnd)
+			case c0 == '`' || (c0 == '~' && p.hasTilde):
+				if delim, fLen, info, ok := matchMDFencedCodeOpen(rest); ok {
+					d, next, end = p.parseFencedBlock(lines, i, origPrefix, prevEnd, indent, delim, fLen, info, false)
 				}
-				id := p.allocID()
-				var lns []mdSpan
-				if cLen > 0 {
-					s0 := ln.innerStart + uint32(stripped+cOff)
-					lns = []mdSpan{{start: s0, end: s0 + uint32(cLen)}}
+			case c0 == '$' && len(rest) >= 2 && rest[1] == '$':
+				if fLen, dialect, ok := matchMDMathBlockOpen(rest); ok {
+					d, next, end = p.parseFencedBlock(lines, i, origPrefix, prevEnd, 0, '$', fLen, dialect, true)
 				}
-				d := &mdDraftNode{
-					id:         id,
-					kind:       profile.Heading,
-					attrs:      p.schema.Canonical(profile.Heading, doc.MakeAttrs(doc.Field{Num: profile.FieldLevel, Value: doc.Int(int64(level))})),
-					inlineLns:  lns,
-					singleLine: true,
+			case c0 == '#':
+				if level, cOff, cLen, hasClosing, ok := matchATXHeading(rest); ok {
+					var flags uint8
+					if hasClosing {
+						flags |= mdFlagClosingHashes
+					}
+					var lns []mdSpan
+					if cLen > 0 {
+						s0 := ln.innerStart + uint32(stripped+cOff)
+						lns = []mdSpan{{s0, s0 + uint32(cLen)}}
+					}
+					id := p.allocID()
+					d = &mdDraftNode{
+						id: id, kind: profile.Heading, singleLine: true, inlineLns: lns,
+						attrs: p.canon1(profile.Heading, profile.FieldLevel, doc.Int(int64(level))),
+					}
+					p.setProv(id, bStart, ln.origEnd, prevEnd, bStart, origPrefix, doc.StyleToken{Variant: variantHeadingATX, Delim: '#', Flags: flags})
+					next, end = i+1, ln.origEnd
 				}
-				p.setProv(id, bStart, bEnd, prevEnd, bStart, origPrefix, doc.StyleToken{Variant: variantHeadingATX, Delim: '#', Flags: flags})
-				out = append(out, d)
-				prevEnd = bEnd
-				i++
-				continue
-			}
-		}
-
-		// 5. Thematic break.
-		if c0 == '-' || c0 == '*' || c0 == '_' {
-			if delim, ok := matchThematicBreak(rest); ok {
-				bEnd := ln.origEnd
-				id := p.allocID()
-				d := &mdDraftNode{
-					id:    id,
-					kind:  profile.Divider,
-					attrs: p.schema.Canonical(profile.Divider, doc.Attrs{}),
+			case c0 == '-' || c0 == '*' || c0 == '_':
+				if delim, ok := matchThematicBreak(rest); ok {
+					id := p.allocID()
+					d = &mdDraftNode{id: id, kind: profile.Divider, attrs: p.canon0(profile.Divider)}
+					p.setProv(id, bStart, ln.origEnd, prevEnd, bStart, origPrefix, doc.StyleToken{Delim: delim})
+					next, end = i+1, ln.origEnd
+				} else if c0 != '_' {
+					if style, startNum, delim, _, ok := matchMDListMarker(rest); ok {
+						d, next, end = p.parseMDList(lines, i, origPrefix, depth, prevEnd, style, startNum, delim)
+					}
 				}
-				p.setProv(id, bStart, bEnd, prevEnd, bStart, origPrefix, doc.StyleToken{Delim: delim})
-				out = append(out, d)
-				prevEnd = bEnd
-				i++
-				continue
-			}
-		}
-
-		// 6. Blockquote.
-		if c0 == '>' {
-			d, next, end := p.parseBlockQuote(lines, i, origPrefix, depth, prevEnd)
-			out = append(out, d)
-			prevEnd = end
-			i = next
-			continue
-		}
-
-		// 7. List.
-		if c0 == '-' || c0 == '*' || c0 == '+' || (c0 >= '0' && c0 <= '9') {
-			if style, startNum, delim, _, ok := matchMDListMarker(rest); ok {
-				d, next, end := p.parseMDList(lines, i, origPrefix, depth, prevEnd, style, startNum, delim)
-				out = append(out, d)
-				prevEnd = end
-				i = next
-				continue
-			}
-		}
-
-		// 8. HTML block (CM §4.6 types 1-7).
-		if p.hasHTML && c0 == '<' {
-			if htmlType := matchHTMLBlockStart(rest, true); htmlType > 0 {
-				d, next, end := p.parseHTMLBlock(lines, i, origPrefix, prevEnd, htmlType)
-				out = append(out, d)
-				prevEnd = end
-				i = next
-				continue
-			}
-		}
-
-		// 9. Footnote def ([^label]:) or Link RefDef ([label]: url).
-		if c0 == '[' {
-			if p.hasRefLink && len(rest) >= 4 && rest[1] == '^' {
-				if d, next, end, ok := p.tryParseFootnoteDef(lines, i, origPrefix, prevEnd); ok {
-					out = append(out, d)
-					prevEnd = end
-					i = next
-					continue
+			case c0 == '>':
+				d, next, end = p.parseBlockQuote(lines, i, origPrefix, depth, prevEnd)
+			case c0 == '+' || (c0 >= '0' && c0 <= '9'):
+				if style, startNum, delim, _, ok := matchMDListMarker(rest); ok {
+					d, next, end = p.parseMDList(lines, i, origPrefix, depth, prevEnd, style, startNum, delim)
+				}
+			case p.hasHTML && c0 == '<':
+				if htmlType := matchHTMLBlockStart(rest, true); htmlType > 0 {
+					d, next, end = p.parseHTMLBlock(lines, i, origPrefix, prevEnd, htmlType)
+				}
+			case p.hasRefLink && c0 == '[':
+				if len(rest) >= 4 && rest[1] == '^' {
+					if fd, fn, fe, ok := p.tryParseFootnoteDef(lines, i, origPrefix, prevEnd); ok {
+						d, next, end = fd, fn, fe
+					}
+				}
+				if d == nil {
+					if rd, rn, re, ok := p.tryParseRefDef(lines, i, origPrefix, prevEnd); ok {
+						d, next, end = rd, rn, re
+					}
 				}
 			}
-			if p.hasRefLink {
-				if d, next, end, ok := p.tryParseRefDef(lines, i, origPrefix, prevEnd); ok {
-					out = append(out, d)
-					prevEnd = end
-					i = next
-					continue
-				}
+			if d == nil {
+				d, next, end = p.parseMDParagraphOrSpecial(lines, i, origPrefix, prevEnd)
 			}
 		}
-
-		// 10. GFM table, Setext heading, standalone image, or paragraph.
-		d, next, end := p.parseMDParagraphOrSpecial(lines, i, origPrefix, prevEnd)
 		out = append(out, d)
-		prevEnd = end
-		i = next
+		prevEnd, i = end, next
 	}
 	return out, prevEnd
 }
 
 func (p *mdParser) parseIndentedCode(lines []mdLine, startIdx int, origPrefix string, prevEnd uint32) (*mdDraftNode, int, uint32) {
-	i := startIdx
 	lastNonBlank := startIdx
-	for i < len(lines) {
+	for i := startIdx; i < len(lines); i++ {
 		txt := p.src[lines[i].innerStart:lines[i].innerEnd]
-		if isMDBlankBytes(txt) {
-			i++
+		if isBlankSeq(txt) {
 			continue
 		}
 		if ind, _ := countMDIndentCols(txt); ind < 4 {
 			break
 		}
 		lastNonBlank = i
-		i++
 	}
-	endIdx := lastNonBlank
-	bStart := lines[startIdx].origStart
-	bEnd := lines[endIdx].origEnd
-
+	bStart, bEnd := lines[startIdx].origStart, lines[lastNonBlank].origEnd
 	var sb strings.Builder
-	for k := startIdx; k <= endIdx; k++ {
+	for k := startIdx; k <= lastNonBlank; k++ {
 		if k > startIdx {
 			sb.WriteByte('\n')
 		}
 		txt := p.src[lines[k].innerStart:lines[k].innerEnd]
-		off := stripMDIndentCols(txt, 4)
-		sb.WriteString(sanitizeMDLiteral(txt[off:]))
+		sb.WriteString(sanitizeMDLiteral(txt[stripMDIndentCols(txt, 4):]))
 	}
 	id := p.allocID()
-	d := &mdDraftNode{
-		id:      id,
-		kind:    profile.Code,
-		attrs:   p.schema.Canonical(profile.Code, doc.Attrs{}),
-		literal: sb.String(),
-	}
 	p.setProv(id, bStart, bEnd, prevEnd, bStart, origPrefix, doc.StyleToken{Variant: variantCodeIndented, Indent: 4})
-	return d, endIdx + 1, bEnd
+	return &mdDraftNode{id: id, kind: profile.Code, attrs: p.canon0(profile.Code), literal: sb.String()}, lastNonBlank + 1, bEnd
 }
 
 func matchMDFencedCodeOpen(rest []byte) (delim byte, fLen uint8, info string, ok bool) {
 	delim = rest[0]
-	n := 0
-	for n < len(rest) && rest[n] == delim {
-		n++
-	}
+	n := countRun(rest, 0, delim)
 	if n < 3 {
 		return 0, 0, "", false
 	}
@@ -816,133 +580,64 @@ func matchMDFencedCodeOpen(rest []byte) (delim byte, fLen uint8, info string, ok
 	if delim == '`' && bytes.IndexByte(after, '`') >= 0 {
 		return 0, 0, "", false
 	}
-	lo, hi := trimMDSpacesOffsets(after)
-	if hi > lo {
+	if lo, hi := trimSpaceBounds(after); hi > lo {
 		info = sanitizeMDLiteral(after[lo:hi])
 	}
 	return delim, uint8(min(n, 255)), info, true
 }
 
-func (p *mdParser) parseFencedCode(lines []mdLine, startIdx int, origPrefix string, prevEnd uint32, openIndent int, delim byte, fLen uint8, info string) (*mdDraftNode, int, uint32) {
-	i := startIdx + 1
-	bodyEndIdx := len(lines) - 1
-	closeIdx := -1
-	for i < len(lines) {
+func matchMDMathBlockOpen(rest []byte) (fLen uint8, dialect string, ok bool) {
+	n := countRun(rest, 0, '$')
+	if n < 2 || bytes.IndexByte(rest[n:], '$') >= 0 {
+		return 0, "", false
+	}
+	if lo, hi := trimSpaceBounds(rest[n:]); hi > lo {
+		for k := lo; k < hi; k++ {
+			if mdCharTable[rest[n+k]]&mdChSpace != 0 {
+				return 0, "", false
+			}
+		}
+		dialect = strings.ToLower(string(rest[n+lo : n+hi]))
+	}
+	return uint8(min(n, 255)), dialect, true
+}
+
+func (p *mdParser) parseFencedBlock(lines []mdLine, startIdx int, origPrefix string, prevEnd uint32, openIndent int, delim byte, fLen uint8, info string, isMath bool) (*mdDraftNode, int, uint32) {
+	bodyEndIdx, endIdx := len(lines)-1, len(lines)-1
+	for i := startIdx + 1; i < len(lines); i++ {
 		txt := p.src[lines[i].innerStart:lines[i].innerEnd]
 		ind, st := countMDIndentCols(txt)
 		if ind < 4 && st < len(txt) && txt[st] == delim {
 			r := txt[st:]
-			cnt := 0
-			for cnt < len(r) && r[cnt] == delim {
-				cnt++
-			}
-			if cnt >= int(fLen) && isMDBlankBytes(r[cnt:]) {
-				closeIdx = i
-				bodyEndIdx = i - 1
+			if cnt := countRun(r, 0, delim); cnt >= int(fLen) && isBlankSeq(r[cnt:]) {
+				bodyEndIdx, endIdx = i-1, i
 				break
 			}
 		}
-		i++
 	}
-	endIdx := len(lines) - 1
-	if closeIdx >= 0 {
-		endIdx = closeIdx
-	}
-	bStart := lines[startIdx].origStart
-	bEnd := lines[endIdx].origEnd
-
+	bStart, bEnd := lines[startIdx].origStart, lines[endIdx].origEnd
 	var sb strings.Builder
 	for k := startIdx + 1; k <= bodyEndIdx; k++ {
 		if k > startIdx+1 {
 			sb.WriteByte('\n')
 		}
 		txt := p.src[lines[k].innerStart:lines[k].innerEnd]
-		off := stripMDIndentCols(txt, openIndent)
-		sb.WriteString(sanitizeMDLiteral(txt[off:]))
+		if !isMath && openIndent > 0 {
+			txt = txt[stripMDIndentCols(txt, openIndent):]
+		}
+		sb.WriteString(sanitizeMDLiteral(txt))
 	}
 	id := p.allocID()
-	d := &mdDraftNode{
-		id:      id,
-		kind:    profile.Code,
-		attrs:   p.schema.Canonical(profile.Code, doc.MakeAttrs(doc.Field{Num: profile.FieldInfo, Value: doc.Text(info)})),
-		literal: sb.String(),
+	if isMath {
+		dialect := profile.DialectTeX
+		if info == "typst" && p.hasTypst {
+			dialect = profile.DialectTypst
+		}
+		p.setProv(id, bStart, bEnd, prevEnd, bStart, origPrefix, doc.StyleToken{Variant: variantCodeFenced, Delim: '$', FenceLen: fLen})
+		return &mdDraftNode{id: id, kind: profile.Math, attrs: p.canon1(profile.Math, profile.FieldDialect, doc.Int(int64(dialect))), literal: sb.String()}, endIdx + 1, bEnd
 	}
 	p.setProv(id, bStart, bEnd, prevEnd, bStart, origPrefix, doc.StyleToken{Variant: variantCodeFenced, Delim: delim, FenceLen: fLen, Indent: uint8(openIndent)})
-	return d, endIdx + 1, bEnd
-}
-
-func matchMDMathBlockOpen(rest []byte) (fLen uint8, dialect string, ok bool) {
-	n := 0
-	for n < len(rest) && rest[n] == '$' {
-		n++
-	}
-	if n < 2 {
-		return 0, "", false
-	}
-	after := rest[n:]
-	if bytes.IndexByte(after, '$') >= 0 {
-		return 0, "", false
-	}
-	lo, hi := trimMDSpacesOffsets(after)
-	if hi > lo {
-		for k := lo; k < hi; k++ {
-			if mdCharTable[after[k]]&mdChSpace != 0 {
-				return 0, "", false
-			}
-		}
-		dialect = strings.ToLower(string(after[lo:hi]))
-	}
-	return uint8(min(n, 255)), dialect, true
-}
-
-func (p *mdParser) parseMathBlock(lines []mdLine, startIdx int, origPrefix string, prevEnd uint32, fLen uint8, dialectStr string) (*mdDraftNode, int, uint32) {
-	i := startIdx + 1
-	closeIdx := -1
-	bodyEndIdx := len(lines) - 1
-	for i < len(lines) {
-		txt := p.src[lines[i].innerStart:lines[i].innerEnd]
-		ind, st := countMDIndentCols(txt)
-		if ind < 4 && st < len(txt) && txt[st] == '$' {
-			r := txt[st:]
-			cnt := 0
-			for cnt < len(r) && r[cnt] == '$' {
-				cnt++
-			}
-			if cnt >= int(fLen) && isMDBlankBytes(r[cnt:]) {
-				closeIdx = i
-				bodyEndIdx = i - 1
-				break
-			}
-		}
-		i++
-	}
-	endIdx := len(lines) - 1
-	if closeIdx >= 0 {
-		endIdx = closeIdx
-	}
-	bStart := lines[startIdx].origStart
-	bEnd := lines[endIdx].origEnd
-
-	var sb strings.Builder
-	for k := startIdx + 1; k <= bodyEndIdx; k++ {
-		if k > startIdx+1 {
-			sb.WriteByte('\n')
-		}
-		sb.WriteString(sanitizeMDLiteral(p.src[lines[k].innerStart:lines[k].innerEnd]))
-	}
-	dialect := profile.DialectTeX
-	if dialectStr == "typst" && p.hasTypst {
-		dialect = profile.DialectTypst
-	}
-	id := p.allocID()
-	d := &mdDraftNode{
-		id:      id,
-		kind:    profile.Math,
-		attrs:   p.schema.Canonical(profile.Math, doc.MakeAttrs(doc.Field{Num: profile.FieldDialect, Value: doc.Int(int64(dialect))})),
-		literal: sb.String(),
-	}
-	p.setProv(id, bStart, bEnd, prevEnd, bStart, origPrefix, doc.StyleToken{Variant: variantCodeFenced, Delim: '$', FenceLen: fLen})
-	return d, endIdx + 1, bEnd
+	return &mdDraftNode{id: id, kind: profile.Code, attrs: p.canon1(profile.Code, profile.FieldInfo, doc.Text(info)), literal: sb.String()}, endIdx + 1, bEnd
 }
 
 func (p *mdParser) parseBlockQuote(lines []mdLine, startIdx int, origPrefix string, depth int, prevEnd uint32) (*mdDraftNode, int, uint32) {
@@ -957,45 +652,25 @@ func (p *mdParser) parseBlockQuote(lines []mdLine, startIdx int, origPrefix stri
 			if after < len(txt) && (txt[after] == ' ' || txt[after] == '\t') {
 				after++
 			}
-			sub = append(sub, mdLine{
-				origStart:  ln.origStart,
-				origEnd:    ln.origEnd,
-				innerStart: ln.innerStart + uint32(after),
-				innerEnd:   ln.innerEnd,
-			})
+			sub = append(sub, mdLine{ln.origStart, ln.origEnd, ln.innerStart + uint32(after), ln.innerEnd})
 			i++
 			continue
 		}
-		if i > startIdx && !isMDBlankBytes(txt) && !isMDBlockInterrupt(txt, p.hasHTML) {
+		if i > startIdx && !isBlankSeq(txt) && !isMDBlockInterrupt(txt, p.hasHTML) {
 			prev := sub[len(sub)-1]
-			prevTxt := p.src[prev.innerStart:prev.innerEnd]
-			if !isMDBlankBytes(prevTxt) && !isQuoteNonLazyPrev(prevTxt) {
-				sub = append(sub, mdLine{
-					origStart:  ln.origStart,
-					origEnd:    ln.origEnd,
-					innerStart: ln.innerStart,
-					innerEnd:   ln.innerEnd,
-				})
+			if prevTxt := p.src[prev.innerStart:prev.innerEnd]; !isBlankSeq(prevTxt) && !isQuoteNonLazyPrev(prevTxt) {
+				sub = append(sub, ln)
 				i++
 				continue
 			}
 		}
 		break
 	}
-	bStart := lines[startIdx].origStart
-	bEnd := lines[i-1].origEnd
-
+	bStart, bEnd := lines[startIdx].origStart, lines[i-1].origEnd
 	qID := p.allocID()
-	childPrefix := appendMDPrefix(origPrefix, "> ")
-	children, _ := p.parseBlockSlice(sub, childPrefix, depth+1, bStart)
-	d := &mdDraftNode{
-		id:       qID,
-		kind:     profile.Quote,
-		attrs:    p.schema.Canonical(profile.Quote, doc.Attrs{}),
-		children: children,
-	}
+	children, _ := p.parseBlockSlice(sub, origPrefix+"> ", depth+1, bStart)
 	p.setProv(qID, bStart, bEnd, prevEnd, bStart, origPrefix, doc.StyleToken{Delim: '>'})
-	return d, i, bEnd
+	return &mdDraftNode{id: qID, kind: profile.Quote, attrs: p.canon0(profile.Quote), children: children}, i, bEnd
 }
 
 func isQuoteNonLazyPrev(prevTxt []byte) bool {
@@ -1011,27 +686,21 @@ func isQuoteNonLazyPrev(prevTxt []byte) bool {
 		return true
 	}
 	if r[0] == '`' || r[0] == '~' {
-		if _, _, _, ok := matchMDFencedCodeOpen(r); ok {
-			return true
-		}
+		_, _, _, ok := matchMDFencedCodeOpen(r)
+		return ok
 	}
 	return false
 }
 
 func (p *mdParser) parseMDList(lines []mdLine, startIdx int, origPrefix string, depth int, prevEnd uint32, style profile.ListStyle, startNum int, delim byte) (*mdDraftNode, int, uint32) {
-	bStart := lines[startIdx].origStart
-	listID := p.allocID()
+	bStart, listID := lines[startIdx].origStart, p.allocID()
 	var items []*mdDraftNode
-	i := startIdx
-	prevItemEnd := bStart
-	isLoose := false
+	i, prevItemEnd, isLoose := startIdx, bStart, false
 
 	for i < len(lines) {
-		sawBlank := false
-		j := i
-		for j < len(lines) && isMDBlankBytes(p.src[lines[j].innerStart:lines[j].innerEnd]) {
-			sawBlank = true
-			j++
+		sawBlank, j := false, i
+		for j < len(lines) && isBlankSeq(p.src[lines[j].innerStart:lines[j].innerEnd]) {
+			sawBlank, j = true, j+1
 		}
 		if j >= len(lines) {
 			break
@@ -1053,75 +722,38 @@ func (p *mdParser) parseMDList(lines []mdLine, startIdx int, origPrefix string, 
 			isLoose = true
 		}
 		i = j
-
-		contentIndent := ind + mLen
-		itemStart := lines[i].origStart
-
+		contentIndent, itemStart := ind+mLen, lines[i].origStart
 		afterMarker := rest[mLen:]
-		task := profile.NoTask
-		var itemFlags uint8
-		taskSkip := 0
+		task, itemFlags, taskSkip := profile.NoTask, uint8(0), 0
 		if len(afterMarker) >= 3 && afterMarker[0] == '[' && afterMarker[2] == ']' && (len(afterMarker) == 3 || afterMarker[3] == ' ' || afterMarker[3] == '\t') {
-			switch afterMarker[1] {
-			case ' ':
-				task = profile.TaskOpen
-				taskSkip = 3
-				if len(afterMarker) > 3 {
-					taskSkip = 4
+			if afterMarker[1] == ' ' || afterMarker[1] == 'x' || afterMarker[1] == 'X' {
+				if afterMarker[1] == ' ' {
+					task = profile.TaskOpen
+				} else {
+					task = profile.TaskDone
+					if afterMarker[1] == 'X' {
+						itemFlags |= mdFlagUpperTaskX
+					}
 				}
-			case 'x':
-				task = profile.TaskDone
-				taskSkip = 3
-				if len(afterMarker) > 3 {
-					taskSkip = 4
-				}
-			case 'X':
-				task = profile.TaskDone
-				itemFlags |= mdFlagUpperTaskX
-				taskSkip = 3
-				if len(afterMarker) > 3 {
-					taskSkip = 4
-				}
+				taskSkip = min(4, len(afterMarker))
 			}
 		}
 
-		sub := []mdLine{{
-			origStart:  lines[i].origStart,
-			origEnd:    lines[i].origEnd,
-			innerStart: lines[i].innerStart + uint32(st+mLen+taskSkip),
-			innerEnd:   lines[i].innerEnd,
-		}}
-		lastNonBlank := i
-		k := i + 1
-		itemHasInternalBlank := false
-		sawBlankInItem := false
-		for k < len(lines) {
+		sub := []mdLine{{lines[i].origStart, lines[i].origEnd, lines[i].innerStart + uint32(st+mLen+taskSkip), lines[i].innerEnd}}
+		lastNonBlank, itemHasInternalBlank, sawBlankInItem := i, false, false
+		for k := i + 1; k < len(lines); k++ {
 			kt := p.src[lines[k].innerStart:lines[k].innerEnd]
-			if isMDBlankBytes(kt) {
-				sub = append(sub, mdLine{
-					origStart:  lines[k].origStart,
-					origEnd:    lines[k].origEnd,
-					innerStart: lines[k].innerStart,
-					innerEnd:   lines[k].innerEnd,
-				})
+			if isBlankSeq(kt) {
+				sub = append(sub, lines[k])
 				sawBlankInItem = true
-				k++
 				continue
 			}
 			kind, kst := countMDIndentCols(kt)
 			if kind >= contentIndent {
-				if sawBlankInItem {
-					itemHasInternalBlank = true
-				}
+				itemHasInternalBlank = itemHasInternalBlank || sawBlankInItem
 				cut := stripMDIndentCols(kt, contentIndent)
-				sub = append(sub, mdLine{
-					origStart:  lines[k].origStart,
-					origEnd:    lines[k].origEnd,
-					innerStart: lines[k].innerStart + uint32(cut),
-					innerEnd:   lines[k].innerEnd,
-				})
+				sub = append(sub, mdLine{lines[k].origStart, lines[k].origEnd, lines[k].innerStart + uint32(cut), lines[k].innerEnd})
 				lastNonBlank = k
-				k++
 				continue
 			}
 			if kind < 4 {
@@ -1130,78 +762,42 @@ func (p *mdParser) parseMDList(lines []mdLine, startIdx int, origPrefix string, 
 				}
 			}
 			if !sawBlankInItem && !isMDBlockInterrupt(kt, p.hasHTML) {
-				sub = append(sub, mdLine{
-					origStart:  lines[k].origStart,
-					origEnd:    lines[k].origEnd,
-					innerStart: lines[k].innerStart,
-					innerEnd:   lines[k].innerEnd,
-				})
+				sub = append(sub, lines[k])
 				lastNonBlank = k
-				k++
 				continue
 			}
 			break
 		}
 		sub = sub[:lastNonBlank-i+1]
-		if itemHasInternalBlank {
-			isLoose = true
-		}
+		isLoose = isLoose || itemHasInternalBlank
 
-		itemEnd := lines[lastNonBlank].origEnd
-		itemID := p.allocID()
-		itemPrefix := appendMDPrefix(origPrefix, spacesOf(contentIndent))
-		innerBlocks, _ := p.parseBlockSlice(sub, itemPrefix, depth+1, itemStart)
-
-		// Hoist first Paragraph child into profile.Item.Slot(0) (head); rest into Slot(1) (body).
+		itemEnd, itemID := lines[lastNonBlank].origEnd, p.allocID()
+		innerBlocks, _ := p.parseBlockSlice(sub, origPrefix+spacesOf(contentIndent), depth+1, itemStart)
 		var headLns []mdSpan
-		var body []*mdDraftNode
+		body := innerBlocks
 		if len(innerBlocks) > 0 && innerBlocks[0].kind == profile.Paragraph {
-			headLns = innerBlocks[0].inlineLns
-			body = innerBlocks[1:]
-		} else {
-			body = innerBlocks
+			headLns, body = innerBlocks[0].inlineLns, innerBlocks[1:]
 		}
-
-		item := &mdDraftNode{
-			id:       itemID,
-			kind:     profile.Item,
-			attrs:    p.schema.Canonical(profile.Item, doc.MakeAttrs(doc.Field{Num: profile.FieldTask, Value: doc.Int(int64(task))})),
-			itemHead: headLns,
-			itemBody: body,
-		}
+		items = append(items, &mdDraftNode{
+			id: itemID, kind: profile.Item, itemHead: headLns, itemBody: body,
+			attrs: p.canon1(profile.Item, profile.FieldTask, doc.Int(int64(task))),
+		})
 		p.setProv(itemID, itemStart, itemEnd, prevItemEnd, itemStart, origPrefix, doc.StyleToken{Delim: delim, Indent: uint8(min(contentIndent, 255)), Flags: itemFlags})
-		items = append(items, item)
-		prevItemEnd = itemEnd
-		i = lastNonBlank + 1
+		prevItemEnd, i = itemEnd, lastNonBlank+1
 	}
 
-	bEnd := prevItemEnd
 	variant := variantListTight
 	if isLoose {
 		variant = variantListLoose
 	}
-	attrs := p.schema.Canonical(profile.List, doc.MakeAttrs(
-		doc.Field{Num: profile.FieldListStyle, Value: doc.Int(int64(style))},
-		doc.Field{Num: profile.FieldListStart, Value: doc.Int(int64(startNum))},
-	))
-	list := &mdDraftNode{
-		id:       listID,
-		kind:     profile.List,
-		attrs:    attrs,
-		children: items,
-	}
-	p.setProv(listID, bStart, bEnd, prevEnd, bStart, origPrefix, doc.StyleToken{Variant: variant, Delim: delim})
-	return list, i, bEnd
-}
-
-func appendMDPrefix(base, add string) string {
-	if base == "" {
-		return add
-	}
-	if add == "" {
-		return base
-	}
-	return base + add
+	p.setProv(listID, bStart, prevItemEnd, prevEnd, bStart, origPrefix, doc.StyleToken{Variant: variant, Delim: delim})
+	return &mdDraftNode{
+		id: listID, kind: profile.List, children: items,
+		attrs: p.canon2(profile.List,
+			profile.FieldListStyle, doc.Int(int64(style)),
+			profile.FieldListStart, doc.Int(int64(startNum)),
+		),
+	}, i, prevItemEnd
 }
 
 func (p *mdParser) parseHTMLBlock(lines []mdLine, startIdx int, origPrefix string, prevEnd uint32, htmlType int) (*mdDraftNode, int, uint32) {
@@ -1209,49 +805,38 @@ func (p *mdParser) parseHTMLBlock(lines []mdLine, startIdx int, origPrefix strin
 	for i < len(lines) {
 		txt := p.src[lines[i].innerStart:lines[i].innerEnd]
 		if htmlType == 6 || htmlType == 7 {
-			if i > startIdx && isMDBlankBytes(txt) {
+			if i > startIdx && isBlankSeq(txt) {
 				i--
 				break
 			}
-		} else {
-			if isHTMLBlockEnd(txt, htmlType) {
-				break
-			}
+		} else if isHTMLBlockEnd(txt, htmlType) {
+			break
 		}
 		if i == len(lines)-1 {
 			break
 		}
 		i++
 	}
-	bStart := lines[startIdx].origStart
-	bEnd := lines[i].origEnd
-	id := p.allocID()
-	d := &mdDraftNode{
-		id:      id,
-		kind:    profile.OpaqueBlock,
-		attrs:   p.schema.Canonical(profile.OpaqueBlock, doc.MakeAttrs(doc.Field{Num: profile.FieldFlavor, Value: doc.Text("html")})),
-		literal: sanitizeMDLiteral(p.src[bStart:bEnd]),
-	}
+	bStart, bEnd, id := lines[startIdx].origStart, lines[i].origEnd, p.allocID()
 	p.setProv(id, bStart, bEnd, prevEnd, bStart, origPrefix, doc.StyleToken{})
-	return d, i + 1, bEnd
+	return &mdDraftNode{
+		id: id, kind: profile.OpaqueBlock, literal: sanitizeMDLiteral(p.src[bStart:bEnd]),
+		attrs: p.canon1(profile.OpaqueBlock, profile.FieldFlavor, doc.Text("html")),
+	}, i + 1, bEnd
 }
 
 func (p *mdParser) tryParseFootnoteDef(lines []mdLine, startIdx int, origPrefix string, prevEnd uint32) (*mdDraftNode, int, uint32, bool) {
 	ln := lines[startIdx]
-	txt := p.src[ln.innerStart:ln.innerEnd]
-	_, st := countMDIndentCols(txt)
-	rest := txt[st:]
+	_, st := countMDIndentCols(p.src[ln.innerStart:ln.innerEnd])
+	rest := p.src[ln.innerStart+uint32(st) : ln.innerEnd]
 	if len(rest) < 5 || rest[0] != '[' || rest[1] != '^' {
 		return nil, 0, 0, false
 	}
 	closeIdx := bytes.IndexByte(rest[2:], ']')
-	if closeIdx <= 0 {
+	if closeIdx <= 0 || closeIdx+3 >= len(rest) || rest[closeIdx+3] != ':' {
 		return nil, 0, 0, false
 	}
 	closeIdx += 2
-	if closeIdx+1 >= len(rest) || rest[closeIdx+1] != ':' {
-		return nil, 0, 0, false
-	}
 	label := sanitizeMDLiteral(rest[2:closeIdx])
 	bodyStart := closeIdx + 2
 	if bodyStart < len(rest) && (rest[bodyStart] == ' ' || rest[bodyStart] == '\t') {
@@ -1260,7 +845,7 @@ func (p *mdParser) tryParseFootnoteDef(lines []mdLine, startIdx int, origPrefix 
 	endIdx := startIdx
 	for k := startIdx + 1; k < len(lines); k++ {
 		kt := p.src[lines[k].innerStart:lines[k].innerEnd]
-		if isMDBlankBytes(kt) {
+		if isBlankSeq(kt) {
 			break
 		}
 		if ind, _ := countMDIndentCols(kt); ind < 4 {
@@ -1268,36 +853,25 @@ func (p *mdParser) tryParseFootnoteDef(lines []mdLine, startIdx int, origPrefix 
 		}
 		endIdx = k
 	}
-	bStart := ln.origStart
-	bEnd := lines[endIdx].origEnd
 	var sb strings.Builder
 	sb.WriteString(sanitizeMDLiteral(rest[bodyStart:]))
 	for k := startIdx + 1; k <= endIdx; k++ {
 		sb.WriteByte('\n')
 		kt := p.src[lines[k].innerStart:lines[k].innerEnd]
-		cut := stripMDIndentCols(kt, 4)
-		sb.WriteString(sanitizeMDLiteral(kt[cut:]))
+		sb.WriteString(sanitizeMDLiteral(kt[stripMDIndentCols(kt, 4):]))
 	}
-	id := p.allocID()
-	d := &mdDraftNode{
-		id:   id,
-		kind: profile.OpaqueBlock,
-		attrs: p.schema.Canonical(profile.OpaqueBlock, doc.MakeAttrs(
-			doc.Field{Num: profile.FieldFlavor, Value: doc.Text("footnote")},
-			doc.Field{Num: profile.FieldInfo, Value: doc.Text(label)},
-		)),
-		literal: sb.String(),
-	}
+	bStart, bEnd, id := ln.origStart, lines[endIdx].origEnd, p.allocID()
 	p.setProv(id, bStart, bEnd, prevEnd, bStart, origPrefix, doc.StyleToken{})
-	return d, endIdx + 1, bEnd, true
+	return &mdDraftNode{
+		id: id, kind: profile.OpaqueBlock, literal: sb.String(),
+		attrs: p.canon2(profile.OpaqueBlock, profile.FieldFlavor, doc.Text("footnote"), profile.FieldInfo, doc.Text(label)),
+	}, endIdx + 1, bEnd, true
 }
 
 func (p *mdParser) tryParseRefDef(lines []mdLine, startIdx int, origPrefix string, prevEnd uint32) (*mdDraftNode, int, uint32, bool) {
 	ln := lines[startIdx]
-	txt := p.src[ln.innerStart:ln.innerEnd]
-	_, st := countMDIndentCols(txt)
-	rest := txt[st:]
-	label, url, title, ok := parseRefDefLine(rest)
+	_, st := countMDIndentCols(p.src[ln.innerStart:ln.innerEnd])
+	label, url, title, ok := parseRefDefLine(p.src[ln.innerStart+uint32(st) : ln.innerEnd])
 	if !ok {
 		return nil, 0, 0, false
 	}
@@ -1305,33 +879,45 @@ func (p *mdParser) tryParseRefDef(lines []mdLine, startIdx int, origPrefix strin
 	if key == "" {
 		return nil, 0, 0, false
 	}
-
-	bStart := ln.origStart
-	bEnd := ln.origEnd
-	id := p.allocID()
-	d := &mdDraftNode{
-		id:   id,
-		kind: profile.OpaqueBlock,
-		attrs: p.schema.Canonical(profile.OpaqueBlock, doc.MakeAttrs(
-			doc.Field{Num: profile.FieldFlavor, Value: doc.Text("refdef")},
-			doc.Field{Num: profile.FieldInfo, Value: doc.Text(label)},
-		)),
-		literal: sanitizeMDLiteral(p.src[bStart:bEnd]),
-	}
+	bStart, bEnd, id := ln.origStart, ln.origEnd, p.allocID()
 	p.setProv(id, bStart, bEnd, prevEnd, bStart, origPrefix, doc.StyleToken{})
-
 	if p.refs == nil {
 		p.refs = make(map[string]mdRefEntry, 8)
 	}
 	if _, exists := p.refs[key]; !exists {
-		p.refs[key] = mdRefEntry{
-			origLabel: label,
-			url:       url,
-			title:     title,
-			blockID:   id,
-		}
+		p.refs[key] = mdRefEntry{origLabel: label, url: url, title: title, blockID: id}
 	}
-	return d, startIdx + 1, bEnd, true
+	return &mdDraftNode{
+		id: id, kind: profile.OpaqueBlock, literal: sanitizeMDLiteral(p.src[bStart:bEnd]),
+		attrs: p.canon2(profile.OpaqueBlock, profile.FieldFlavor, doc.Text("refdef"), profile.FieldInfo, doc.Text(label)),
+	}, startIdx + 1, bEnd, true
+}
+
+func scanMDQuotedTitle(s []byte, start int) (raw []byte, end int, ok bool) {
+	if start >= len(s) {
+		return nil, 0, false
+	}
+	var closeCh byte
+	switch s[start] {
+	case '"', '\'':
+		closeCh = s[start]
+	case '(':
+		closeCh = ')'
+	default:
+		return nil, 0, false
+	}
+	j := start + 1
+	for j < len(s) && s[j] != closeCh {
+		if s[j] == '\\' && j+1 < len(s) {
+			j += 2
+			continue
+		}
+		j++
+	}
+	if j >= len(s) {
+		return nil, 0, false
+	}
+	return s[start+1 : j], j + 1, true
 }
 
 func parseRefDefLine(rest []byte) (label, url, title string, ok bool) {
@@ -1361,8 +947,7 @@ func parseRefDefLine(rest []byte) (label, url, title string, ok bool) {
 		return "", "", "", false
 	}
 	if rest[k] == '<' {
-		uStart := k + 1
-		m := uStart
+		m := k + 1
 		for m < len(rest) && rest[m] != '>' {
 			if rest[m] == '\\' && m+1 < len(rest) {
 				m += 2
@@ -1373,8 +958,7 @@ func parseRefDefLine(rest []byte) (label, url, title string, ok bool) {
 		if m >= len(rest) {
 			return "", "", "", false
 		}
-		url = sanitizeMDLiteral(rest[uStart:m])
-		k = m + 1
+		url, k = sanitizeMDLiteral(rest[k+1:m]), m+1
 	} else {
 		uStart := k
 		for k < len(rest) && mdCharTable[rest[k]]&mdChSpace == 0 {
@@ -1387,83 +971,53 @@ func parseRefDefLine(rest []byte) (label, url, title string, ok bool) {
 	}
 	spBefore := 0
 	for k < len(rest) && (rest[k] == ' ' || rest[k] == '\t') {
-		spBefore++
-		k++
+		spBefore, k = spBefore+1, k+1
 	}
 	if k < len(rest) {
 		if spBefore == 0 {
 			return "", "", "", false
 		}
-		var closeCh byte
-		switch rest[k] {
-		case '"':
-			closeCh = '"'
-		case '\'':
-			closeCh = '\''
-		case '(':
-			closeCh = ')'
-		default:
+		tRaw, tEnd, tok := scanMDQuotedTitle(rest, k)
+		if !tok || !isBlankSeq(rest[tEnd:]) {
 			return "", "", "", false
 		}
-		tStart := k + 1
-		m := tStart
-		for m < len(rest) && rest[m] != closeCh {
-			if rest[m] == '\\' && m+1 < len(rest) {
-				m += 2
-				continue
-			}
-			m++
-		}
-		if m >= len(rest) || !isMDBlankBytes(rest[m+1:]) {
-			return "", "", "", false
-		}
-		title = sanitizeMDLiteral(rest[tStart:m])
+		title = sanitizeMDLiteral(tRaw)
 	}
 	return label, url, title, true
 }
 
 func (p *mdParser) parseMDParagraphOrSpecial(lines []mdLine, startIdx int, origPrefix string, prevEnd uint32) (*mdDraftNode, int, uint32) {
 	bStart := lines[startIdx].origStart
-
-	// 2-line GFM Pipe Table lookahead.
 	if startIdx+1 < len(lines) && p.codec.caps.Has(vocab.CapGFM) {
-		hTxt := p.src[lines[startIdx].innerStart:lines[startIdx].innerEnd]
-		dTxt := p.src[lines[startIdx+1].innerStart:lines[startIdx+1].innerEnd]
-		if bytes.IndexByte(hTxt, '|') >= 0 && bytes.IndexByte(dTxt, '-') >= 0 {
+		if bytes.IndexByte(p.src[lines[startIdx].innerStart:lines[startIdx].innerEnd], '|') >= 0 &&
+			bytes.IndexByte(p.src[lines[startIdx+1].innerStart:lines[startIdx+1].innerEnd], '-') >= 0 {
 			if d, next, end, ok := p.tryParseGFMTable(lines, startIdx, origPrefix, prevEnd); ok {
 				return d, next, end
 			}
 		}
 	}
-
 	var pLines []mdSpan
 	i := startIdx
 	for i < len(lines) {
 		ln := lines[i]
 		txt := p.src[ln.innerStart:ln.innerEnd]
-		if isMDBlankBytes(txt) {
+		if isBlankSeq(txt) {
 			break
 		}
 		if i > startIdx {
 			if p.hasSetext {
-				ind, st := countMDIndentCols(txt)
-				if ind < 4 && st < len(txt) && (txt[st] == '=' || txt[st] == '-') {
+				if ind, st := countMDIndentCols(txt); ind < 4 && st < len(txt) && (txt[st] == '=' || txt[st] == '-') {
 					if delim, uLen, ok := matchSetextUnderline(txt[st:]); ok {
 						level := int64(1)
 						if delim == '-' {
 							level = 2
 						}
-						bEnd := ln.origEnd
 						id := p.allocID()
-						d := &mdDraftNode{
-							id:         id,
-							kind:       profile.Heading,
-							attrs:      p.schema.Canonical(profile.Heading, doc.MakeAttrs(doc.Field{Num: profile.FieldLevel, Value: doc.Int(level)})),
-							inlineLns:  pLines,
-							singleLine: true,
-						}
-						p.setProv(id, bStart, bEnd, prevEnd, bStart, origPrefix, doc.StyleToken{Variant: variantHeadingSetext, Delim: delim, FenceLen: uLen})
-						return d, i + 1, bEnd
+						p.setProv(id, bStart, ln.origEnd, prevEnd, bStart, origPrefix, doc.StyleToken{Variant: variantHeadingSetext, Delim: delim, FenceLen: uLen})
+						return &mdDraftNode{
+							id: id, kind: profile.Heading, inlineLns: pLines, singleLine: true,
+							attrs: p.canon1(profile.Heading, profile.FieldLevel, doc.Int(level)),
+						}, i + 1, ln.origEnd
 					}
 				}
 			}
@@ -1475,91 +1029,55 @@ func (p *mdParser) parseMDParagraphOrSpecial(lines []mdLine, startIdx int, origP
 		for lo < len(txt) && (txt[lo] == ' ' || txt[lo] == '\t') {
 			lo++
 		}
-		pLines = append(pLines, mdSpan{start: ln.innerStart + uint32(lo), end: ln.innerEnd})
+		pLines = append(pLines, mdSpan{ln.innerStart + uint32(lo), ln.innerEnd})
 		i++
 	}
-
 	bEnd := lines[i-1].origEnd
-
-	// Standalone image paragraph -> profile.Figure.
 	if len(pLines) == 1 {
 		sp := pLines[0]
-		line := p.src[sp.start:sp.end]
-		if len(line) >= 5 && line[0] == '!' && line[1] == '[' {
+		if line := p.src[sp.start:sp.end]; len(line) >= 5 && line[0] == '!' && line[1] == '[' {
 			if altSp, urlStr, _, angleDest, ok := matchMDStandaloneImage(sp.start, line); ok {
 				var flags uint8
 				if angleDest {
 					flags |= mdFlagAngleDest
 				}
-				id := p.allocID()
 				var capLns []mdSpan
 				if altSp.end > altSp.start {
 					capLns = []mdSpan{altSp}
 				}
-				d := &mdDraftNode{
-					id:         id,
-					kind:       profile.Figure,
-					attrs:      p.schema.Canonical(profile.Figure, doc.MakeAttrs(doc.Field{Num: profile.FieldMedia, Value: doc.Text(urlStr)})),
-					inlineLns:  capLns,
-					singleLine: true,
-				}
+				id := p.allocID()
 				p.setProv(id, bStart, bEnd, prevEnd, bStart, origPrefix, doc.StyleToken{Flags: flags})
-				return d, i, bEnd
+				return &mdDraftNode{
+					id: id, kind: profile.Figure, inlineLns: capLns, singleLine: true,
+					attrs: p.canon1(profile.Figure, profile.FieldMedia, doc.Text(urlStr)),
+				}, i, bEnd
 			}
 		}
 	}
-
 	id := p.allocID()
-	d := &mdDraftNode{
-		id:        id,
-		kind:      profile.Paragraph,
-		attrs:     p.schema.Canonical(profile.Paragraph, doc.Attrs{}),
-		inlineLns: pLines,
-	}
 	p.setProv(id, bStart, bEnd, prevEnd, bStart, origPrefix, doc.StyleToken{})
-	return d, i, bEnd
+	return &mdDraftNode{id: id, kind: profile.Paragraph, attrs: p.canon0(profile.Paragraph), inlineLns: pLines}, i, bEnd
 }
 
 func matchMDStandaloneImage(baseOff uint32, line []byte) (alt mdSpan, url, title string, angleDest, ok bool) {
-	hi := len(line)
-	for hi > 0 && (line[hi-1] == ' ' || line[hi-1] == '\t') {
-		hi--
-	}
-	line = line[:hi]
+	line = trimRightSpaces(line)
 	if len(line) < 5 || line[0] != '!' || line[1] != '[' {
 		return mdSpan{}, "", "", false, false
 	}
-	depth := 1
-	i := 2
-	for i < len(line) && depth > 0 {
-		if line[i] == '\\' && i+1 < len(line) {
-			i += 2
-			continue
-		}
-		if line[i] == '[' {
-			depth++
-		} else if line[i] == ']' {
-			depth--
-		}
-		i++
-	}
-	if depth != 0 || i >= len(line) || line[i] != '(' {
+	i := scanBracketSpan(line, 1, false)
+	if i < 0 || i >= len(line) || line[i] != '(' {
 		return mdSpan{}, "", "", false, false
 	}
-	altEnd := i - 1
 	uStr, tStr, endPos, angle, matched := parseMDLinkDestAndTitle(line, i+1)
 	if !matched || endPos != len(line) {
 		return mdSpan{}, "", "", false, false
 	}
-	return mdSpan{start: baseOff + 2, end: baseOff + uint32(altEnd)}, uStr, tStr, angle, true
+	return mdSpan{baseOff + 2, baseOff + uint32(i-1)}, uStr, tStr, angle, true
 }
 
 func (p *mdParser) tryParseGFMTable(lines []mdLine, startIdx int, origPrefix string, prevEnd uint32) (*mdDraftNode, int, uint32, bool) {
-	hLn := lines[startIdx]
-	dLn := lines[startIdx+1]
-	dTxt := trimMDSpaces(p.src[dLn.innerStart:dLn.innerEnd])
-
-	cols, hasOuterPipes, ok := parseGFMAlignRow(dTxt)
+	hLn, dLn := lines[startIdx], lines[startIdx+1]
+	cols, hasOuterPipes, ok := parseGFMAlignRow(trimSpaces(p.src[dLn.innerStart:dLn.innerEnd]))
 	if !ok || len(cols) == 0 {
 		return nil, 0, 0, false
 	}
@@ -1568,35 +1086,22 @@ func (p *mdParser) tryParseGFMTable(lines []mdLine, startIdx int, origPrefix str
 		return nil, 0, 0, false
 	}
 	rows := [][]mdSpan{headerCells}
-
 	i := startIdx + 2
 	for i < len(lines) {
 		txt := p.src[lines[i].innerStart:lines[i].innerEnd]
-		if isMDBlankBytes(txt) || isMDBlockInterrupt(txt, p.hasHTML) {
-			break
-		}
-		if bytes.IndexByte(txt, '|') < 0 {
+		if isBlankSeq(txt) || isMDBlockInterrupt(txt, p.hasHTML) || bytes.IndexByte(txt, '|') < 0 {
 			break
 		}
 		rows = append(rows, splitGFMTableRow(p.src, lines[i].innerStart, lines[i].innerEnd))
 		i++
 	}
-
-	bStart := hLn.origStart
-	bEnd := lines[i-1].origEnd
 	var flags uint8
 	if hasOuterPipes {
 		flags |= mdFlagOuterPipes
 	}
-	id := p.allocID()
-	d := &mdDraftNode{
-		id:        id,
-		kind:      profile.Table,
-		tableCols: cols,
-		tableRows: rows,
-	}
+	bStart, bEnd, id := hLn.origStart, lines[i-1].origEnd, p.allocID()
 	p.setProv(id, bStart, bEnd, prevEnd, bStart, origPrefix, doc.StyleToken{Flags: flags})
-	return d, i, bEnd, true
+	return &mdDraftNode{id: id, kind: profile.Table, tableCols: cols, tableRows: rows}, i, bEnd, true
 }
 
 func parseGFMAlignRow(row []byte) ([]profile.Align, bool, bool) {
@@ -1614,47 +1119,45 @@ func parseGFMAlignRow(row []byte) ([]profile.Align, bool, bool) {
 		return nil, false, false
 	}
 	var cols []profile.Align
-	start := 0
-	for i := 0; i <= len(row); i++ {
-		if i == len(row) || row[i] == '|' {
-			cell := trimMDSpaces(row[start:i])
-			start = i + 1
-			if len(cell) == 0 {
-				return nil, false, false
-			}
-			leftColon := cell[0] == ':'
-			rightColon := cell[len(cell)-1] == ':'
-			lo, hi := 0, len(cell)
-			if leftColon {
-				lo++
-			}
-			if rightColon && hi > lo {
-				hi--
-			}
-			if hi <= lo {
-				return nil, false, false
-			}
-			for k := lo; k < hi; k++ {
-				if cell[k] != '-' {
-					return nil, false, false
-				}
-			}
-			a := profile.AlignStart
-			switch {
-			case leftColon && rightColon:
-				a = profile.AlignCenter
-			case rightColon:
-				a = profile.AlignEnd
-			}
-			cols = append(cols, a)
+	for start, i := 0, 0; i <= len(row); i++ {
+		if i < len(row) && row[i] != '|' {
+			continue
 		}
+		cell := trimSpaces(row[start:i])
+		start = i + 1
+		if len(cell) == 0 {
+			return nil, false, false
+		}
+		left, right := cell[0] == ':', cell[len(cell)-1] == ':'
+		lo, hi := 0, len(cell)
+		if left {
+			lo++
+		}
+		if right && hi > lo {
+			hi--
+		}
+		if hi <= lo {
+			return nil, false, false
+		}
+		for k := lo; k < hi; k++ {
+			if cell[k] != '-' {
+				return nil, false, false
+			}
+		}
+		a := profile.AlignStart
+		if left && right {
+			a = profile.AlignCenter
+		} else if right {
+			a = profile.AlignEnd
+		}
+		cols = append(cols, a)
 	}
 	return cols, hasOuter, true
 }
 
 func splitGFMTableRow(src []byte, baseStart, baseEnd uint32) []mdSpan {
 	s := src[baseStart:baseEnd]
-	lo, hi := trimMDSpacesOffsets(s)
+	lo, hi := trimSpaceBounds(s)
 	if lo < hi && s[lo] == '|' {
 		lo++
 	}
@@ -1667,51 +1170,41 @@ func splitGFMTableRow(src []byte, baseStart, baseEnd uint32) []mdSpan {
 			hi--
 		}
 	}
-	sub := s[lo:hi]
-	subBase := baseStart + uint32(lo)
+	sub, subBase := s[lo:hi], baseStart+uint32(lo)
 	var cells []mdSpan
 	start := 0
 	for i := 0; i < len(sub); {
-		off := swarNextMDTableTrigger(sub[i:])
-		i += off
+		i += swarNextMDTableTrigger(sub[i:])
 		if i >= len(sub) {
 			break
 		}
 		switch sub[i] {
 		case '\\':
-			if i+1 < len(sub) {
-				i += 2
-			} else {
-				i++
-			}
+			i = min(i+2, len(sub))
 		case '`':
-			run := countRunBytes(sub, i, '`')
-			if end := findClosingBackticksBytes(sub, i+run, run); end >= 0 {
+			run := countRun(sub, i, '`')
+			if end := findClosingBackticks(sub, i+run, run); end >= 0 {
 				i = end + run
 			} else {
 				i += run
 			}
 		case '$':
-			run := countRunBytes(sub, i, '$')
-			if run > 1 {
+			if run := countRun(sub, i, '$'); run > 1 {
 				i += run
-				continue
-			}
-			if end, _, ok := findClosingDollarBytes(sub, i); ok {
+			} else if end, _, ok := findClosingDollar(sub, i); ok {
 				i = end + 1
 			} else {
 				i++
 			}
 		case '|':
-			cLo, cHi := trimMDSpacesOffsets(sub[start:i])
-			cells = append(cells, mdSpan{start: subBase + uint32(start+cLo), end: subBase + uint32(start+cHi)})
+			cLo, cHi := trimSpaceBounds(sub[start:i])
+			cells = append(cells, mdSpan{subBase + uint32(start+cLo), subBase + uint32(start+cHi)})
 			i++
 			start = i
 		}
 	}
-	cLo, cHi := trimMDSpacesOffsets(sub[start:])
-	cells = append(cells, mdSpan{start: subBase + uint32(start+cLo), end: subBase + uint32(start+cHi)})
-	return cells
+	cLo, cHi := trimSpaceBounds(sub[start:])
+	return append(cells, mdSpan{subBase + uint32(start+cLo), subBase + uint32(start+cHi)})
 }
 
 // --- Phase 2: O(n) CommonMark/GFM Inline Parser -------------------------
@@ -1727,20 +1220,15 @@ const (
 )
 
 type mdInlineTok struct {
-	kind      mdTokKind
-	text      string
-	node      *doc.Node
-	linkURL   string
-	linkTitle string
-	linkStyle profile.LinkRefStyle
-	linkRef   string
-	linkKids  []doc.Item
-	delim     byte
-	origLen   uint16
-	count     uint16
-	canOpen   bool
-	canClose  bool
-	active    bool
+	kind                        mdTokKind
+	text, linkURL, linkTitle    string
+	linkRef                     string
+	linkStyle                   profile.LinkRefStyle
+	node                        *doc.Node
+	linkKids                    []doc.Item
+	delim                       byte
+	origLen, count              uint16
+	canOpen, canClose, active   bool
 }
 
 func (p *mdParser) parseMDInlineLines(lines []mdSpan, singleLine bool) []doc.Item {
@@ -1748,15 +1236,11 @@ func (p *mdParser) parseMDInlineLines(lines []mdSpan, singleLine bool) []doc.Ite
 		return nil
 	}
 	if len(lines) == 1 {
-		b := p.src[lines[0].start:lines[0].end]
-		hi := len(b)
-		for hi > 0 && (b[hi-1] == ' ' || b[hi-1] == '\t') {
-			hi--
-		}
-		if hi == 0 {
+		b := trimRightSpaces(p.src[lines[0].start:lines[0].end])
+		if len(b) == 0 {
 			return nil
 		}
-		return p.parseMDInlineBytes(b[:hi], true, singleLine)
+		return p.parseMDInlineBytes(b, true, singleLine)
 	}
 	var joined []byte
 	for i, sp := range lines {
@@ -1769,11 +1253,7 @@ func (p *mdParser) parseMDInlineLines(lines []mdSpan, singleLine bool) []doc.Ite
 			}
 		}
 		if i == len(lines)-1 {
-			hi := len(b)
-			for hi > 0 && (b[hi-1] == ' ' || b[hi-1] == '\t') {
-				hi--
-			}
-			b = b[:hi]
+			b = trimRightSpaces(b)
 		}
 		joined = append(joined, b...)
 	}
@@ -1785,7 +1265,6 @@ func (p *mdParser) parseMDInlineBytes(s []byte, allowLinks, singleLine bool) []d
 	if n == 0 {
 		return nil
 	}
-	// Fast SWAR plain-prose path.
 	if swarNextMDInlineTrigger(s) == n {
 		txt := sanitizeMDLiteral(s)
 		if singleLine {
@@ -1798,13 +1277,8 @@ func (p *mdParser) parseMDInlineBytes(s []byte, allowLinks, singleLine bool) []d
 	}
 
 	var failBT map[int]bool
-	noCloseBracket := false
-	noCloseParen := false
-	noCloseAngle := false
-	noCloseDollar := false
-
+	var noCloseBracket, noCloseParen, noCloseAngle, noCloseDollar, hasDelim bool
 	var toks []mdInlineTok
-	hasDelim := false
 	var lit strings.Builder
 	flushLit := func() {
 		if lit.Len() > 0 {
@@ -1820,16 +1294,12 @@ func (p *mdParser) parseMDInlineBytes(s []byte, allowLinks, singleLine bool) []d
 	}
 
 	for i := 0; i < n; {
-		c := s[i]
-		switch c {
+		switch c := s[i]; c {
 		case '\n':
-			// Trim trailing spaces before break.
 			if lit.Len() > 0 {
-				cur := lit.String()
-				trimmed := strings.TrimRight(cur, " ")
-				if len(trimmed) != len(cur) {
+				if cur := lit.String(); cur[len(cur)-1] == ' ' {
 					lit.Reset()
-					lit.WriteString(trimmed)
+					lit.WriteString(strings.TrimRight(cur, " "))
 				}
 			}
 			if singleLine {
@@ -1838,7 +1308,6 @@ func (p *mdParser) parseMDInlineBytes(s []byte, allowLinks, singleLine bool) []d
 				lit.WriteByte('\n')
 			}
 			i++
-
 		case '\\':
 			if i+1 < n && s[i+1] == '\n' {
 				if singleLine {
@@ -1847,24 +1316,19 @@ func (p *mdParser) parseMDInlineBytes(s []byte, allowLinks, singleLine bool) []d
 					lit.WriteByte('\n')
 				}
 				i += 2
-				continue
-			}
-			if i+1 < n && mdCharTable[s[i+1]]&mdChPunct != 0 {
+			} else if i+1 < n && mdCharTable[s[i+1]]&mdChPunct != 0 {
 				lit.WriteByte(s[i+1])
 				i += 2
-				continue
+			} else {
+				lit.WriteByte('\\')
+				i++
 			}
-			lit.WriteByte('\\')
-			i++
-
 		case '`':
-			run := countRunBytes(s, i, '`')
-			if failBT != nil && failBT[run] {
-				lit.Write(s[i : i+run])
-				i += run
-				continue
+			run := countRun(s, i, '`')
+			end := -1
+			if failBT == nil || !failBT[run] {
+				end = findClosingBackticks(s, i+run, run)
 			}
-			end := findClosingBackticksBytes(s, i+run, run)
 			if end < 0 {
 				if failBT == nil {
 					failBT = map[int]bool{}
@@ -1875,10 +1339,7 @@ func (p *mdParser) parseMDInlineBytes(s []byte, allowLinks, singleLine bool) []d
 				continue
 			}
 			flushLit()
-			rawCode := sanitizeMDLiteral(s[i+run : end])
-			if strings.ContainsRune(rawCode, '\n') {
-				rawCode = strings.ReplaceAll(rawCode, "\n", " ")
-			}
+			rawCode := strings.ReplaceAll(sanitizeMDLiteral(s[i+run:end]), "\n", " ")
 			if len(rawCode) >= 2 && rawCode[0] == ' ' && rawCode[len(rawCode)-1] == ' ' && hasNonSpace(rawCode) {
 				rawCode = rawCode[1 : len(rawCode)-1]
 			}
@@ -1886,43 +1347,34 @@ func (p *mdParser) parseMDInlineBytes(s []byte, allowLinks, singleLine bool) []d
 				toks = append(toks, mdInlineTok{kind: mdTokCode, text: rawCode})
 			}
 			i = end + run
-
 		case '$':
-			if noCloseDollar {
-				lit.WriteByte('$')
-				i++
-				continue
-			}
-			run := countRunBytes(s, i, '$')
-			if run > 1 {
+			run := countRun(s, i, '$')
+			if noCloseDollar || run > 1 {
 				lit.Write(s[i : i+run])
 				i += run
 				continue
 			}
-			end, scannedEOL, ok := findClosingDollarBytes(s, i)
+			end, scannedEOL, ok := findClosingDollar(s, i)
 			if !ok {
-				if scannedEOL {
-					noCloseDollar = true
-				}
+				noCloseDollar = noCloseDollar || scannedEOL
 				lit.WriteByte('$')
 				i++
 				continue
 			}
 			flushLit()
 			srcTxt := strings.ReplaceAll(sanitizeMDLiteral(s[i+1:end]), "\n", " ")
-			id := p.allocID()
 			var slot doc.Slot
 			if srcTxt != "" {
 				slot = doc.InlineSlot(doc.TextItem(srcTxt, p.marks.Empty()))
 			} else {
 				slot = doc.InlineSlot()
 			}
-			fn := doc.NewNodeWithID(id, profile.Formula, p.schema.Canonical(profile.Formula, doc.MakeAttrs(doc.Field{Num: profile.FieldDialect, Value: doc.Int(int64(profile.DialectTeX))})), "", slot)
+			fn := doc.NewNodeWithID(p.allocID(), profile.Formula,
+				p.canon1(profile.Formula, profile.FieldDialect, doc.Int(int64(profile.DialectTeX))), "", slot)
 			toks = append(toks, mdInlineTok{kind: mdTokNode, node: fn})
 			i = end + 1
-
 		case '*', '_', '~':
-			run := countRunBytes(s, i, c)
+			run := countRun(s, i, c)
 			if (c == '~' && run > 2) || (c == '_' && !p.hasDelim) {
 				lit.Write(s[i : i+run])
 				i += run
@@ -1937,64 +1389,36 @@ func (p *mdParser) parseMDInlineBytes(s []byte, allowLinks, singleLine bool) []d
 			flushLit()
 			hasDelim = true
 			rl := uint16(min(run, 65535))
-			toks = append(toks, mdInlineTok{
-				kind:     mdTokDelim,
-				text:     string(s[i : i+run]),
-				delim:    c,
-				origLen:  rl,
-				count:    rl,
-				canOpen:  canOpen,
-				canClose: canClose,
-				active:   true,
-			})
+			toks = append(toks, mdInlineTok{kind: mdTokDelim, text: string(s[i : i+run]), delim: c, origLen: rl, count: rl, canOpen: canOpen, canClose: canClose, active: true})
 			i += run
-
 		case '!':
 			if i+1 < n && s[i+1] == '[' && !noCloseBracket {
-				if _, _, _, _, end, hitBrk, hitPar, ok := p.matchMDLinkOrImage(s, i+1, true, noCloseParen); ok {
+				if _, _, _, _, end, hitBrk, hitPar, ok := p.matchMDLinkOrImage(s, i+1, noCloseParen); ok {
 					if p.hasHTML {
 						flushLit()
 						rawImg := strings.ReplaceAll(sanitizeMDLiteral(s[i:end]), "\n", " ")
-						id := p.allocID()
-						oi := doc.NewNodeWithID(id, profile.OpaqueInline, p.schema.Canonical(profile.OpaqueInline, doc.MakeAttrs(
-							doc.Field{Num: profile.FieldFlavor, Value: doc.Text("image")},
-							doc.Field{Num: profile.FieldRaw, Value: doc.Text(rawImg)},
-						)), "", doc.InlineSlot(doc.TextItem(rawImg, p.marks.Empty())))
-						toks = append(toks, mdInlineTok{kind: mdTokNode, node: oi})
+						toks = append(toks, mdInlineTok{kind: mdTokNode, node: p.opaqueInline("image", rawImg, rawImg)})
 						i = end
 						continue
 					}
 				} else {
-					if hitBrk {
-						noCloseBracket = true
-					}
-					if hitPar {
-						noCloseParen = true
-					}
+					noCloseBracket, noCloseParen = noCloseBracket || hitBrk, noCloseParen || hitPar
 				}
 			}
 			lit.WriteByte('!')
 			i++
-
 		case '[':
-			// Footnote ref [^label]
 			if p.hasHTML && i+2 < n && s[i+1] == '^' && !noCloseBracket {
 				if fnEnd := findFootnoteRefClose(s, i+2); fnEnd > 0 {
 					flushLit()
 					lbl := strings.ReplaceAll(sanitizeMDLiteral(s[i+2:fnEnd]), "\n", " ")
-					rawFn := "[^" + lbl + "]"
-					id := p.allocID()
-					oi := doc.NewNodeWithID(id, profile.OpaqueInline, p.schema.Canonical(profile.OpaqueInline, doc.MakeAttrs(
-						doc.Field{Num: profile.FieldFlavor, Value: doc.Text("footnote")},
-						doc.Field{Num: profile.FieldRaw, Value: doc.Text(rawFn)},
-					)), "", doc.InlineSlot(doc.TextItem(lbl, p.marks.Empty())))
-					toks = append(toks, mdInlineTok{kind: mdTokNode, node: oi})
+					toks = append(toks, mdInlineTok{kind: mdTokNode, node: p.opaqueInline("footnote", "[^"+lbl+"]", lbl)})
 					i = fnEnd + 1
 					continue
 				}
 			}
 			if allowLinks && !noCloseBracket && p.codec.caps.Has(vocab.CapGFM) {
-				if labelBytes, urlStr, titleStr, refStyle, end, hitBrk, hitPar, ok := p.matchMDLinkOrImage(s, i, false, noCloseParen); ok {
+				if labelBytes, urlStr, titleStr, refStyle, end, hitBrk, hitPar, ok := p.matchMDLinkOrImage(s, i, noCloseParen); ok {
 					kids := p.parseMDInlineBytes(labelBytes, false, singleLine)
 					hasText := false
 					for _, k := range kids {
@@ -2006,42 +1430,24 @@ func (p *mdParser) parseMDInlineBytes(s []byte, allowLinks, singleLine bool) []d
 					if hasText {
 						flushLit()
 						refLabel := ""
-						if refStyle == profile.LinkRefFull || refStyle == profile.LinkRefCollapsed || refStyle == profile.LinkRefShortcut {
+						if refStyle != profile.LinkInline && refStyle != profile.LinkAutolink {
 							refLabel = p.lastRefLabel
 						}
-						toks = append(toks, mdInlineTok{
-							kind:      mdTokLink,
-							linkURL:   urlStr,
-							linkTitle: titleStr,
-							linkStyle: refStyle,
-							linkRef:   refLabel,
-							linkKids:  kids,
-						})
+						toks = append(toks, mdInlineTok{kind: mdTokLink, linkURL: urlStr, linkTitle: titleStr, linkStyle: refStyle, linkRef: refLabel, linkKids: kids})
 						i = end
 						continue
 					}
 				} else {
-					if hitBrk {
-						noCloseBracket = true
-					}
-					if hitPar {
-						noCloseParen = true
-					}
+					noCloseBracket, noCloseParen = noCloseBracket || hitBrk, noCloseParen || hitPar
 				}
 			}
 			lit.WriteByte('[')
 			i++
-
 		case '<':
 			if !noCloseAngle {
 				if urlStr, end, hitEOL, ok := matchMDAutolink(s, i); ok && allowLinks && p.codec.caps.Has(vocab.CapGFM) {
 					flushLit()
-					toks = append(toks, mdInlineTok{
-						kind:      mdTokLink,
-						linkURL:   urlStr,
-						linkStyle: profile.LinkAutolink,
-						linkKids:  []doc.Item{doc.TextItem(urlStr, p.marks.Empty())},
-					})
+					toks = append(toks, mdInlineTok{kind: mdTokLink, linkURL: urlStr, linkStyle: profile.LinkAutolink, linkKids: []doc.Item{doc.TextItem(urlStr, p.marks.Empty())}})
 					i = end
 					continue
 				} else if hitEOL {
@@ -2051,12 +1457,7 @@ func (p *mdParser) parseMDInlineBytes(s []byte, allowLinks, singleLine bool) []d
 					if end, hitEOL, ok := matchInlineHTMLTag(s, i); ok {
 						flushLit()
 						rawTag := strings.ReplaceAll(sanitizeMDLiteral(s[i:end]), "\n", " ")
-						id := p.allocID()
-						oi := doc.NewNodeWithID(id, profile.OpaqueInline, p.schema.Canonical(profile.OpaqueInline, doc.MakeAttrs(
-							doc.Field{Num: profile.FieldFlavor, Value: doc.Text("html")},
-							doc.Field{Num: profile.FieldRaw, Value: doc.Text(rawTag)},
-						)), "", doc.InlineSlot(doc.TextItem(rawTag, p.marks.Empty())))
-						toks = append(toks, mdInlineTok{kind: mdTokNode, node: oi})
+						toks = append(toks, mdInlineTok{kind: mdTokNode, node: p.opaqueInline("html", rawTag, rawTag)})
 						i = end
 						continue
 					} else if hitEOL {
@@ -2066,7 +1467,6 @@ func (p *mdParser) parseMDInlineBytes(s []byte, allowLinks, singleLine bool) []d
 			}
 			lit.WriteByte('<')
 			i++
-
 		case '&':
 			if dec, end, ok := decodeHTMLEntity(s, i); ok {
 				lit.Write(dec)
@@ -2075,7 +1475,6 @@ func (p *mdParser) parseMDInlineBytes(s []byte, allowLinks, singleLine bool) []d
 			}
 			lit.WriteByte('&')
 			i++
-
 		default:
 			j := i + 1 + swarNextMDInlineTrigger(s[i+1:])
 			lit.WriteString(sanitizeMDLiteral(s[i:j]))
@@ -2086,55 +1485,20 @@ func (p *mdParser) parseMDInlineBytes(s []byte, allowLinks, singleLine bool) []d
 	return p.resolveMDMarks(toks, hasDelim)
 }
 
-// lastRefLabel is set by matchMDLinkOrImage to avoid inflating return arity.
-// (mdParser is single-goroutine per Parse call.)
-func (p *mdParser) matchMDLinkOrImage(s []byte, bracketIdx int, isImage, noParen bool) (label []byte, url, title string, style profile.LinkRefStyle, end int, hitBracketEOL, hitParenEOL, ok bool) {
-	n := len(s)
-	depth := 1
-	i := bracketIdx + 1
-	for i < n && depth > 0 {
-		switch s[i] {
-		case '\\':
-			if i+1 < n {
-				i += 2
-			} else {
-				i++
-			}
-		case '`':
-			run := countRunBytes(s, i, '`')
-			if ce := findClosingBackticksBytes(s, i+run, run); ce >= 0 {
-				i = ce + run
-			} else {
-				i += run
-			}
-		case '[':
-			depth++
-			i++
-		case ']':
-			depth--
-			i++
-		default:
-			i++
-		}
-	}
-	if depth != 0 {
+func (p *mdParser) matchMDLinkOrImage(s []byte, bracketIdx int, noParen bool) (label []byte, url, title string, style profile.LinkRefStyle, end int, hitBracketEOL, hitParenEOL, ok bool) {
+	n, i := len(s), scanBracketSpan(s, bracketIdx, true)
+	if i < 0 {
 		return nil, "", "", 0, 0, true, false, false
 	}
-	closeIdx := i - 1
-	label = s[bracketIdx+1 : closeIdx]
-
-	// 1. Inline [label](url "title")
+	label = s[bracketIdx+1 : i-1]
 	if !noParen && i < n && s[i] == '(' {
-		uStr, tStr, endPos, _, matched := parseMDLinkDestAndTitle(s, i+1)
-		if matched {
+		if uStr, tStr, endPos, _, matched := parseMDLinkDestAndTitle(s, i+1); matched {
 			return label, uStr, tStr, profile.LinkInline, endPos, false, false, true
 		}
 		if bytes.IndexByte(s[i+1:], ')') < 0 {
 			hitParenEOL = true
 		}
 	}
-
-	// 2. Reference links ([text][ref], [ref][], [ref]).
 	if p.hasRefLink && len(p.refs) > 0 {
 		if i < n && s[i] == '[' {
 			if i+1 < n && s[i+1] == ']' {
@@ -2152,39 +1516,26 @@ func (p *mdParser) matchMDLinkOrImage(s []byte, bracketIdx int, isImage, noParen
 					rEnd++
 				}
 				if rEnd < n && s[rEnd] == ']' && rEnd > i+1 {
-					rawRef := s[i+1 : rEnd]
-					if entry, found := p.refs[normalizeRefLabel(rawRef)]; found {
-						p.lastRefLabel = sanitizeMDLiteral(rawRef)
-						return label, entry.url, entry.title, profile.LinkRefFull, rEnd + 1, false, hitParenEOL, true
+					if rawRef := s[i+1 : rEnd]; len(rawRef) > 0 {
+						if entry, found := p.refs[normalizeRefLabel(rawRef)]; found {
+							p.lastRefLabel = sanitizeMDLiteral(rawRef)
+							return label, entry.url, entry.title, profile.LinkRefFull, rEnd + 1, false, hitParenEOL, true
+						}
 					}
 				}
 			}
-		}
-		if i >= n || s[i] != '[' {
-			if entry, found := p.refs[normalizeRefLabel(label)]; found {
-				p.lastRefLabel = sanitizeMDLiteral(label)
-				return label, entry.url, entry.title, profile.LinkRefShortcut, i, false, hitParenEOL, true
-			}
+		} else if entry, found := p.refs[normalizeRefLabel(label)]; found {
+			p.lastRefLabel = sanitizeMDLiteral(label)
+			return label, entry.url, entry.title, profile.LinkRefShortcut, i, false, hitParenEOL, true
 		}
 	}
 	return nil, "", "", 0, 0, false, hitParenEOL, false
 }
 
-// Add lastRefLabel field cleanly on mdParser (placed below via separate struct field? Wait — let's put it directly on mdParser!).
 func (p *mdParser) resolveMDMarks(toks []mdInlineTok, hasDelim bool) []doc.Item {
 	nt := len(toks)
 	if nt == 0 {
 		return nil
-	}
-	if !hasDelim {
-		return p.emitMDTokensPlain(toks)
-	}
-
-	var delimIdx []int
-	for i := range toks {
-		if toks[i].kind == mdTokDelim {
-			delimIdx = append(delimIdx, i)
-		}
 	}
 	type mSpan struct {
 		from, to int
@@ -2192,125 +1543,120 @@ func (p *mdParser) resolveMDMarks(toks []mdInlineTok, hasDelim bool) []doc.Item 
 		delim    byte
 	}
 	var spans []mSpan
-	var openersBottom [3][3][2]int
-	for a := range 3 {
-		for b := range 3 {
-			openersBottom[a][b][0] = -1
-			openersBottom[a][b][1] = -1
+	if hasDelim {
+		var delimIdx []int
+		for i := range toks {
+			if toks[i].kind == mdTokDelim {
+				delimIdx = append(delimIdx, i)
+			}
 		}
-	}
-
-	for ci := range delimIdx {
-		cTokIdx := delimIdx[ci]
-		closer := &toks[cTokIdx]
-		if !closer.active || !closer.canClose || closer.count == 0 {
-			continue
+		var openersBottom [3][3][2]int
+		for a := range 3 {
+			for b := range 3 {
+				openersBottom[a][b] = [2]int{-1, -1}
+			}
 		}
-		dType := 0
-		if closer.delim == '_' {
-			dType = 1
-		} else if closer.delim == '~' {
-			dType = 2
-		}
-		co := 0
-		if closer.canOpen {
-			co = 1
-		}
-		lenMod := int(closer.origLen % 3)
-
-		for closer.count > 0 {
-			bottom := openersBottom[dType][lenMod][co]
-			found := -1
-			for oi := ci - 1; oi > bottom; oi-- {
-				opener := &toks[delimIdx[oi]]
-				if !opener.active || !opener.canOpen || opener.count == 0 || opener.delim != closer.delim {
-					continue
+		for ci := range delimIdx {
+			cTokIdx := delimIdx[ci]
+			closer := &toks[cTokIdx]
+			if !closer.active || !closer.canClose || closer.count == 0 {
+				continue
+			}
+			dType := 0
+			if closer.delim == '_' {
+				dType = 1
+			} else if closer.delim == '~' {
+				dType = 2
+			}
+			co, lenMod := 0, int(closer.origLen%3)
+			if closer.canOpen {
+				co = 1
+			}
+			for closer.count > 0 {
+				bottom, found := openersBottom[dType][lenMod][co], -1
+				for oi := ci - 1; oi > bottom; oi-- {
+					opener := &toks[delimIdx[oi]]
+					if !opener.active || !opener.canOpen || opener.count == 0 || opener.delim != closer.delim {
+						continue
+					}
+					if dType == 2 {
+						if opener.origLen != closer.origLen {
+							continue
+						}
+					} else if (opener.canClose || closer.canOpen) && closer.origLen%3 != 0 && (opener.origLen+closer.origLen)%3 == 0 {
+						continue
+					}
+					found = oi
+					break
 				}
+				if found < 0 {
+					openersBottom[dType][lenMod][co] = ci - 1
+					if !closer.canOpen {
+						closer.active = false
+					}
+					break
+				}
+				oTokIdx := delimIdx[found]
+				opener := &toks[oTokIdx]
+				use, mk := uint16(1), inMaskEm
 				if dType == 2 {
-					if opener.origLen != closer.origLen {
-						continue
-					}
-				} else {
-					if (opener.canClose || closer.canOpen) && closer.origLen%3 != 0 && (opener.origLen+closer.origLen)%3 == 0 {
-						continue
-					}
+					use, mk = opener.count, inMaskStrike
+				} else if opener.count >= 2 && closer.count >= 2 {
+					use, mk = 2, inMaskStrong
 				}
-				found = oi
-				break
-			}
-			if found < 0 {
-				openersBottom[dType][lenMod][co] = ci - 1
-				if !closer.canOpen {
-					closer.active = false
+				opener.count -= use
+				closer.count -= use
+				spans = append(spans, mSpan{oTokIdx + 1, cTokIdx, mk, closer.delim})
+				for mid := found + 1; mid < ci; mid++ {
+					toks[delimIdx[mid]].active = false
 				}
-				break
-			}
-			oTokIdx := delimIdx[found]
-			opener := &toks[oTokIdx]
-			var use uint16
-			var mk uint8
-			if dType == 2 {
-				use = opener.count
-				mk = inMaskStrike
-			} else if opener.count >= 2 && closer.count >= 2 {
-				use = 2
-				mk = inMaskStrong
-			} else {
-				use = 1
-				mk = inMaskEm
-			}
-			opener.count -= use
-			closer.count -= use
-			spans = append(spans, mSpan{from: oTokIdx + 1, to: cTokIdx, mask: mk, delim: closer.delim})
-			for mid := found + 1; mid < ci; mid++ {
-				toks[delimIdx[mid]].active = false
-			}
-			if opener.count == 0 {
-				opener.active = false
+				if opener.count == 0 {
+					opener.active = false
+				}
 			}
 		}
-	}
-
-	if len(spans) == 0 {
-		return p.emitMDTokensPlain(toks)
 	}
 
 	var delta [3][]int
-	for k := range 3 {
-		delta[k] = make([]int, nt+1)
-	}
-	emDelim := make([]byte, nt+1)
-	strongDelim := make([]byte, nt+1)
-	for _, sp := range spans {
-		switch sp.mask {
-		case inMaskEm:
-			delta[0][sp.from]++
-			delta[0][sp.to]--
-			emDelim[sp.from] = sp.delim
-		case inMaskStrong:
-			delta[1][sp.from]++
-			delta[1][sp.to]--
-			strongDelim[sp.from] = sp.delim
-		case inMaskStrike:
-			delta[2][sp.from]++
-			delta[2][sp.to]--
+	var emDelim, strongDelim []byte
+	if len(spans) > 0 {
+		for k := range 3 {
+			delta[k] = make([]int, nt+1)
+		}
+		emDelim, strongDelim = make([]byte, nt+1), make([]byte, nt+1)
+		for _, sp := range spans {
+			switch sp.mask {
+			case inMaskEm:
+				delta[0][sp.from]++
+				delta[0][sp.to]--
+				emDelim[sp.from] = sp.delim
+			case inMaskStrong:
+				delta[1][sp.from]++
+				delta[1][sp.to]--
+				strongDelim[sp.from] = sp.delim
+			case inMaskStrike:
+				delta[2][sp.from]++
+				delta[2][sp.to]--
+			}
 		}
 	}
 
 	var c0, c1, c2 int
 	var curEmD, curStrongD byte
+	empty := p.marks.Empty()
 	out := make([]doc.Item, 0, nt)
 	for i := range toks {
-		c0 += delta[0][i]
-		c1 += delta[1][i]
-		c2 += delta[2][i]
-		if emDelim[i] != 0 {
-			curEmD = emDelim[i]
+		ms := empty
+		if len(spans) > 0 {
+			c0, c1, c2 = c0+delta[0][i], c1+delta[1][i], c2+delta[2][i]
+			if emDelim[i] != 0 {
+				curEmD = emDelim[i]
+			}
+			if strongDelim[i] != 0 {
+				curStrongD = strongDelim[i]
+			}
+			ms = p.mdProseMarkSet(c0 > 0, curEmD, c1 > 0, curStrongD, c2 > 0)
 		}
-		if strongDelim[i] != 0 {
-			curStrongD = strongDelim[i]
-		}
-		ms := p.mdProseMarkSet(c0 > 0, curEmD, c1 > 0, curStrongD, c2 > 0)
 		tk := &toks[i]
 		switch tk.kind {
 		case mdTokDelim:
@@ -2325,58 +1671,7 @@ func (p *mdParser) resolveMDMarks(toks []mdInlineTok, hasDelim bool) []doc.Item 
 			out = append(out, doc.NodeItem(tk.node))
 		case mdTokLink:
 			linkMark := doc.Mark{Kind: profile.Link, Attrs: makeLinkAttrs(tk.linkURL, tk.linkTitle, tk.linkStyle, tk.linkRef)}
-			for _, kid := range tk.linkKids {
-				if kid.Node != nil {
-					out = append(out, kid)
-					continue
-				}
-				kms := kid.Marks
-				if kms == nil {
-					kms = p.marks.Empty()
-				}
-				if !kms.Has(profile.CodeMark) {
-					for _, m := range ms.Marks() {
-						kms = kms.With(m)
-					}
-				}
-				kms = kms.With(linkMark)
-				out = append(out, doc.TextItem(kid.Text, kms))
-			}
-		}
-	}
-	return coalesceDocItems(out)
-}
-
-func (p *mdParser) emitMDTokensPlain(toks []mdInlineTok) []doc.Item {
-	out := make([]doc.Item, 0, len(toks))
-	empty := p.marks.Empty()
-	for i := range toks {
-		tk := &toks[i]
-		switch tk.kind {
-		case mdTokDelim:
-			if tk.count > 0 {
-				out = append(out, doc.TextItem(tk.text[:tk.count], empty))
-			}
-		case mdTokText:
-			out = append(out, doc.TextItem(tk.text, empty))
-		case mdTokCode:
-			out = append(out, doc.TextItem(tk.text, p.codeMarkSet()))
-		case mdTokNode:
-			out = append(out, doc.NodeItem(tk.node))
-		case mdTokLink:
-			linkMark := doc.Mark{Kind: profile.Link, Attrs: makeLinkAttrs(tk.linkURL, tk.linkTitle, tk.linkStyle, tk.linkRef)}
-			for _, kid := range tk.linkKids {
-				if kid.Node != nil {
-					out = append(out, kid)
-					continue
-				}
-				kms := kid.Marks
-				if kms == nil {
-					kms = empty
-				}
-				kms = kms.With(linkMark)
-				out = append(out, doc.TextItem(kid.Text, kms))
-			}
+			out = appendLinkKids(out, tk.linkKids, ms, empty, linkMark)
 		}
 	}
 	return coalesceDocItems(out)
@@ -2386,25 +1681,29 @@ func (p *mdParser) mdProseMarkSet(hasEm bool, emD byte, hasStrong bool, strongD 
 	if !hasEm && !hasStrong && !hasStrike {
 		return p.marks.Empty()
 	}
-	var ms []doc.Mark
+	var ms [3]doc.Mark
+	n := 0
 	if hasEm {
 		var a doc.Attrs
 		if p.hasDelim && emD == '_' {
 			a = doc.MakeAttrs(doc.Field{Num: profile.FieldDelim, Value: doc.Int('_')})
 		}
-		ms = append(ms, doc.Mark{Kind: profile.Emphasis, Attrs: a})
+		ms[n] = doc.Mark{Kind: profile.Emphasis, Attrs: a}
+		n++
 	}
 	if hasStrong {
 		var a doc.Attrs
 		if p.hasDelim && strongD == '_' {
 			a = doc.MakeAttrs(doc.Field{Num: profile.FieldDelim, Value: doc.Int('_')})
 		}
-		ms = append(ms, doc.Mark{Kind: profile.Strong, Attrs: a})
+		ms[n] = doc.Mark{Kind: profile.Strong, Attrs: a}
+		n++
 	}
 	if hasStrike {
-		ms = append(ms, doc.Mark{Kind: profile.Strike})
+		ms[n] = doc.Mark{Kind: profile.Strike}
+		n++
 	}
-	return p.marks.Intern(ms)
+	return p.marks.Intern(ms[:n])
 }
 
 // --- CommonMark/GFM Lexical Helpers -------------------------------------
@@ -2426,12 +1725,11 @@ func normalizeRefLabel(b []byte) string {
 		}
 		out.WriteByte(c)
 	}
-	s := out.String()
-	return strings.TrimRight(s, " ")
+	return strings.TrimRight(out.String(), " ")
 }
 
 func computeMDFlanking(s []byte, i, run int, delim byte) (canOpen, canClose bool) {
-	before := rune(' ')
+	before, after := rune(' '), rune(' ')
 	if i > 0 {
 		if s[i-1] < 0x80 {
 			before = rune(s[i-1])
@@ -2439,7 +1737,6 @@ func computeMDFlanking(s []byte, i, run int, delim byte) (canOpen, canClose bool
 			before, _ = utf8.DecodeLastRune(s[:i])
 		}
 	}
-	after := rune(' ')
 	if i+run < len(s) {
 		if s[i+run] < 0x80 {
 			after = rune(s[i+run])
@@ -2447,11 +1744,8 @@ func computeMDFlanking(s []byte, i, run int, delim byte) (canOpen, canClose bool
 			after, _ = utf8.DecodeRune(s[i+run:])
 		}
 	}
-	bSpace := isMDSpaceRune(before)
-	aSpace := isMDSpaceRune(after)
-	bPunct := isMDPunctRune(before)
-	aPunct := isMDPunctRune(after)
-
+	bSpace, aSpace := isMDSpaceRune(before), isMDSpaceRune(after)
+	bPunct, aPunct := isMDPunctRune(before), isMDPunctRune(after)
 	left := !aSpace && (!aPunct || bSpace || bPunct)
 	right := !bSpace && (!bPunct || aSpace || aPunct)
 	switch delim {
@@ -2480,8 +1774,7 @@ func isMDPunctRune(r rune) bool {
 }
 
 func parseMDLinkDestAndTitle(s []byte, start int) (url, title string, end int, angleDest, ok bool) {
-	n := len(s)
-	i := start
+	n, i := len(s), start
 	for i < n && mdCharTable[s[i]]&mdChSpace != 0 {
 		i++
 	}
@@ -2493,8 +1786,7 @@ func parseMDLinkDestAndTitle(s []byte, start int) (url, title string, end int, a
 	}
 	if s[i] == '<' {
 		angleDest = true
-		uStart := i + 1
-		j := uStart
+		j := i + 1
 		for j < n && s[j] != '>' && s[j] != '\n' {
 			if s[j] == '\\' && j+1 < n {
 				j += 2
@@ -2505,11 +1797,9 @@ func parseMDLinkDestAndTitle(s []byte, start int) (url, title string, end int, a
 		if j >= n || s[j] != '>' {
 			return "", "", 0, false, false
 		}
-		url = unescapeMDPunct(s[uStart:j])
-		i = j + 1
+		url, i = unescapeMDPunct(s[i+1:j]), j+1
 	} else {
-		uStart := i
-		pDepth := 0
+		uStart, pDepth := i, 0
 		for i < n {
 			c := s[i]
 			if mdCharTable[c]&mdChSpace != 0 {
@@ -2536,8 +1826,7 @@ func parseMDLinkDestAndTitle(s []byte, start int) (url, title string, end int, a
 	}
 	ws := 0
 	for i < n && mdCharTable[s[i]]&mdChSpace != 0 {
-		ws++
-		i++
+		ws, i = ws+1, i+1
 	}
 	if i < n && s[i] == ')' {
 		return url, "", i + 1, angleDest, true
@@ -2545,31 +1834,11 @@ func parseMDLinkDestAndTitle(s []byte, start int) (url, title string, end int, a
 	if ws == 0 || i >= n {
 		return "", "", 0, false, false
 	}
-	var closeCh byte
-	switch s[i] {
-	case '"':
-		closeCh = '"'
-	case '\'':
-		closeCh = '\''
-	case '(':
-		closeCh = ')'
-	default:
+	tRaw, tEnd, tok := scanMDQuotedTitle(s, i)
+	if !tok {
 		return "", "", 0, false, false
 	}
-	tStart := i + 1
-	j := tStart
-	for j < n && s[j] != closeCh {
-		if s[j] == '\\' && j+1 < n {
-			j += 2
-			continue
-		}
-		j++
-	}
-	if j >= n {
-		return "", "", 0, false, false
-	}
-	title = unescapeMDPunct(s[tStart:j])
-	i = j + 1
+	title, i = unescapeMDPunct(tRaw), tEnd
 	for i < n && mdCharTable[s[i]]&mdChSpace != 0 {
 		i++
 	}
@@ -2621,41 +1890,30 @@ func matchMDAutolink(s []byte, start int) (url string, end int, hitEOL, ok bool)
 	if len(inner) < 3 {
 		return "", 0, false, false
 	}
+	noCtrl := func(b []byte) bool {
+		for _, c := range b {
+			if c <= 0x20 || c == '<' {
+				return false
+			}
+		}
+		return true
+	}
 	if mdCharTable[inner[0]]&mdChAlpha != 0 {
-		colon := bytes.IndexByte(inner, ':')
-		if colon >= 2 && colon <= 32 {
+		if colon := bytes.IndexByte(inner, ':'); colon >= 2 && colon <= 32 && noCtrl(inner[colon+1:]) {
 			valid := true
 			for k := 1; k < colon; k++ {
-				c := inner[k]
-				if mdCharTable[c]&mdChAlnum == 0 && c != '+' && c != '.' && c != '-' {
+				if c := inner[k]; mdCharTable[c]&mdChAlnum == 0 && c != '+' && c != '.' && c != '-' {
 					valid = false
 					break
 				}
 			}
 			if valid {
-				for k := colon + 1; k < len(inner); k++ {
-					if inner[k] <= 0x20 || inner[k] == '<' {
-						valid = false
-						break
-					}
-				}
-				if valid {
-					return sanitizeMDLiteral(inner), start + 2 + gt, false, true
-				}
+				return sanitizeMDLiteral(inner), start + 2 + gt, false, true
 			}
 		}
 	}
-	if at := bytes.IndexByte(inner, '@'); at > 0 && at < len(inner)-1 {
-		valid := true
-		for _, c := range inner {
-			if c <= 0x20 || c == '<' {
-				valid = false
-				break
-			}
-		}
-		if valid && bytes.IndexByte(inner[at+1:], '.') > 0 {
-			return sanitizeMDLiteral(inner), start + 2 + gt, false, true
-		}
+	if at := bytes.IndexByte(inner, '@'); at > 0 && at < len(inner)-1 && noCtrl(inner) && bytes.IndexByte(inner[at+1:], '.') > 0 {
+		return sanitizeMDLiteral(inner), start + 2 + gt, false, true
 	}
 	return "", 0, false, false
 }
@@ -2666,11 +1924,10 @@ func matchInlineHTMLTag(s []byte, start int) (end int, hitEOL, ok bool) {
 		return 0, false, false
 	}
 	if start+4 <= n && s[start+1] == '!' && s[start+2] == '-' && s[start+3] == '-' {
-		idx := bytes.Index(s[start+4:], []byte("-->"))
-		if idx < 0 {
-			return 0, true, false
+		if idx := bytes.Index(s[start+4:], []byte("-->")); idx >= 0 {
+			return start + 7 + idx, false, true
 		}
-		return start + 4 + idx + 3, false, true
+		return 0, true, false
 	}
 	if s[start+1] == '/' {
 		if start+3 >= n || mdCharTable[s[start+2]]&mdChAlpha == 0 {
@@ -2698,44 +1955,32 @@ func matchInlineHTMLTag(s []byte, start int) (end int, hitEOL, ok bool) {
 	if j >= n || mdCharTable[s[j]]&mdChTagStop == 0 {
 		return 0, false, false
 	}
-	inQuote := byte(0)
-	for j < n {
+	for inQuote := byte(0); j < n; j++ {
 		c := s[j]
 		if inQuote != 0 {
 			if c == inQuote {
 				inQuote = 0
 			}
-			j++
 			continue
 		}
 		if c == '"' || c == '\'' {
 			inQuote = c
-			j++
-			continue
-		}
-		if c == '<' {
+		} else if c == '<' {
 			return 0, false, false
-		}
-		if c == '>' {
+		} else if c == '>' {
 			return j + 1, false, true
 		}
-		j++
 	}
 	return 0, true, false
 }
 
-var (
-	entityAmp  = []byte("&")
-	entityLt   = []byte("<")
-	entityGt   = []byte(">")
-	entityQuot = []byte("\"")
-	entityApos = []byte("'")
-	entityNbsp = []byte("\u00a0")
-)
+var namedEntities = map[string][]byte{
+	"amp": []byte("&"), "lt": []byte("<"), "gt": []byte(">"),
+	"quot": []byte("\""), "apos": []byte("'"), "nbsp": []byte("\u00a0"),
+}
 
 func decodeHTMLEntity(s []byte, start int) ([]byte, int, bool) {
-	semi := -1
-	lim := min(start+16, len(s))
+	semi, lim := -1, min(start+16, len(s))
 	for j := start + 1; j < lim; j++ {
 		if s[j] == ';' {
 			semi = j
@@ -2750,13 +1995,11 @@ func decodeHTMLEntity(s []byte, start int) ([]byte, int, bool) {
 	}
 	inner := s[start+1 : semi]
 	if inner[0] == '#' {
-		var val uint64
-		var err error
+		base, digits := 10, inner[1:]
 		if len(inner) >= 2 && (inner[1] == 'x' || inner[1] == 'X') {
-			val, err = strconv.ParseUint(string(inner[2:]), 16, 32)
-		} else {
-			val, err = strconv.ParseUint(string(inner[1:]), 10, 32)
+			base, digits = 16, inner[2:]
 		}
+		val, err := strconv.ParseUint(string(digits), base, 32)
 		if err != nil {
 			return nil, 0, false
 		}
@@ -2765,22 +2008,10 @@ func decodeHTMLEntity(s []byte, start int) ([]byte, int, bool) {
 			r = utf8.RuneError
 		}
 		var buf [4]byte
-		sz := utf8.EncodeRune(buf[:], r)
-		return buf[:sz], semi + 1, true
+		return buf[:utf8.EncodeRune(buf[:], r)], semi + 1, true
 	}
-	switch string(inner) {
-	case "amp":
-		return entityAmp, semi + 1, true
-	case "lt":
-		return entityLt, semi + 1, true
-	case "gt":
-		return entityGt, semi + 1, true
-	case "quot":
-		return entityQuot, semi + 1, true
-	case "apos":
-		return entityApos, semi + 1, true
-	case "nbsp":
-		return entityNbsp, semi + 1, true
+	if dec, ok := namedEntities[string(inner)]; ok {
+		return dec, semi + 1, true
 	}
 	return nil, 0, false
 }
@@ -2788,11 +2019,9 @@ func decodeHTMLEntity(s []byte, start int) ([]byte, int, bool) {
 func countMDIndentCols(b []byte) (cols, byteOff int) {
 	for byteOff < len(b) {
 		if b[byteOff] == ' ' {
-			cols++
-			byteOff++
+			cols, byteOff = cols+1, byteOff+1
 		} else if b[byteOff] == '\t' {
-			cols += 4 - (cols % 4)
-			byteOff++
+			cols, byteOff = cols+4-(cols%4), byteOff+1
 		} else {
 			break
 		}
@@ -2804,11 +2033,9 @@ func stripMDIndentCols(b []byte, maxCols int) int {
 	cols, i := 0, 0
 	for i < len(b) && cols < maxCols {
 		if b[i] == ' ' {
-			cols++
-			i++
+			cols, i = cols+1, i+1
 		} else if b[i] == '\t' {
-			cols += 4 - (cols % 4)
-			i++
+			cols, i = cols+4-(cols%4), i+1
 		} else {
 			break
 		}
@@ -2816,29 +2043,13 @@ func stripMDIndentCols(b []byte, maxCols int) int {
 	return i
 }
 
-func isMDBlankBytes(b []byte) bool           { return isBlankSeq(b) }
-func trimMDSpacesOffsets(b []byte) (int, int) { return trimSpaceBounds(b) }
-func trimMDSpaces(b []byte) []byte            { return trimSpaces(b) }
-func trimRightMDSpaces(b []byte) []byte       { return trimRightSpaces(b) }
-
 func matchATXHeading(rest []byte) (level, contentOff, contentLen int, hasClosing, ok bool) {
-	for level < len(rest) && level < 7 && rest[level] == '#' {
-		level++
-	}
-	if level < 1 || level > 6 {
+	level = min(countRun(rest, 0, '#'), 7)
+	if level < 1 || level > 6 || (level < len(rest) && rest[level] != ' ' && rest[level] != '\t') {
 		return 0, 0, 0, false, false
 	}
-	if level < len(rest) && rest[level] != ' ' && rest[level] != '\t' {
-		return 0, 0, 0, false, false
-	}
-	lo := level
-	for lo < len(rest) && (rest[lo] == ' ' || rest[lo] == '\t') {
-		lo++
-	}
-	hi := len(rest)
-	for hi > lo && (rest[hi-1] == ' ' || rest[hi-1] == '\t') {
-		hi--
-	}
+	lo, hi := trimSpaceBounds(rest[level:])
+	lo, hi = lo+level, hi+level
 	hEnd := hi
 	for hEnd > lo && rest[hEnd-1] == '#' {
 		hEnd--
@@ -2855,11 +2066,8 @@ func matchATXHeading(rest []byte) (level, contentOff, contentLen int, hasClosing
 
 func matchSetextUnderline(rest []byte) (delim byte, fLen uint8, ok bool) {
 	delim = rest[0]
-	n := 0
-	for n < len(rest) && rest[n] == delim {
-		n++
-	}
-	if n == 0 || !isMDBlankBytes(rest[n:]) {
+	n := countRun(rest, 0, delim)
+	if n == 0 || !isBlankSeq(rest[n:]) {
 		return 0, 0, false
 	}
 	return delim, uint8(min(n, 255)), true
@@ -2871,17 +2079,14 @@ func matchThematicBreak(rest []byte) (byte, bool) {
 		return 0, false
 	}
 	cnt := 0
-	for i := 0; i < len(rest); i++ {
-		if rest[i] == ch {
+	for _, b := range rest {
+		if b == ch {
 			cnt++
-		} else if rest[i] != ' ' && rest[i] != '\t' {
+		} else if b != ' ' && b != '\t' {
 			return 0, false
 		}
 	}
-	if cnt < 3 {
-		return 0, false
-	}
-	return ch, true
+	return ch, cnt >= 3
 }
 
 func matchMDListMarker(rest []byte) (style profile.ListStyle, startNum int, delim byte, markerLen int, ok bool) {
@@ -2890,30 +2095,19 @@ func matchMDListMarker(rest []byte) (style profile.ListStyle, startNum int, deli
 	}
 	c0 := rest[0]
 	if c0 == '-' || c0 == '*' || c0 == '+' {
-		if len(rest) == 1 {
-			return profile.Bullet, 1, c0, 1, true
-		}
-		if rest[1] == ' ' || rest[1] == '\t' {
-			return profile.Bullet, 1, c0, 2, true
+		if len(rest) == 1 || rest[1] == ' ' || rest[1] == '\t' {
+			return profile.Bullet, 1, c0, min(2, len(rest)), true
 		}
 		return 0, 0, 0, 0, false
 	}
 	if c0 >= '0' && c0 <= '9' {
-		j := 0
-		val := 0
+		j, val := 0, 0
 		for j < len(rest) && j < 9 && rest[j] >= '0' && rest[j] <= '9' {
-			val = val*10 + int(rest[j]-'0')
-			j++
+			val, j = val*10+int(rest[j]-'0'), j+1
 		}
-		if j == 0 || j >= len(rest) || (rest[j] != '.' && rest[j] != ')') {
-			return 0, 0, 0, 0, false
-		}
-		d := rest[j]
-		if j+1 == len(rest) {
-			return profile.Ordered, val, d, j + 1, true
-		}
-		if rest[j+1] == ' ' || rest[j+1] == '\t' {
-			return profile.Ordered, val, d, j + 2, true
+		if j > 0 && j < len(rest) && (rest[j] == '.' || rest[j] == ')') &&
+			(j+1 == len(rest) || rest[j+1] == ' ' || rest[j+1] == '\t') {
+			return profile.Ordered, val, rest[j], min(j+2, len(rest)), true
 		}
 	}
 	return 0, 0, 0, 0, false
@@ -2973,8 +2167,7 @@ func matchHTMLBlockStart(rest []byte, allowType7 bool) int {
 	if rest[1] == '!' && mdCharTable[rest[2]]&mdChAlpha != 0 {
 		return 4
 	}
-	isClose := rest[1] == '/'
-	nameStart := 1
+	isClose, nameStart := rest[1] == '/', 1
 	if isClose {
 		nameStart = 2
 	}
@@ -2985,8 +2178,7 @@ func matchHTMLBlockStart(rest []byte, allowType7 bool) int {
 	for j < len(rest) && mdCharTable[rest[j]]&mdChHTMLName != 0 {
 		j++
 	}
-	tagLen := j - nameStart
-	if tagLen <= 12 {
+	if tagLen := j - nameStart; tagLen <= 12 {
 		var lower [12]byte
 		for k := range tagLen {
 			c := rest[nameStart+k]
@@ -2996,20 +2188,16 @@ func matchHTMLBlockStart(rest []byte, allowType7 bool) int {
 			lower[k] = c
 		}
 		tag := string(lower[:tagLen])
-		if !isClose && (tag == "pre" || tag == "script" || tag == "style" || tag == "textarea") {
-			if j == len(rest) || rest[j] == ' ' || rest[j] == '\t' || rest[j] == '>' {
-				return 1
-			}
+		atEnd := j == len(rest) || rest[j] == ' ' || rest[j] == '\t' || rest[j] == '>'
+		if !isClose && atEnd && (tag == "pre" || tag == "script" || tag == "style" || tag == "textarea") {
+			return 1
 		}
-		if isHTMLType6Tag(tag) {
-			if j == len(rest) || rest[j] == ' ' || rest[j] == '\t' || rest[j] == '>' || (j+1 < len(rest) && rest[j] == '/' && rest[j+1] == '>') {
-				return 6
-			}
+		if (atEnd || (j+1 < len(rest) && rest[j] == '/' && rest[j+1] == '>')) && isHTMLType6Tag(tag) {
+			return 6
 		}
 	}
-	// Type 7: complete open or close tag on a line by itself (unbounded custom tag length).
 	if allowType7 {
-		if end, _, ok := matchInlineHTMLTag(rest, 0); ok && isMDBlankBytes(rest[end:]) {
+		if end, _, ok := matchInlineHTMLTag(rest, 0); ok && isBlankSeq(rest[end:]) {
 			return 7
 		}
 	}
@@ -3049,9 +2237,6 @@ func isHTMLBlockEnd(txt []byte, htmlType int) bool {
 
 func containsFoldBytes(haystack []byte, lowerNeedle string) bool {
 	nl := len(lowerNeedle)
-	if len(haystack) < nl {
-		return false
-	}
 	for i := 0; i <= len(haystack)-nl; i++ {
 		match := true
 		for j := range nl {
@@ -3070,7 +2255,3 @@ func containsFoldBytes(haystack []byte, lowerNeedle string) bool {
 	}
 	return false
 }
-
-func countRunBytes(b []byte, i int, ch byte) int       { return countRun(b, i, ch) }
-func findClosingBackticksBytes(b []byte, from, run int) int { return findClosingBackticks(b, from, run) }
-func findClosingDollarBytes(b []byte, openIdx int) (int, bool, bool) { return findClosingDollar(b, openIdx) }
