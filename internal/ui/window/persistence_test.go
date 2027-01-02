@@ -184,9 +184,9 @@ func TestStructuralViewStateAndNoSyncIndexPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resolved, ok := resolveNode(snapB, saved.Anchor.BlockPath, saved.Anchor.Anchor)
+	resolved, ok := profile.ResolveNode(snapB.Root(), saved.Anchor.BlockPath, saved.Anchor.Anchor)
 	if !ok || resolved.ID() != targetB.ID() {
-		t.Fatalf("resolveNode did not prefer FieldAnchor: got %v (ok=%v), want %v", resolved, ok, targetB.ID())
+		t.Fatalf("profile.ResolveNode did not prefer FieldAnchor: got %v (ok=%v), want %v", resolved, ok, targetB.ID())
 	}
 
 	// Wiping .nosync/ completely must rebuild cleanly from plain files with no data loss.

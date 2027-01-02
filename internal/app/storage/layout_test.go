@@ -1,11 +1,13 @@
 package storage
 
 import (
+	"encoding/json"
 	"slices"
 	"sync"
 	"testing"
 
 	"github.com/caelyreth/incipit/internal/app/library"
+	"github.com/caelyreth/incipit/internal/app/workspace"
 )
 
 func TestLayoutEqualComparesByValue(t *testing.T) {
@@ -153,5 +155,71 @@ func TestSaverOwnsConcurrentLayoutSnapshots(t *testing.T) {
 	}
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestLayoutJSONCompatibilityWithWorkspaceViewState(t *testing.T) {
+	t.Parallel()
+	raw := `{
+		"columns": [{
+			"page": 7,
+			"scroll": 42.5,
+			"view": {
+				"kind": 0,
+				"anchor": {"blockPath": [0, 0, 2], "anchor": "sec-a", "slot": 0, "offset": 3, "stop": 1},
+				"head": {"blockPath": [0, 0, 2], "anchor": "sec-a", "slot": 0, "offset": 9, "stop": 0}
+			}
+		}],
+		"front": 0,
+		"hasFront": true,
+		"scroll": {"7": 42.5},
+		"views": {
+			"8": {
+				"kind": 1,
+				"anchor": {"slot": 0, "offset": 0, "stop": 0},
+				"head": {"slot": 0, "offset": 0, "stop": 0},
+				"nodePath": [0, 0, 4],
+				"nodeAnchor": "fig-1"
+			}
+		}
+	}`
+	var decoded Layout
+	if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
+		t.Fatalf("unmarshal legacy layout.json: %v", err)
+	}
+	want := Layout{
+		Columns: []Column{{
+			Page:   7,
+			Scroll: 42.5,
+			View: workspace.ViewState{
+				Kind:   workspace.SelectText,
+				Anchor: workspace.Caret{BlockPath: []int{0, 0, 2}, Anchor: "sec-a", Slot: 0, Offset: 3, Stop: 1},
+				Head:   workspace.Caret{BlockPath: []int{0, 0, 2}, Anchor: "sec-a", Slot: 0, Offset: 9, Stop: 0},
+			},
+		}},
+		Front:    0,
+		HasFront: true,
+		Scroll:   map[PageKey]float32{7: 42.5},
+		Views: map[PageKey]workspace.ViewState{
+			8: {
+				Kind:       workspace.SelectNode,
+				NodePath:   []int{0, 0, 4},
+				NodeAnchor: "fig-1",
+			},
+		},
+	}
+	if !decoded.Equal(want) {
+		t.Fatalf("decoded layout = %+v, want %+v", decoded, want)
+	}
+	encoded, err := json.Marshal(decoded)
+	if err != nil {
+		t.Fatalf("marshal layout: %v", err)
+	}
+	var roundTrip Layout
+	if err := json.Unmarshal(encoded, &roundTrip); err != nil {
+		t.Fatalf("unmarshal round-trip: %v", err)
+	}
+	if !roundTrip.Equal(want) {
+		t.Fatalf("round-trip layout = %+v, want %+v", roundTrip, want)
 	}
 }

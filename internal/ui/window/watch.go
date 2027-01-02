@@ -3,8 +3,7 @@ package window
 import (
 	"context"
 	"log"
-	"path/filepath"
-	"strings"
+	"slices"
 	"sync"
 	"time"
 
@@ -30,27 +29,6 @@ type notebookWatcher struct {
 	once   sync.Once
 }
 
-// watchIgnorePath filters out internal caches, git metadata, backups, media,
-// and atomic staging temporary files so only user-facing notebook changes
-// trigger rescans.
-func watchIgnorePath(path string, isDir bool) bool {
-	cleaned := filepath.Clean(path)
-	for _, seg := range strings.Split(filepath.ToSlash(cleaned), "/") {
-		switch seg {
-		case ".nosync", ".git", ".incipit", "Backups", "Recovery", "Media":
-			return true
-		}
-	}
-	if isDir {
-		return false
-	}
-	base := filepath.Base(cleaned)
-	if base == ".DS_Store" || strings.HasPrefix(base, ".") || strings.Contains(base, ".tmp.") || strings.HasSuffix(base, ".tmp") {
-		return true
-	}
-	return false
-}
-
 // StartWatcher opens a live recursive filesystem watcher on the open notebook
 // directory. It is safe to call when no disk notebook is open (no-op) or if
 // already running.
@@ -68,7 +46,7 @@ func (a *AppState) StartWatcher() error {
 	ctx, cancel := context.WithCancel(context.Background())
 	w, err := watch.Open(ctx, []string{root},
 		watch.WithLatency(watchDebounce),
-		watch.WithIgnore(watchIgnorePath),
+		watch.WithIgnore(storage.IgnoreWatchPath),
 	)
 	if err != nil {
 		cancel()
@@ -130,7 +108,7 @@ func (a *AppState) runWatchLoop(ctx context.Context, nw *notebookWatcher) {
 			if !ok {
 				return
 			}
-			if !ev.Overflow && watchIgnorePath(ev.Path, ev.IsDir) {
+			if !ev.Overflow && storage.IgnoreWatchPath(ev.Path, ev.IsDir) {
 				continue
 			}
 			if !ev.Overflow && !ev.IsDir {
@@ -236,13 +214,19 @@ func (a *AppState) SyncExternalNow() error {
 			continue
 		}
 
-		// Open sheet: parse external file with matching capabilities.
-		loaded, err := storage.LoadFile(mod.FullPath, capsForFormat(session.effectiveFormat()))
-		if err != nil {
-			log.Printf("external reload %s: %v", mod.RelPath, err)
-			continue
+		// Open sheet: reuse the snapshot already parsed by SyncExternal when
+		// present and matching the session's format; fall back to LoadFile only
+		// when Snapshot == nil (e.g., metadata-only stub).
+		diskSnap := mod.Snapshot
+		if diskSnap == nil || mod.Format != session.effectiveFormat() {
+			loaded, err := storage.LoadFile(mod.FullPath, capsForFormat(session.effectiveFormat()))
+			if err != nil {
+				log.Printf("external reload %s: %v", mod.RelPath, err)
+				continue
+			}
+			diskSnap = loaded.Snapshot
 		}
-		if a.reconcileOpenSession(session, loaded.Snapshot, now) {
+		if a.reconcileOpenSession(session, diskSnap, now) {
 			changedShell = true
 		}
 	}
@@ -305,7 +289,7 @@ func (a *AppState) isSessionDirty(session *sheetSession) bool {
 		// Never synced from/to disk yet; treat as dirty if edited past handed.
 		return session.handed != nil && cur.Root() != session.handed.Root()
 	}
-	return !blocksSliceEqual(base.Root().Slot(0).Children(), cur.Root().Slot(0).Children())
+	return !slices.EqualFunc(base.Root().Slot(0).Children(), cur.Root().Slot(0).Children(), doc.NodesEqual)
 }
 
 // reconcileOpenSession reconciles an externally modified disk snapshot into an
@@ -315,7 +299,7 @@ func (a *AppState) isSessionDirty(session *sheetSession) bool {
 //   - Dirty buffer with overlapping block edits -> non-blocking Reload / Keep Mine banner.
 func (a *AppState) reconcileOpenSession(session *sheetSession, diskSnap *doc.Snapshot, now time.Time) bool {
 	cur := session.engine.Snapshot()
-	if blocksSliceEqual(cur.Root().Slot(0).Children(), diskSnap.Root().Slot(0).Children()) {
+	if slices.EqualFunc(cur.Root().Slot(0).Children(), diskSnap.Root().Slot(0).Children(), doc.NodesEqual) {
 		// Identical content: reconcile provenance silently.
 		if _, err := session.engine.ApplyExternal(diskSnap, now); err == nil {
 			snap := session.engine.Snapshot()
@@ -439,86 +423,28 @@ func (a *AppState) refreshOpenSessionSummary(session *sheetSession, snap *doc.Sn
 // --- Non-Overlapping Block 3-Way Merge -----------------------------------
 
 // mergeSnapshots3Way merges local and disk against their common ancestor base
-// at top-level block granularity. It returns (merged, true) only when local and
-// disk modified strictly disjoint blocks; any overlapping edit returns (nil, false).
+// at top-level block granularity via doc.MergeBlocks3Way. It returns
+// (merged, true) only when local and disk modified strictly disjoint blocks;
+// any overlapping edit returns (nil, false).
 func mergeSnapshots3Way(base, local, disk *doc.Snapshot) (*doc.Snapshot, bool) {
 	if base == nil || local == nil || disk == nil {
 		return nil, false
 	}
-	baseKids := base.Root().Slot(0).Children()
-	localKids := local.Root().Slot(0).Children()
-	diskKids := disk.Root().Slot(0).Children()
-
-	var merged []*doc.Node
-	switch {
-	case len(baseKids) == len(localKids) && len(baseKids) == len(diskKids):
-		merged = make([]*doc.Node, len(baseKids))
-		for i := range baseKids {
-			lChanged := !blockNodeEqual(baseKids[i], localKids[i])
-			dChanged := !blockNodeEqual(baseKids[i], diskKids[i])
-			switch {
-			case lChanged && dChanged:
-				if !blockNodeEqual(localKids[i], diskKids[i]) {
-					return nil, false
-				}
-				merged[i] = localKids[i]
-			case dChanged:
-				merged[i] = diskKids[i]
-			default:
-				merged[i] = localKids[i]
-			}
-		}
-	case len(localKids) == len(baseKids) && len(diskKids) > len(baseKids):
-		// Disk appended blocks while local only edited earlier blocks in base.
-		if !blocksPrefixUnchanged(baseKids, diskKids[:len(baseKids)]) {
-			// Check per-block disjointness across base range.
-			merged = make([]*doc.Node, 0, len(diskKids))
-			for i := range baseKids {
-				lChanged := !blockNodeEqual(baseKids[i], localKids[i])
-				dChanged := !blockNodeEqual(baseKids[i], diskKids[i])
-				if lChanged && dChanged && !blockNodeEqual(localKids[i], diskKids[i]) {
-					return nil, false
-				}
-				if dChanged {
-					merged = append(merged, diskKids[i])
-				} else {
-					merged = append(merged, localKids[i])
-				}
-			}
-			merged = append(merged, diskKids[len(baseKids):]...)
-		} else {
-			merged = make([]*doc.Node, 0, len(diskKids))
-			merged = append(merged, localKids...)
-			merged = append(merged, diskKids[len(baseKids):]...)
-		}
-	case len(diskKids) == len(baseKids) && len(localKids) > len(baseKids):
-		// Local appended blocks while disk only edited earlier blocks in base.
-		merged = make([]*doc.Node, 0, len(localKids))
-		for i := range baseKids {
-			lChanged := !blockNodeEqual(baseKids[i], localKids[i])
-			dChanged := !blockNodeEqual(baseKids[i], diskKids[i])
-			if lChanged && dChanged && !blockNodeEqual(localKids[i], diskKids[i]) {
-				return nil, false
-			}
-			if dChanged {
-				merged = append(merged, diskKids[i])
-			} else {
-				merged = append(merged, localKids[i])
-			}
-		}
-		merged = append(merged, localKids[len(baseKids):]...)
-	default:
+	merged, ok := doc.MergeBlocks3Way(
+		base.Root().Slot(0).Children(),
+		local.Root().Slot(0).Children(),
+		disk.Root().Slot(0).Children(),
+	)
+	if !ok {
 		return nil, false
 	}
-
 	marks := doc.NewInterner()
-	schema := local.Schema()
 	freshKids := make([]*doc.Node, len(merged))
 	for i, n := range merged {
 		freshKids[i] = reInternNode(vocab.Fresh(n), marks)
 	}
 	root := doc.NewNodeWithID(local.Root().ID(), local.Root().Kind(), local.Root().Attrs(), "", doc.BlockSlot())
-	snap, err := doc.NewSnapshot(schema, marks, root, 1)
+	snap, err := doc.NewSnapshot(local.Schema(), marks, root, 1)
 	if err != nil {
 		return nil, false
 	}
@@ -531,81 +457,4 @@ func mergeSnapshots3Way(base, local, disk *doc.Snapshot) (*doc.Snapshot, bool) {
 		return nil, false
 	}
 	return out, true
-}
-
-func blocksPrefixUnchanged(a, b []*doc.Node) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if !blockNodeEqual(a[i], b[i]) {
-			return false
-		}
-	}
-	return true
-}
-
-func blocksSliceEqual(a, b []*doc.Node) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if !blockNodeEqual(a[i], b[i]) {
-			return false
-		}
-	}
-	return true
-}
-
-func blockNodeEqual(a, b *doc.Node) bool {
-	if a == b {
-		return true
-	}
-	if a == nil || b == nil || a.Kind() != b.Kind() || !a.Attrs().Equal(b.Attrs()) || a.NumSlots() != b.NumSlots() {
-		return false
-	}
-	for i := range a.NumSlots() {
-		sa, sb := a.Slot(i), b.Slot(i)
-		if sa.IsInline() != sb.IsInline() || sa.Len() != sb.Len() {
-			return false
-		}
-		if sa.IsInline() {
-			var ia, ib []doc.Item
-			sa.Content().Each(func(_ int, it doc.Item) bool { ia = append(ia, it); return true })
-			sb.Content().Each(func(_ int, it doc.Item) bool { ib = append(ib, it); return true })
-			if len(ia) != len(ib) {
-				return false
-			}
-			for j := range ia {
-				if ia[j].Text != ib[j].Text || !markSetsEqual(ia[j].Marks, ib[j].Marks) || !blockNodeEqual(ia[j].Node, ib[j].Node) {
-					return false
-				}
-			}
-		} else if !blocksSliceEqual(sa.Children(), sb.Children()) {
-			return false
-		}
-	}
-	return true
-}
-
-func markSetsEqual(a, b *doc.MarkSet) bool {
-	if a == b {
-		return true
-	}
-	var ma, mb []doc.Mark
-	if a != nil {
-		ma = a.Marks()
-	}
-	if b != nil {
-		mb = b.Marks()
-	}
-	if len(ma) != len(mb) {
-		return false
-	}
-	for i := range ma {
-		if ma[i].Kind != mb[i].Kind || !ma[i].Attrs.Equal(mb[i].Attrs) {
-			return false
-		}
-	}
-	return true
 }

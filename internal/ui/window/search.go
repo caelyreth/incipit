@@ -403,6 +403,67 @@ func (a *AppState) indexEntry(sheet library.Sheet, session *sheetSession, text t
 	return search.Entry{Key: int64(sheet.ID), Rev: h.Sum64(), Meta: meta, Text: read}
 }
 
+// readBodyText returns a lightweight reader for a sheet's plain body lines
+// (for search hit snippets), skipping indexEntry hashing and full search.Read
+// field/domain/task extraction.
+func (a *AppState) readBodyText(session *sheetSession, text textState) func() (string, error) {
+	snap, key := text.snap, session.key
+	var store *storage.Store
+	if a.notebook != nil {
+		store = a.notebook.store
+	}
+	return func() (string, error) {
+		switch {
+		case snap != nil:
+			return bodyText(snap.Root()), nil
+		case store != nil:
+			loaded, err := store.LoadPage(key, profile.Schema(), doc.NewInterner())
+			if err != nil {
+				return "", err
+			}
+			if loaded != nil {
+				return bodyText(loaded.Root()), nil
+			}
+		}
+		return "", nil
+	}
+}
+
+func bodyText(root *doc.Node) string {
+	var body, line strings.Builder
+	var walk func(n *doc.Node)
+	walk = func(n *doc.Node) {
+		if n == nil || n.Kind() == profile.Math {
+			return
+		}
+		for _, slot := range n.Slots() {
+			if !slot.IsInline() {
+				for _, c := range slot.Children() {
+					walk(c)
+				}
+				continue
+			}
+			line.Reset()
+			slot.Content().Each(func(_ int, it doc.Item) bool {
+				if it.Node != nil {
+					line.WriteByte(' ')
+					return true
+				}
+				line.WriteString(it.Text)
+				return true
+			})
+			if t := strings.TrimSpace(line.String()); t != "" {
+				if body.Len() > 0 {
+					body.WriteByte('\n')
+				}
+				body.WriteString(t)
+			}
+		}
+	}
+	walk(root)
+	return body.String()
+}
+
 func boolInt(b bool) int64 {
 	if b {
 		return 1
@@ -440,7 +501,6 @@ func (a *AppState) Search(text string) shell.Found {
 	res, m := h.res, h.matcher
 	f.lines.query(text, m)
 	sessions := a.sessionsBySheet()
-	paths := map[library.GroupID][]int64{}
 	out := shell.Found{Total: int(res.Total), Close: res.Close}
 	var wanted []lineJob
 	for _, hit := range res.Hits {
@@ -462,7 +522,7 @@ func (a *AppState) Search(text string) shell.Found {
 					found.Line, found.LineMatches = l.text, l.spans
 				} else {
 					session := sessions[id]
-					wanted = append(wanted, lineJob{key: key, read: a.indexEntry(sheet, session, f.texts[id], paths).Text})
+					wanted = append(wanted, lineJob{key: key, read: a.readBodyText(session, f.texts[id])})
 				}
 			}
 		}

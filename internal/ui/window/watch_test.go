@@ -34,8 +34,8 @@ func TestWatchIgnorePathFiltersInternalTreesAndTempFiles(t *testing.T) {
 		{"/nb/notes", true, false},
 	}
 	for _, tc := range cases {
-		if got := watchIgnorePath(tc.path, tc.isDir); got != tc.want {
-			t.Errorf("watchIgnorePath(%q, %v) = %v, want %v", tc.path, tc.isDir, got, tc.want)
+		if got := storage.IgnoreWatchPath(tc.path, tc.isDir); got != tc.want {
+			t.Errorf("storage.IgnoreWatchPath(%q, %v) = %v, want %v", tc.path, tc.isDir, got, tc.want)
 		}
 	}
 }

@@ -12,9 +12,14 @@ import (
 
 const repoModule = "github.com/caelyreth/incipit/"
 
-// TestD14ImportBoundary checks the D14 dependency contract across the repo:
+// TestD14ImportBoundary checks the architectural dependency contract across the repo:
 //   - internal/editor/doc imports nothing internal.
 //   - Nothing under internal/editor imports internal/app or internal/ui.
+//   - Nothing under internal/text imports internal/app, internal/editor, or internal/ui.
+//   - Nothing under internal/app imports internal/ui.
+//   - internal/app/storage does not import internal/editor/{engine,policy,policies,present}.
+//   - internal/app/workspace imports no other internal/app, internal/editor, or internal/ui package.
+//   - internal/app/export imports only doc and syntax.
 //   - Format converters (internal/app/html) import only
 //     doc, vocab, and profile (never engine, policy, policies, storage, or ui).
 //   - internal/app/clipboard imports only doc, vocab, profile, syntax and
@@ -23,15 +28,24 @@ func TestD14ImportBoundary(t *testing.T) {
 	t.Parallel()
 	root := filepath.Join("..", "..", "..")
 	checks := []struct {
-		dir        string
-		allowed    []string
-		forbidApp  bool
-		forbidUI   bool
-		exactAllow bool
+		dir            string
+		allowed        []string
+		forbidPrefixes []string
+		exactAllow     bool
 	}{
 		{dir: "internal/editor/doc", allowed: nil, exactAllow: true},
-		{dir: "internal/editor", forbidApp: true, forbidUI: true},
+		{dir: "internal/editor", forbidPrefixes: []string{"internal/app/", "internal/ui/"}},
 		{dir: "internal/editor/syntax", allowed: []string{"internal/editor/doc", "internal/editor/profile", "internal/editor/vocab"}, exactAllow: true},
+		{dir: "internal/text", forbidPrefixes: []string{"internal/app/", "internal/editor/", "internal/ui/"}},
+		{dir: "internal/app", forbidPrefixes: []string{"internal/ui/"}},
+		{dir: "internal/app/storage", forbidPrefixes: []string{
+			"internal/editor/engine",
+			"internal/editor/policy",
+			"internal/editor/policies",
+			"internal/editor/present",
+		}},
+		{dir: "internal/app/workspace", forbidPrefixes: []string{"internal/app/", "internal/editor/", "internal/ui/"}},
+		{dir: "internal/app/export", allowed: []string{"internal/editor/doc", "internal/editor/syntax"}, exactAllow: true},
 		{dir: "internal/app/html", allowed: []string{"internal/editor/doc", "internal/editor/profile", "internal/editor/vocab"}, exactAllow: true},
 		{dir: "internal/app/clipboard", allowed: []string{"internal/app/html", "internal/editor/doc", "internal/editor/profile", "internal/editor/syntax", "internal/editor/vocab"}, exactAllow: true},
 	}
@@ -56,14 +70,13 @@ func TestD14ImportBoundary(t *testing.T) {
 				if !ok {
 					continue
 				}
-				if c.forbidApp && strings.HasPrefix(dep, "internal/app/") {
-					t.Errorf("%s imports %s (D14 forbids internal/editor -> internal/app)", filepath.ToSlash(rel), dep)
-				}
-				if c.forbidUI && strings.HasPrefix(dep, "internal/ui/") {
-					t.Errorf("%s imports %s (D14 forbids internal/editor -> internal/ui)", filepath.ToSlash(rel), dep)
+				for _, prefix := range c.forbidPrefixes {
+					if dep == prefix || strings.HasPrefix(dep, prefix) && (strings.HasSuffix(prefix, "/") || strings.HasPrefix(dep[len(prefix):], "/")) {
+						t.Errorf("%s imports %s (boundary forbids %s -> %s)", filepath.ToSlash(rel), dep, c.dir, prefix)
+					}
 				}
 				if c.exactAllow && !slices.Contains(c.allowed, dep) {
-					t.Errorf("%s imports %s (D14 allows only %v)", filepath.ToSlash(rel), dep, c.allowed)
+					t.Errorf("%s imports %s (boundary allows only %v)", filepath.ToSlash(rel), dep, c.allowed)
 				}
 			}
 			return nil

@@ -90,18 +90,6 @@ func (a *AppState) bundleForFormat(format syntax.FormatID) (*manifest.CompiledBu
 	return manifest.Compile(capsForFormat(format), a.Product.Policy, false)
 }
 
-func emptyPageWithSchema(schema *doc.Schema, root doc.ID, seed uint64, marks *doc.Interner) (*doc.Snapshot, error) {
-	bare, err := doc.NewSnapshot(schema, marks, doc.NewNodeWithID(root, profile.Page, doc.Attrs{}, "", doc.BlockSlot()), seed)
-	if err != nil {
-		return nil, err
-	}
-	tx := bare.Begin(doc.Origin{Class: doc.OriginCommand})
-	if err := tx.Apply(doc.Insert{Parent: root, Nodes: []*doc.Node{profile.NewParagraph()}}); err != nil {
-		return nil, err
-	}
-	return tx.Commit()
-}
-
 // openEngine builds a page's engine around its content, compiled via
 // manifest.Compile for the sheet's own format capabilities (CapsIn or CapsMarkdown).
 func (a *AppState) openEngine(session *sheetSession) (*engine.Engine, error) {
@@ -127,7 +115,7 @@ func (a *AppState) openEngine(session *sheetSession) (*engine.Engine, error) {
 		}
 	}
 	if snap == nil {
-		empty, err := emptyPageWithSchema(bundle.Schema, pageRoot, rand.Uint64(), marks)
+		empty, err := profile.EmptyPageWithSchema(bundle.Schema, pageRoot, rand.Uint64(), marks)
 		if err != nil {
 			return nil, err
 		}

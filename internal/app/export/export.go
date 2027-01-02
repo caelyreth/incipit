@@ -90,8 +90,7 @@ type File struct {
 	// when it has it.
 	Wanted string
 	// A sheet's front matter and body, written together as front matter
-	// says (Plan.Text); a typeset sheet's body is what it says, shown
-	// before it is written, and Typeset the file.
+	// says (Plan.Text); a typeset sheet carries Typeset and Pages instead.
 	Front, Body string
 	Typeset     []byte
 	Pages       int
@@ -109,6 +108,28 @@ type File struct {
 
 // Name is the file's name, the last part of its path.
 func (f File) Name() string { return path.Base(f.Path) }
+
+// HasLoss reports whether Markdown export simplified or omitted any .in-only
+// features for this file.
+func (f File) HasLoss() bool { return !f.Loss.Empty() }
+
+// LossCount returns the number of degraded .in-only features for this file.
+func (f File) LossCount() int { return len(f.Loss.Items) }
+
+// LossKindSummary returns a deduplicated comma-separated list of degraded
+// feature kinds for this file in order of appearance.
+func (f File) LossKindSummary() string {
+	seen := make(map[string]bool, len(f.Loss.Items))
+	var kinds []string
+	for _, item := range f.Loss.Items {
+		if item.Kind == "" || seen[item.Kind] {
+			continue
+		}
+		seen[item.Kind] = true
+		kinds = append(kinds, item.Kind)
+	}
+	return strings.Join(kinds, ", ")
+}
 
 // Plan is an export as it will be written.
 type Plan struct {
@@ -294,17 +315,13 @@ func (p *planner) folder(rel string, depth int, f Folder) error {
 			if snap, err = sheet.Read(); err != nil {
 				return fmt.Errorf("%s: %w", sheet.Title, err)
 			}
-			if snap != nil {
-				if p.typeset == nil {
-					mdBytes, report, err := syntax.InToMD(snap, link)
-					if err != nil {
-						return fmt.Errorf("%s: %w", sheet.Title, err)
-					}
-					body = string(mdBytes)
-					loss = report
-				} else {
-					body = syntax.EmitMarkdownDocument(snap.Root(), link)
+			if snap != nil && p.typeset == nil {
+				mdBytes, report, err := syntax.InToMD(snap, link)
+				if err != nil {
+					return fmt.Errorf("%s: %w", sheet.Title, err)
 				}
+				body = string(mdBytes)
+				loss = report
 			}
 		}
 		file := File{Kind: KindSheet, Depth: depth, Body: body, Loss: loss}

@@ -627,3 +627,106 @@ func TestExportPreviewPage2RendersTextOnL1ScrollWithoutRootRebuild(t *testing.T)
 		t.Fatalf("page 2 rendered without visible text ink in screenshot (dark pixels=%d)", dark)
 	}
 }
+
+func TestExportPDFPreviewStripsCommentsAndReusesCachedLayout(t *testing.T) {
+	t.Parallel()
+	app, err := NewAppState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.exportPDF = true
+
+	// Build two sheets: one with a huge /comment block and one without it.
+	// If /comment leaked into PDF preview, it would inflate page count and pixels.
+	commentBody := strings.Repeat("SECRET PRIVATE COMMENT LINE THAT MUST NEVER APPEAR IN PDF PREVIEW.\n", 80)
+	withCommentSrc := "# Public Title\n\nVisible prose only.\n\n/comment\n" + commentBody + "/\n"
+	cleanSrc := "# Public Title\n\nVisible prose only.\n"
+
+	codec := syntax.CodecFor(syntax.FormatIn)
+	snapWithComment, err := codec.Parse([]byte(withCommentSrc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapClean, err := codec.Parse([]byte(cleanSrc))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cleanLayout, err := app.exportLayout()(snapClean, "Public Title")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantImg := cleanLayout.Image(0, 300)
+
+	uiCh := make(chan func(), 8)
+	app.onUIHook = func(fn func()) { uiCh <- fn }
+
+	readCount := 0
+	sheet := export.Sheet{
+		Title: "Public Title",
+		Read: func() (*doc.Snapshot, error) {
+			readCount++
+			return snapWithComment, nil
+		},
+	}
+	job := &exportJob{name: "Public Title", sheet: sheet, sheets: 1, dir: t.TempDir()}
+	app.exporting = job
+	defer job.dropPages()
+
+	app.planExport()
+	select {
+	case fn := <-uiCh:
+		fn()
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for planExport")
+	}
+
+	if job.planErr != nil || job.plan == nil || len(job.plan.Files) != 1 {
+		t.Fatalf("unexpected plan result: plan=%+v err=%v", job.plan, job.planErr)
+	}
+	f := job.plan.Files[0]
+	if f.Pages != cleanLayout.Pages() {
+		t.Fatalf("planned PDF pages = %d, want %d (comment-stripped)", f.Pages, cleanLayout.Pages())
+	}
+	cached := job.layouts[f.Path]
+	if cached == nil {
+		t.Fatalf("expected planExport to cache *pdf.Layout for %q", f.Path)
+	}
+	if readCount != 1 {
+		t.Fatalf("sheet.Read called %d times during planExport, want 1", readCount)
+	}
+
+	// Cached preview path: exportPages must reuse cached *pdf.Layout with zero extra sheet.Read.
+	pages := app.exportPages(job, f)
+	if pages.layout != cached {
+		t.Fatal("exportPages did not reuse cached *pdf.Layout from planExport")
+	}
+	var bm *pageBitmap
+	for wait := time.Now().Add(10 * time.Second); bm == nil; time.Sleep(5 * time.Millisecond) {
+		bm = pages.page(0, 300)
+		if err := pages.failed(); err != nil || time.Now().After(wait) {
+			t.Fatalf("cached preview page failed to draw: %v", err)
+		}
+	}
+	if readCount != 1 {
+		t.Fatalf("cached exportPages re-read sheet (readCount=%d, want 1)", readCount)
+	}
+	if !bytes.Equal(bm.pix, wantImg.Pix) {
+		t.Fatal("cached PDF preview pixels differ from comment-free layout (possible /comment leak)")
+	}
+
+	// Fallback uncached path: clearing job.layouts must still strip /comment blocks in preview.
+	job.dropPages()
+	job.layouts = nil
+	fallback := app.exportPages(job, f)
+	var fb *pageBitmap
+	for wait := time.Now().Add(10 * time.Second); fb == nil; time.Sleep(5 * time.Millisecond) {
+		fb = fallback.page(0, 300)
+		if err := fallback.failed(); err != nil || time.Now().After(wait) {
+			t.Fatalf("fallback preview page failed to draw: %v", err)
+		}
+	}
+	if !bytes.Equal(fb.pix, wantImg.Pix) {
+		t.Fatal("fallback PDF preview pixels differ from comment-free layout (/comment leaked)")
+	}
+}

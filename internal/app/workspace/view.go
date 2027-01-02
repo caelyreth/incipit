@@ -15,11 +15,11 @@ const (
 // followed by alternating (slot, childIndexOrInlineOffset) steps; Anchor is
 // an optional stable block anchor (#id) that takes precedence when present.
 type Caret struct {
-	BlockPath []int
-	Anchor    string
-	Slot      int
-	Offset    int
-	Stop      int
+	BlockPath []int  `json:"blockPath,omitempty"`
+	Anchor    string `json:"anchor,omitempty"`
+	Slot      int    `json:"slot"`
+	Offset    int    `json:"offset"`
+	Stop      int    `json:"stop"`
 }
 
 // Valid reports whether the caret names a structural node location.
@@ -44,11 +44,11 @@ func (c Caret) Clone() Caret {
 // mounts and launches. A whole-object selection uses NodePath/NodeAnchor;
 // a text selection uses Anchor and Head, preserving direction.
 type ViewState struct {
-	Kind       SelectionKind
-	Anchor     Caret
-	Head       Caret
-	NodePath   []int
-	NodeAnchor string
+	Kind       SelectionKind `json:"kind"`
+	Anchor     Caret         `json:"anchor"`
+	Head       Caret         `json:"head"`
+	NodePath   []int         `json:"nodePath,omitempty"`
+	NodeAnchor string        `json:"nodeAnchor,omitempty"`
 }
 
 // Valid reports whether the state names content that can be restored.

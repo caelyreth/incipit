@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/caelyreth/incipit/internal/app/library"
-	"github.com/caelyreth/incipit/internal/app/search"
 	"github.com/caelyreth/incipit/internal/text/query"
 )
 
@@ -29,11 +28,11 @@ type line struct {
 	spans []query.Span
 }
 
-// lineJob is a sheet whose line is wanted, and how to read its text: off
-// the UI thread, from what cannot change under it (indexEntry).
+// lineJob is a sheet whose line is wanted, and how to read its body text: off
+// the UI thread, from what cannot change under it (readBodyText).
 type lineJob struct {
 	key  lineKey
-	read func() (search.Text, error)
+	read func() (string, error)
 }
 
 // lines reads the lines of found sheets' texts that the search matches,
@@ -138,10 +137,10 @@ func (l *lines) run() {
 				l.mu.Unlock()
 
 				got := line{}
-				if t, err := job.read(); err != nil {
+				if body, err := job.read(); err != nil {
 					log.Printf("search line: %v", err)
-				} else if spans := m.Find(t.Body); len(spans) > 0 {
-					got.text, got.spans = query.Line(t.Body, spans, lineWidth)
+				} else if spans := m.Find(body); len(spans) > 0 {
+					got.text, got.spans = query.Line(body, spans, lineWidth)
 				}
 
 				l.mu.Lock()

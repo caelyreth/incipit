@@ -1,7 +1,6 @@
 package window
 
 import (
-	"slices"
 	"time"
 
 	"github.com/caelyreth/incipit/internal/app/workspace"
@@ -35,10 +34,13 @@ func restoreView(view workspace.ViewState, el *page.Element) {
 		return
 	}
 	snap := el.Editor.Engine.Snapshot()
+	if snap == nil {
+		return
+	}
 	at := time.Now()
 	switch view.Kind {
 	case workspace.SelectNode:
-		node, ok := resolveNode(snap, view.NodePath, view.NodeAnchor)
+		node, ok := profile.ResolveNode(snap.Root(), view.NodePath, view.NodeAnchor)
 		if !ok {
 			return
 		}
@@ -75,7 +77,7 @@ func savedView(snap *doc.Snapshot, selection doc.Selection) (workspace.ViewState
 			Head:   head,
 		}, true
 	case doc.SelectNode:
-		path, anchor, ok := structuralAddress(snap, selection.Node)
+		path, anchor, ok := profile.StructuralAddress(snap, selection.Node)
 		if !ok {
 			return workspace.ViewState{}, false
 		}
@@ -90,7 +92,7 @@ func savedView(snap *doc.Snapshot, selection doc.Selection) (workspace.ViewState
 }
 
 func savedCaret(snap *doc.Snapshot, caret doc.Caret) (workspace.Caret, bool) {
-	path, anchor, ok := structuralAddress(snap, caret.Pos.Node)
+	path, anchor, ok := profile.StructuralAddress(snap, caret.Pos.Node)
 	if !ok {
 		return workspace.Caret{}, false
 	}
@@ -104,122 +106,13 @@ func savedCaret(snap *doc.Snapshot, caret doc.Caret) (workspace.Caret, bool) {
 }
 
 func restoreCaret(snap *doc.Snapshot, saved workspace.Caret) (doc.Caret, bool) {
-	node, ok := resolveNode(snap, saved.BlockPath, saved.Anchor)
+	if snap == nil {
+		return doc.Caret{}, false
+	}
+	node, ok := profile.ResolveNode(snap.Root(), saved.BlockPath, saved.Anchor)
 	if !ok || saved.Slot < 0 || saved.Slot >= node.NumSlots() {
 		return doc.Caret{}, false
 	}
 	offset := max(0, min(saved.Offset, node.Slot(saved.Slot).Len()))
 	return doc.Caret{Pos: doc.Pos{Node: node.ID(), Slot: saved.Slot, Offset: offset}, Stop: saved.Stop}, true
-}
-
-// structuralAddress encodes node id as a root-relative path [0, slot, idx, ...]
-// plus its optional stable FieldAnchor (#id), independent of session doc.IDs.
-func structuralAddress(snap *doc.Snapshot, id doc.ID) (path []int, anchor string, ok bool) {
-	node, exists := snap.Node(id)
-	if !exists {
-		return nil, "", false
-	}
-	if v, has := node.Attrs().Get(profile.FieldAnchor); has {
-		anchor = v.Text()
-	}
-	var rev []int
-	cur := id
-	rootID := snap.Root().ID()
-	for cur != rootID {
-		parentID, slotIdx, hasParent := snap.Parent(cur)
-		if !hasParent {
-			return nil, "", false
-		}
-		parent, hasNode := snap.Node(parentID)
-		if !hasNode || slotIdx < 0 || slotIdx >= parent.NumSlots() {
-			return nil, "", false
-		}
-		sl := parent.Slot(slotIdx)
-		childIdx := -1
-		if sl.IsInline() {
-			if off, found := sl.Content().NodeOffset(cur); found {
-				childIdx = off
-			}
-		} else {
-			for i, c := range sl.Children() {
-				if c.ID() == cur {
-					childIdx = i
-					break
-				}
-			}
-		}
-		if childIdx < 0 {
-			return nil, "", false
-		}
-		rev = append(rev, childIdx, slotIdx)
-		cur = parentID
-	}
-	rev = append(rev, 0)
-	slices.Reverse(rev)
-	return rev, anchor, true
-}
-
-// resolveNode locates a node in snap by stable FieldAnchor first, falling back
-// to its structural root-relative path [0, slot, idx, ...].
-func resolveNode(snap *doc.Snapshot, path []int, anchor string) (*doc.Node, bool) {
-	if snap == nil {
-		return nil, false
-	}
-	if anchor != "" {
-		if n := findByAnchor(snap.Root(), anchor); n != nil {
-			return n, true
-		}
-	}
-	if len(path) == 0 || path[0] != 0 || (len(path)-1)%2 != 0 {
-		return nil, false
-	}
-	cur := snap.Root()
-	for i := 1; i+1 < len(path); i += 2 {
-		slotIdx, childIdx := path[i], path[i+1]
-		if slotIdx < 0 || slotIdx >= cur.NumSlots() {
-			return nil, false
-		}
-		sl := cur.Slot(slotIdx)
-		if sl.IsInline() {
-			it, _, ok := sl.Content().ItemAt(childIdx)
-			if !ok || it.Node == nil {
-				return nil, false
-			}
-			cur = it.Node
-		} else {
-			if childIdx < 0 || childIdx >= sl.Len() {
-				return nil, false
-			}
-			cur = sl.Child(childIdx)
-		}
-	}
-	return cur, true
-}
-
-func findByAnchor(n *doc.Node, anchor string) *doc.Node {
-	if v, ok := n.Attrs().Get(profile.FieldAnchor); ok && v.Text() == anchor {
-		return n
-	}
-	for _, sl := range n.Slots() {
-		if sl.IsInline() {
-			var found *doc.Node
-			sl.Content().Nodes(func(_ int, child *doc.Node) bool {
-				if hit := findByAnchor(child, anchor); hit != nil {
-					found = hit
-					return false
-				}
-				return true
-			})
-			if found != nil {
-				return found
-			}
-			continue
-		}
-		for _, child := range sl.Children() {
-			if hit := findByAnchor(child, anchor); hit != nil {
-				return hit
-			}
-		}
-	}
-	return nil
 }

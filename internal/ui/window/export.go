@@ -63,9 +63,11 @@ type exportJob struct {
 	writeErr error
 	// pictures are the previews of pictures, read as they are shown.
 	pictures *page.Pictures
-	// pages previews the pages of the PDF at the path pagesOf.
+	// pages previews the pages of the PDF at the path pagesOf; layouts caches
+	// the comment-stripped *pdf.Layout built during planExport per sheet path.
 	pages   *pagePreview
 	pagesOf string
+	layouts map[string]*pdf.Layout
 }
 
 // exportPreviewSide is the longest side a picture's preview is read at.
@@ -203,8 +205,10 @@ func (a *AppState) planExport() {
 	job.planned++
 	planned, dir := job.planned, job.dir
 	job.plan, job.planErr = nil, nil
+	job.layouts = nil
 	job.dropPages()
-	pictures, typeset := a.exportPictures(), a.exportTypeset()
+	var layouts []*pdf.Layout
+	pictures, typeset := a.exportPictures(), a.exportTypesetCollect(&layouts)
 	go func() {
 		var plan export.Plan
 		var err error
@@ -213,12 +217,16 @@ func (a *AppState) planExport() {
 		} else {
 			plan, err = export.PlanSheet(dir, job.sheet, pictures, typeset)
 		}
+		var byPath map[string]*pdf.Layout
+		if err == nil && len(layouts) > 0 {
+			byPath = mapPlanLayouts(plan, layouts)
+		}
 		a.onUI(func() {
 			if a.exporting != job || job.planned != planned {
 				return
 			}
 			plan.FrontMatter = a.exportFrontMatter
-			job.plan, job.planErr = &plan, err
+			job.plan, job.planErr, job.layouts = &plan, err, byPath
 			if !planHas(plan, job.shown) {
 				job.shown = firstSheet(plan)
 			}
@@ -253,6 +261,10 @@ const printBody = 11
 
 // exportTypeset is how an export makes a sheet a PDF, nil for Markdown.
 func (a *AppState) exportTypeset() export.Typeset {
+	return a.exportTypesetCollect(nil)
+}
+
+func (a *AppState) exportTypesetCollect(collected *[]*pdf.Layout) export.Typeset {
 	if !a.exportPDF {
 		return nil
 	}
@@ -264,8 +276,26 @@ func (a *AppState) exportTypeset() export.Typeset {
 		}
 		var out bytes.Buffer
 		err = l.Write(&out)
+		if err == nil && collected != nil {
+			*collected = append(*collected, l)
+		}
 		return out.Bytes(), l.Pages(), err
 	}
+}
+
+func mapPlanLayouts(plan export.Plan, layouts []*pdf.Layout) map[string]*pdf.Layout {
+	byPath := make(map[string]*pdf.Layout, len(layouts))
+	idx := 0
+	for _, f := range plan.Files {
+		if f.Kind != export.KindSheet {
+			continue
+		}
+		if idx < len(layouts) && layouts[idx] != nil {
+			byPath[f.Path] = layouts[idx]
+		}
+		idx++
+	}
+	return byPath
 }
 
 // sheetLayout lays a sheet out on pages: what a PDF is written from, and
@@ -461,6 +491,7 @@ func (a *AppState) openExportWindow() {
 	window.OnClosed(func() {
 		if a.exporting != nil {
 			a.exporting.dropPages()
+			a.exporting.layouts = nil
 		}
 		a.exporting, a.exportWindow, a.exportUI = nil, nil, nil
 		a.syncMenu()

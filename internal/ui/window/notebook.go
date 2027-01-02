@@ -1,7 +1,6 @@
 package window
 
 import (
-	"slices"
 	"time"
 
 	"github.com/caelyreth/incipit/internal/app/library"
@@ -40,11 +39,13 @@ func (a *AppState) openNotebook(store *storage.Store) ([]workspace.Session, work
 	a.library = library.Restore(contents.Library)
 	ids := make(map[storage.PageKey]workspace.PageID, len(contents.Pages))
 	sessions := make([]workspace.Session, 0, len(contents.Pages))
+	libraryDirty := false
 	for _, page := range contents.Pages {
 		id := workspace.PageID(len(sessions))
 		session := &sheetSession{page: id, key: page.Key, format: page.Format, summary: page.Summary, viewed: page.Viewed, saved: true}
 		if _, ok := a.library.Sheet(library.SheetID(page.Key)); !ok {
 			_ = a.library.AddSheet(library.SheetID(page.Key), library.Inbox, page.Created)
+			libraryDirty = true
 		}
 		a.putSession(id, session)
 		sessions = append(sessions, session)
@@ -64,8 +65,10 @@ func (a *AppState) openNotebook(store *storage.Store) ([]workspace.Session, work
 	if notice, ok := recovered(store, a.Notices); ok {
 		a.Notices.Post(notice)
 	}
-	// Pages filed just now, as those the library did not know, are kept so.
-	a.notebook.saver.Library(a.library.Records())
+	if libraryDirty {
+		// Pages filed just now, as those the library did not know, are kept so.
+		a.notebook.saver.Library(a.library.Records())
+	}
 	if len(sessions) == 0 {
 		return a.firstPage()
 	}
@@ -109,7 +112,14 @@ func (a *AppState) save() {
 	if a == nil || a.notebook == nil || a.notebook.closed {
 		return
 	}
+	a.enqueueDirty(false)
+}
+
+func (a *AppState) enqueueDirty(summarize bool) {
 	a.fileUnfiled()
+	if summarize {
+		a.summarize()
+	}
 	for _, session := range a.sessions {
 		a.savePage(session)
 	}
@@ -215,7 +225,7 @@ func workspaceLayout(stored storage.Layout, ids map[storage.PageKey]workspace.Pa
 			layout.Front = len(layout.Columns)
 		}
 		layout.Columns = append(layout.Columns, workspace.LayoutColumn{Page: id, Place: workspace.Place{
-			Scroll: workspace.ScrollPosition{Y: col.Scroll}, View: workspaceView(col.View),
+			Scroll: workspace.ScrollPosition{Y: col.Scroll}, View: col.View.Clone(),
 		}})
 	}
 	for key, y := range stored.Scroll {
@@ -228,7 +238,7 @@ func workspaceLayout(stored storage.Layout, ids map[storage.PageKey]workspace.Pa
 	for key, view := range stored.Views {
 		if id, ok := ids[key]; ok {
 			left := layout.Left[id]
-			left.View = workspaceView(view)
+			left.View = view.Clone()
 			layout.Left[id] = left
 		}
 	}
@@ -241,7 +251,7 @@ func (a *AppState) storedLayout(layout workspace.Layout) storage.Layout {
 	stored := storage.Layout{
 		HasFront: layout.HasFront,
 		Scroll:   map[storage.PageKey]float32{},
-		Views:    map[storage.PageKey]storage.ViewState{},
+		Views:    map[storage.PageKey]workspace.ViewState{},
 	}
 	for index, col := range layout.Columns {
 		session, ok := a.sessions[col.Page]
@@ -252,7 +262,7 @@ func (a *AppState) storedLayout(layout workspace.Layout) storage.Layout {
 			stored.Front = len(stored.Columns)
 		}
 		stored.Columns = append(stored.Columns, storage.Column{
-			Page: session.key, Scroll: col.Place.Scroll.Y, View: storageView(col.Place.View),
+			Page: session.key, Scroll: col.Place.Scroll.Y, View: col.Place.View.Clone(),
 		})
 	}
 	for id, left := range layout.Left {
@@ -264,54 +274,10 @@ func (a *AppState) storedLayout(layout workspace.Layout) storage.Layout {
 			stored.Scroll[session.key] = left.Scroll.Y
 		}
 		if left.View.Valid() {
-			stored.Views[session.key] = storageView(left.View)
+			stored.Views[session.key] = left.View.Clone()
 		}
 	}
 	return stored
-}
-
-func workspaceView(view storage.ViewState) workspace.ViewState {
-	return workspace.ViewState{
-		Kind: workspace.SelectionKind(view.Kind),
-		Anchor: workspace.Caret{
-			BlockPath: slices.Clone(view.Anchor.BlockPath),
-			Anchor:    view.Anchor.Anchor,
-			Slot:      view.Anchor.Slot,
-			Offset:    view.Anchor.Offset,
-			Stop:      view.Anchor.Stop,
-		},
-		Head: workspace.Caret{
-			BlockPath: slices.Clone(view.Head.BlockPath),
-			Anchor:    view.Head.Anchor,
-			Slot:      view.Head.Slot,
-			Offset:    view.Head.Offset,
-			Stop:      view.Head.Stop,
-		},
-		NodePath:   slices.Clone(view.NodePath),
-		NodeAnchor: view.NodeAnchor,
-	}
-}
-
-func storageView(view workspace.ViewState) storage.ViewState {
-	return storage.ViewState{
-		Kind: uint8(view.Kind),
-		Anchor: storage.ViewCaret{
-			BlockPath: slices.Clone(view.Anchor.BlockPath),
-			Anchor:    view.Anchor.Anchor,
-			Slot:      view.Anchor.Slot,
-			Offset:    view.Anchor.Offset,
-			Stop:      view.Anchor.Stop,
-		},
-		Head: storage.ViewCaret{
-			BlockPath: slices.Clone(view.Head.BlockPath),
-			Anchor:    view.Head.Anchor,
-			Slot:      view.Head.Slot,
-			Offset:    view.Head.Offset,
-			Stop:      view.Head.Stop,
-		},
-		NodePath:   slices.Clone(view.NodePath),
-		NodeAnchor: view.NodeAnchor,
-	}
 }
 
 // FlushPending writes all unsaved edits, settings, and layout to disk now
@@ -320,15 +286,7 @@ func (a *AppState) FlushPending() error {
 	if a == nil || a.notebook == nil || a.notebook.closed {
 		return nil
 	}
-	a.fileUnfiled()
-	a.summarize()
-	for _, session := range a.sessions {
-		a.savePage(session)
-	}
-	a.saveSettings()
-	a.saveWritten()
-	a.captureViews()
-	a.saveLayout()
+	a.enqueueDirty(true)
 	if a.notebook.saver == nil {
 		return nil
 	}
@@ -352,14 +310,7 @@ func (a *AppState) Close() error {
 	if a.notebook == nil || a.notebook.closed {
 		return nil
 	}
-	a.summarize()
-	for _, session := range a.sessions {
-		a.savePage(session)
-	}
-	a.saveSettings()
-	a.saveWritten()
-	a.captureViews()
-	a.saveLayout()
+	a.enqueueDirty(true)
 	a.noteViewed(time.Now(), false)
 	// Quitting whole, the app lived through every opening.
 	a.openingDrawn()

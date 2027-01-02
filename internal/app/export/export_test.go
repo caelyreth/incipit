@@ -448,11 +448,14 @@ func TestPlanSheetStripsCommentsAndReportsLoss(t *testing.T) {
 	if strings.Contains(mdFile.Body, "Private drafting note.") {
 		t.Fatalf("md export leaked /comment content:\n%s", mdFile.Body)
 	}
-	if mdFile.Loss.Empty() || mdPlan.LossCount() == 0 {
+	if mdFile.Loss.Empty() || !mdFile.HasLoss() || mdFile.LossCount() == 0 || mdPlan.LossCount() == 0 {
 		t.Fatalf("expected non-empty LossReport for /comment and /meta, got %+v", mdFile.Loss)
 	}
+	if summary := mdFile.LossKindSummary(); !strings.Contains(summary, "comment") {
+		t.Fatalf("LossKindSummary() = %q, expected comment kind", summary)
+	}
 
-	// 2. PDF/print export passes a comment-stripped snapshot to Typeset.
+	// 2. PDF/print export passes a comment-stripped snapshot to Typeset and skips unused Markdown emission.
 	var received *doc.Snapshot
 	pdfPlan, err := PlanSheet(t.TempDir(), sheet, nil, func(s *doc.Snapshot, title string) ([]byte, int, error) {
 		received = s
@@ -486,5 +489,8 @@ func TestPlanSheetStripsCommentsAndReportsLoss(t *testing.T) {
 	}
 	if len(pdfPlan.Files) != 1 || len(pdfPlan.Files[0].Typeset) == 0 {
 		t.Fatalf("unexpected pdfPlan files: %+v", pdfPlan.Files)
+	}
+	if pdfPlan.Files[0].Body != "" {
+		t.Fatalf("expected PDF plan to skip unused Markdown Body emission, got %q", pdfPlan.Files[0].Body)
 	}
 }

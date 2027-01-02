@@ -280,9 +280,16 @@ func (a *AppState) exportPages(job *exportJob, f export.File) *pagePreview {
 		return job.pages
 	}
 	job.dropPages()
+	job.pagesOf = f.Path
+	if cached := job.layouts[f.Path]; cached != nil {
+		job.pages = &pagePreview{
+			wake:   func() { a.onUI(a.invalidateExport) },
+			layout: cached,
+		}
+		return job.pages
+	}
 	lay := a.exportLayout()
 	sheet, ok := job.sheetFor(f)
-	job.pagesOf = f.Path
 	job.pages = &pagePreview{wake: func() { a.onUI(a.invalidateExport) }, lay: func() (*pdf.Layout, error) {
 		if !ok {
 			return lay(nil, f.Name())
@@ -295,7 +302,7 @@ func (a *AppState) exportPages(job *exportJob, f export.File) *pagePreview {
 				return nil, err
 			}
 		}
-		return lay(snap, sheet.Title)
+		return lay(export.StripComments(snap), sheet.Title)
 	}}
 	return job.pages
 }
