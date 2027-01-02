@@ -58,62 +58,127 @@ var ErrInvalid = errors.New("doc: invalid document")
 // NewSnapshot checks a whole tree and indexes it. Every node must carry an
 // id, and block children their order keys in order.
 func NewSnapshot(schema *Schema, marks *Interner, root *Node, seed uint64) (*Snapshot, error) {
+	return buildSnapshot(schema, marks, root, seed, 0, nil, nil, nil)
+}
+
+type snapshotBuilder struct {
+	schema  *Schema
+	marks   *Interner
+	entries []trieKV[entry]
+	mcache  markCache
+}
+
+func (sb *snapshotBuilder) visit(n *Node, parent ID, slot int, isRoot bool) error {
+	if n.buildOwner != 0 {
+		n.buildOwner = 0
+	}
+	if n.id == 0 {
+		return fmt.Errorf("%w: a %s has no id", ErrInvalid, sb.schema.KindName(n.kind))
+	}
+	spec, ok := sb.schema.Kind(n.kind)
+	if !ok {
+		return fmt.Errorf("%w: %s has an undeclared kind %d", ErrInvalid, n.id, n.kind)
+	}
+	if len(n.slots) != len(spec.Slots) {
+		return nodeInvalid(spec, n, "has %d slots, its kind declares %d", len(n.slots), len(spec.Slots))
+	}
+	if err := validAttrs(spec.Name, spec.Fields, n.attrs); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	sb.entries = append(sb.entries, trieKV[entry]{
+		key:   n.id,
+		value: entry{node: n, parent: parent, slot: slot, root: isRoot},
+	})
+	for i, slotSpec := range spec.Slots {
+		s := n.slots[i]
+		if s.inline == slotSpec.Blocks {
+			return nodeInvalid(spec, n, "slot %s has the wrong type", slotSpec.Name)
+		}
+		if slotSpec.Blocks {
+			prev := ""
+			if s.big == nil {
+				for j, child := range s.children {
+					cspec, ok := sb.schema.Kind(child.kind)
+					if !ok || cspec.Placement != PlaceBlock || slotSpec.Accepts == nil || !slotSpec.Accepts(child.kind) {
+						return nodeInvalid(spec, n, "slot %s does not accept a %s", slotSpec.Name, sb.schema.KindName(child.kind))
+					}
+					if child.ord == "" || (j > 0 && prev >= child.ord) {
+						return fmt.Errorf("%w: the children of %s are out of order", ErrInvalid, n.id)
+					}
+					prev = child.ord
+					if err := sb.visit(child, n.id, i, false); err != nil {
+						return err
+					}
+				}
+				continue
+			}
+			j := 0
+			for _, ch := range s.big.chunks {
+				for _, child := range ch.nodes {
+					cspec, ok := sb.schema.Kind(child.kind)
+					if !ok || cspec.Placement != PlaceBlock || slotSpec.Accepts == nil || !slotSpec.Accepts(child.kind) {
+						return nodeInvalid(spec, n, "slot %s does not accept a %s", slotSpec.Name, sb.schema.KindName(child.kind))
+					}
+					if child.ord == "" || (j > 0 && prev >= child.ord) {
+						return fmt.Errorf("%w: the children of %s are out of order", ErrInvalid, n.id)
+					}
+					prev = child.ord
+					if err := sb.visit(child, n.id, i, false); err != nil {
+						return err
+					}
+					j++
+				}
+			}
+			continue
+		}
+		if err := validInline(sb.schema, sb.marks, spec, n, i, slotSpec, s.Content(), &sb.mcache, sb); err != nil {
+			return err
+		}
+	}
+	if spec.Check != nil {
+		if err := spec.Check(n); err != nil {
+			return nodeInvalid(spec, n, "%v", err)
+		}
+	}
+	return nil
+}
+
+// buildSnapshot validates and indexes root in a single fused tree walk and
+// publishes a Snapshot using slab-backed HAMT tries.
+func buildSnapshot(schema *Schema, marks *Interner, root *Node, seed uint64, hint int, sf *SourceFile, recorded, extra []ProvEntry) (*Snapshot, error) {
 	if root == nil || root.kind != schema.Root() {
 		return nil, fmt.Errorf("%w: the root is not a %s", ErrInvalid, schema.KindName(schema.Root()))
 	}
-	s := &Snapshot{schema: schema, marks: marks, root: root, seed: seed, shape: newShape()}
-	var index *trie[entry]
-	var err error
-	var visit func(n *Node, parent ID, slot int, isRoot bool)
-	visit = func(n *Node, parent ID, slot int, isRoot bool) {
-		if err != nil {
-			return
-		}
-		if n.buildOwner != 0 {
-			n.buildOwner = 0
-		}
-		if n.id == 0 {
-			err = fmt.Errorf("%w: a %s has no id", ErrInvalid, schema.KindName(n.kind))
-			return
-		}
-		if _, dup := index.get(n.id); dup {
-			err = fmt.Errorf("%w: id %s is used twice", ErrInvalid, n.id)
-			return
-		}
-		index = index.setMut(n.id, entry{node: n, parent: parent, slot: slot, root: isRoot})
-		if verr := validateNode(schema, marks, n); verr != nil {
-			err = verr
-			return
-		}
-		for i, sl := range n.slots {
-			if sl.inline {
-				sl.Content().Nodes(func(_ int, child *Node) bool {
-					visit(child, n.id, i, false)
-					return err == nil
-				})
-				continue
-			}
-			prev := ""
-			sl.each(func(j int, child *Node) bool {
-				if child.ord == "" || (j > 0 && prev >= child.ord) {
-					err = fmt.Errorf("%w: the children of %s are out of order", ErrInvalid, n.id)
-					return false
-				}
-				prev = child.ord
-				visit(child, n.id, i, false)
-				return err == nil
-			})
-			if err != nil {
-				return
-			}
-		}
+	if hint <= 0 && len(root.slots) > 0 && !root.slots[0].inline {
+		hint = root.slots[0].Len() + 1
 	}
-	visit(root, 0, 0, true)
-	if err != nil {
+	sb := snapshotBuilder{
+		schema:  schema,
+		marks:   marks,
+		entries: make([]trieKV[entry], 0, max(hint, 16)),
+	}
+	if err := sb.visit(root, 0, 0, true); err != nil {
 		return nil, err
 	}
-	s.index = index
-	return s, nil
+	index, dupID, hasDup := buildTrie(sb.entries, true)
+	if hasDup {
+		return nil, fmt.Errorf("%w: id %s is used twice", ErrInvalid, dupID)
+	}
+	var pt *trie[Provenance]
+	if len(recorded)+len(extra) > 0 {
+		pt = buildProvTrie(recorded, extra)
+	}
+	return &Snapshot{
+		schema: schema,
+		marks:  marks,
+		root:   root,
+		index:  index,
+		seed:   seed,
+		shape:  newShape(),
+		prov:   pt,
+		file:   sf,
+		intact: sf != nil,
+	}, nil
 }
 
 func (s *Snapshot) Schema() *Schema  { return s.schema }

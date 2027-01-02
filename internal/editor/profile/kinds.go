@@ -580,10 +580,14 @@ func MathDialectAttrs(d MathDialect) doc.Attrs {
 	return doc.Attrs{}
 }
 
-// EmptyPage is a page holding one empty paragraph. Its node ids come from
-// seed's stream, so the same seed builds the same page.
-func EmptyPage(root doc.ID, seed uint64, marks *doc.Interner) (*doc.Snapshot, error) {
-	bare, err := doc.NewSnapshot(Schema(), marks, doc.NewNodeWithID(root, Page, doc.Attrs{}, "", doc.BlockSlot()), seed)
+// EmptyPageWithSchema is a page holding one empty paragraph built against
+// schema (falling back to Schema() when nil). Its node ids come from seed's
+// stream, so the same seed builds the same page.
+func EmptyPageWithSchema(schema *doc.Schema, root doc.ID, seed uint64, marks *doc.Interner) (*doc.Snapshot, error) {
+	if schema == nil {
+		schema = Schema()
+	}
+	bare, err := doc.NewSnapshot(schema, marks, doc.NewNodeWithID(root, Page, doc.Attrs{}, "", doc.BlockSlot()), seed)
 	if err != nil {
 		return nil, err
 	}
@@ -592,6 +596,12 @@ func EmptyPage(root doc.ID, seed uint64, marks *doc.Interner) (*doc.Snapshot, er
 		return nil, err
 	}
 	return tx.Commit()
+}
+
+// EmptyPage is a page holding one empty paragraph. Its node ids come from
+// seed's stream, so the same seed builds the same page.
+func EmptyPage(root doc.ID, seed uint64, marks *doc.Interner) (*doc.Snapshot, error) {
+	return EmptyPageWithSchema(Schema(), root, seed, marks)
 }
 
 // NewParagraph is an empty paragraph to insert.

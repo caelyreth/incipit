@@ -1,9 +1,7 @@
 package doc
 
 import (
-	"fmt"
 	"math/bits"
-	"slices"
 	"strings"
 	"sync/atomic"
 )
@@ -149,7 +147,7 @@ func (b *Builder) Attrs(schema *Schema, kind Kind, fields ...Field) Attrs {
 			specFields = spec.Fields
 		}
 	}
-	return b.buildAttrs(specFields, fields)
+	return sortFilterFields(specFields, fields, &b.fields)
 }
 
 // MakeAttrs builds sorted attributes from fields in any order, slab-allocating
@@ -160,82 +158,7 @@ func (b *Builder) MakeAttrs(fields ...Field) Attrs {
 	if len(fields) == 0 {
 		return Attrs{}
 	}
-	return b.buildAttrs(nil, fields)
-}
-
-func (b *Builder) buildAttrs(specFields []FieldSpec, fields []Field) Attrs {
-	switch len(fields) {
-	case 1:
-		f0 := fields[0]
-		if len(specFields) > 0 && isDefaultField(specFields, f0) {
-			return Attrs{}
-		}
-		dst := b.fields.allocSlice(1)
-		dst[0] = f0
-		return Attrs{fields: dst}
-	case 2:
-		f0, f1 := fields[0], fields[1]
-		if f0.Num == f1.Num {
-			if len(specFields) > 0 && isDefaultField(specFields, f1) {
-				return Attrs{}
-			}
-			dst := b.fields.allocSlice(1)
-			dst[0] = f1
-			return Attrs{fields: dst}
-		}
-		if f0.Num > f1.Num {
-			f0, f1 = f1, f0
-		}
-		d0 := len(specFields) > 0 && isDefaultField(specFields, f0)
-		d1 := len(specFields) > 0 && isDefaultField(specFields, f1)
-		switch {
-		case d0 && d1:
-			return Attrs{}
-		case d0:
-			dst := b.fields.allocSlice(1)
-			dst[0] = f1
-			return Attrs{fields: dst}
-		case d1:
-			dst := b.fields.allocSlice(1)
-			dst[0] = f0
-			return Attrs{fields: dst}
-		default:
-			dst := b.fields.allocSlice(2)
-			dst[0], dst[1] = f0, f1
-			return Attrs{fields: dst}
-		}
-	}
-	var stackBuf [8]Field
-	var tmp []Field
-	if len(fields) <= len(stackBuf) {
-		tmp = stackBuf[:0]
-	} else {
-		tmp = make([]Field, 0, len(fields))
-	}
-	for _, f := range fields {
-		i, ok := slices.BinarySearchFunc(tmp, f.Num, func(x Field, n uint16) int { return int(x.Num) - int(n) })
-		if ok {
-			tmp[i] = f
-		} else {
-			tmp = slices.Insert(tmp, i, f)
-		}
-	}
-	if len(specFields) > 0 {
-		w := 0
-		for _, f := range tmp {
-			if !isDefaultField(specFields, f) {
-				tmp[w] = f
-				w++
-			}
-		}
-		tmp = tmp[:w]
-	}
-	if len(tmp) == 0 {
-		return Attrs{}
-	}
-	dst := b.fields.allocSlice(len(tmp))
-	copy(dst, tmp)
-	return Attrs{fields: dst}
+	return sortFilterFields(nil, fields, &b.fields)
 }
 
 // TextInline returns an immutable *Inline holding a single text run with marks.
@@ -430,103 +353,7 @@ func (b *Builder) BuildSnapshot(schema *Schema, marks *Interner, root *Node, see
 	hint := b.nodeCount
 	b.sealed = true
 	defer b.clearSlabs()
-
-	if root == nil || root.kind != schema.Root() {
-		return nil, fmt.Errorf("%w: the root is not a %s", ErrInvalid, schema.KindName(schema.Root()))
-	}
-
-	entries := make([]trieKV[entry], 0, max(hint, 16))
-	var err error
-	var visit func(n *Node, parent ID, slot int, isRoot bool)
-	visit = func(n *Node, parent ID, slot int, isRoot bool) {
-		if err != nil {
-			return
-		}
-		if n.buildOwner != 0 {
-			n.buildOwner = 0
-		}
-		if n.id == 0 {
-			err = fmt.Errorf("%w: a %s has no id", ErrInvalid, schema.KindName(n.kind))
-			return
-		}
-		if verr := validateNode(schema, marks, n); verr != nil {
-			err = verr
-			return
-		}
-		entries = append(entries, trieKV[entry]{
-			key:   n.id,
-			value: entry{node: n, parent: parent, slot: slot, root: isRoot},
-		})
-		for i, sl := range n.slots {
-			if sl.inline {
-				for _, r := range sl.Content().runs {
-					if r.node != nil {
-						visit(r.node, n.id, i, false)
-						if err != nil {
-							return
-						}
-					}
-				}
-				continue
-			}
-			prev := ""
-			if sl.big == nil {
-				for j, child := range sl.children {
-					if child.ord == "" || (j > 0 && prev >= child.ord) {
-						err = fmt.Errorf("%w: the children of %s are out of order", ErrInvalid, n.id)
-						return
-					}
-					prev = child.ord
-					visit(child, n.id, i, false)
-					if err != nil {
-						return
-					}
-				}
-				continue
-			}
-			j := 0
-			for _, ch := range sl.big.chunks {
-				for _, child := range ch.nodes {
-					if child.ord == "" || (j > 0 && prev >= child.ord) {
-						err = fmt.Errorf("%w: the children of %s are out of order", ErrInvalid, n.id)
-						return
-					}
-					prev = child.ord
-					visit(child, n.id, i, false)
-					if err != nil {
-						return
-					}
-					j++
-				}
-			}
-		}
-	}
-	visit(root, 0, 0, true)
-	if err != nil {
-		return nil, err
-	}
-
-	index, dupID, hasDup := buildTrie(entries, true)
-	if hasDup {
-		return nil, fmt.Errorf("%w: id %s is used twice", ErrInvalid, dupID)
-	}
-
-	var pt *trie[Provenance]
-	if totalProv := len(recorded) + len(provEntries); totalProv > 0 {
-		pt = buildProvTrie(recorded, provEntries)
-	}
-
-	return &Snapshot{
-		schema: schema,
-		marks:  marks,
-		root:   root,
-		index:  index,
-		seed:   seed,
-		shape:  newShape(),
-		prov:   pt,
-		file:   sf,
-		intact: sf != nil,
-	}, nil
+	return buildSnapshot(schema, marks, root, seed, hint, sf, recorded, provEntries)
 }
 
 // --- Slab-backed top-down indexed radix HAMT builder ----------------------

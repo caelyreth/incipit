@@ -39,32 +39,30 @@ type chunked struct {
 // txSerial numbers transactions, so a chunk knows the one that owns it.
 var txSerial atomic.Uint64
 
+func chunkCount(n int) int {
+	if n == 0 {
+		return 0
+	}
+	if n <= 2*chunkSize {
+		return 1
+	}
+	return (n - 1) / chunkSize
+}
+
 func chunkNodes(nodes []*Node, tx uint64) *chunked {
-	count := 1
-	if len(nodes) > 2*chunkSize {
-		count = (len(nodes) - 1) / chunkSize
-	}
-	backing := make([]chunk, 0, count)
-	chunks := make([]*chunk, 0, count)
-	ends := make([]int, 0, count)
-	end := 0
-	for len(nodes) > 0 {
-		n := min(len(nodes), chunkSize)
-		if len(nodes) <= 2*chunkSize {
-			n = len(nodes)
-		}
-		end += n
-		backing = append(backing, chunk{nodes: nodes[:n:n], tx: tx})
-		chunks = append(chunks, &backing[len(backing)-1])
-		ends = append(ends, end)
-		nodes = nodes[n:]
-	}
+	count := chunkCount(len(nodes))
+	chunks, ends := appendChunks(make([]*chunk, 0, count), make([]int, 0, count), nodes, tx)
 	return &chunked{chunks: chunks, ends: ends}
 }
 
 // appendChunks appends nodes to chunks as chunks of chunkSize, the last
 // taking up to twice that, with their running ends.
 func appendChunks(chunks []*chunk, ends []int, nodes []*Node, tx uint64) ([]*chunk, []int) {
+	count := chunkCount(len(nodes))
+	if count == 0 {
+		return chunks, ends
+	}
+	backing := make([]chunk, 0, count)
 	end := 0
 	if len(ends) > 0 {
 		end = ends[len(ends)-1]
@@ -75,7 +73,8 @@ func appendChunks(chunks []*chunk, ends []int, nodes []*Node, tx uint64) ([]*chu
 			n = len(nodes)
 		}
 		end += n
-		chunks = append(chunks, &chunk{nodes: nodes[:n:n], tx: tx})
+		backing = append(backing, chunk{nodes: nodes[:n:n], tx: tx})
+		chunks = append(chunks, &backing[len(backing)-1])
 		ends = append(ends, end)
 		nodes = nodes[n:]
 	}

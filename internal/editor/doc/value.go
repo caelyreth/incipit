@@ -110,31 +110,93 @@ type Attrs struct {
 // MakeAttrs builds attributes from fields in any order. A later field with
 // the same number replaces an earlier one.
 func MakeAttrs(fields ...Field) Attrs {
+	return sortFilterFields(nil, fields, nil)
+}
+
+// sortFilterFields sorts fields by Num (later replaces earlier), optionally
+// drops fields matching their default in specFields, and allocates the result
+// slice from dstSlab when non-nil (or make otherwise).
+func sortFilterFields(specFields []FieldSpec, fields []Field, dstSlab *slab[Field]) Attrs {
+	allocFields := func(n int) []Field {
+		if dstSlab != nil {
+			return dstSlab.allocSlice(n)
+		}
+		return make([]Field, n)
+	}
 	switch len(fields) {
 	case 0:
 		return Attrs{}
 	case 1:
-		return Attrs{fields: []Field{fields[0]}}
+		f0 := fields[0]
+		if len(specFields) > 0 && isDefaultField(specFields, f0) {
+			return Attrs{}
+		}
+		dst := allocFields(1)
+		dst[0] = f0
+		return Attrs{fields: dst}
 	case 2:
+		f0, f1 := fields[0], fields[1]
+		if f0.Num == f1.Num {
+			if len(specFields) > 0 && isDefaultField(specFields, f1) {
+				return Attrs{}
+			}
+			dst := allocFields(1)
+			dst[0] = f1
+			return Attrs{fields: dst}
+		}
+		if f0.Num > f1.Num {
+			f0, f1 = f1, f0
+		}
+		d0 := len(specFields) > 0 && isDefaultField(specFields, f0)
+		d1 := len(specFields) > 0 && isDefaultField(specFields, f1)
 		switch {
-		case fields[0].Num < fields[1].Num:
-			return Attrs{fields: []Field{fields[0], fields[1]}}
-		case fields[0].Num > fields[1].Num:
-			return Attrs{fields: []Field{fields[1], fields[0]}}
+		case d0 && d1:
+			return Attrs{}
+		case d0:
+			dst := allocFields(1)
+			dst[0] = f1
+			return Attrs{fields: dst}
+		case d1:
+			dst := allocFields(1)
+			dst[0] = f0
+			return Attrs{fields: dst}
 		default:
-			return Attrs{fields: []Field{fields[1]}}
+			dst := allocFields(2)
+			dst[0], dst[1] = f0, f1
+			return Attrs{fields: dst}
 		}
 	}
-	out := make([]Field, 0, len(fields))
+	var stackBuf [8]Field
+	var tmp []Field
+	if len(fields) <= len(stackBuf) {
+		tmp = stackBuf[:0]
+	} else {
+		tmp = make([]Field, 0, len(fields))
+	}
 	for _, f := range fields {
-		i, ok := slices.BinarySearchFunc(out, f.Num, func(x Field, n uint16) int { return int(x.Num) - int(n) })
+		i, ok := slices.BinarySearchFunc(tmp, f.Num, func(x Field, n uint16) int { return int(x.Num) - int(n) })
 		if ok {
-			out[i] = f
+			tmp[i] = f
 		} else {
-			out = slices.Insert(out, i, f)
+			tmp = slices.Insert(tmp, i, f)
 		}
 	}
-	return Attrs{fields: out}
+	if len(specFields) > 0 {
+		w := 0
+		for _, f := range tmp {
+			if !isDefaultField(specFields, f) {
+				tmp[w] = f
+				w++
+			}
+		}
+		tmp = tmp[:w]
+	}
+	if len(tmp) == 0 {
+		return Attrs{}
+	}
+	dst := allocFields(len(tmp))
+	copy(dst, tmp)
+	return Attrs{fields: dst}
 }
 
 func (a Attrs) Len() int        { return len(a.fields) }

@@ -93,16 +93,12 @@ func (s *Snapshot) UntouchedSource() (*SourceFile, bool) {
 // to file (UntouchedSource returns (file, true)); when file is nil, it is not.
 func (s *Snapshot) WithProvenance(file *SourceFile, entries map[ID]Provenance) *Snapshot {
 	var pt *trie[Provenance]
-	if len(entries) > 8 {
+	if len(entries) > 0 {
 		kvs := make([]trieKV[Provenance], 0, len(entries))
 		for id, p := range entries {
 			kvs = append(kvs, trieKV[Provenance]{key: id, value: p})
 		}
 		pt, _, _ = buildTrie(kvs, false)
-	} else {
-		for id, p := range entries {
-			pt = pt.setMut(id, p)
-		}
 	}
 	c := *s
 	c.file = file

@@ -5,6 +5,14 @@ import (
 	"strings"
 )
 
+type markCacheEntry struct {
+	ms   *MarkSet
+	kind Kind
+	slot uint16
+}
+
+type markCache [64]markCacheEntry
+
 func nodeInvalid(spec *KindSpec, n *Node, format string, args ...any) error {
 	return fmt.Errorf("%w: %s %s: %s", ErrInvalid, spec.Name, n.id, fmt.Sprintf(format, args...))
 }
@@ -13,6 +21,10 @@ func nodeInvalid(spec *KindSpec, n *Node, format string, args ...any) error {
 // slots against its kind, the kinds and marks they hold, its attributes,
 // and whatever its kind adds.
 func validateNode(schema *Schema, marks *Interner, n *Node) error {
+	return validateNodeWithCache(schema, marks, n, nil)
+}
+
+func validateNodeWithCache(schema *Schema, marks *Interner, n *Node, mcache *markCache) error {
 	spec, ok := schema.Kind(n.kind)
 	if !ok {
 		return fmt.Errorf("%w: %s has an undeclared kind %d", ErrInvalid, n.id, n.kind)
@@ -42,8 +54,8 @@ func validateNode(schema *Schema, marks *Interner, n *Node) error {
 			}
 			continue
 		}
-		if err := validInline(schema, marks, slot, s.Content()); err != nil {
-			return nodeInvalid(spec, n, "slot %s: %v", slot.Name, err)
+		if err := validInline(schema, marks, spec, n, i, slot, s.Content(), mcache, nil); err != nil {
+			return err
 		}
 	}
 	if spec.Check != nil {
@@ -54,54 +66,83 @@ func validateNode(schema *Schema, marks *Interner, n *Node) error {
 	return nil
 }
 
-func validInline(schema *Schema, marks *Interner, slot SlotSpec, in *Inline) error {
+func validInline(schema *Schema, marks *Interner, spec *KindSpec, n *Node, slotIdx int, slot SlotSpec, in *Inline, mcache *markCache, sb *snapshotBuilder) error {
+	if in.size == 0 && len(in.runs) == 0 {
+		return nil
+	}
 	if in.size > 0 && len(in.runs) == 0 {
-		return fmt.Errorf("content without runs")
+		return nodeInvalid(spec, n, "slot %s: content without runs", slot.Name)
 	}
-	if strings.ContainsRune(in.text, '\r') {
-		return fmt.Errorf("a line break that is not LF")
+	if strings.IndexByte(in.text, '\r') >= 0 {
+		return nodeInvalid(spec, n, "slot %s: a line break that is not LF", slot.Name)
 	}
-	if !slot.Lines && strings.ContainsRune(in.text, '\n') {
-		return fmt.Errorf("a line break where lines are not kept")
+	if !slot.Lines && strings.IndexByte(in.text, '\n') >= 0 {
+		return nodeInvalid(spec, n, "slot %s: a line break where lines are not kept", slot.Name)
+	}
+	var empty *MarkSet
+	if marks != nil {
+		empty = marks.Empty()
 	}
 	for i, r := range in.runs {
 		if r.node != nil {
 			if slot.Literal {
-				return fmt.Errorf("an inline node in a literal slot")
+				return nodeInvalid(spec, n, "slot %s: an inline node in a literal slot", slot.Name)
 			}
 			cspec, ok := schema.Kind(r.node.kind)
 			if !ok || cspec.Placement != PlaceInline || slot.Accepts == nil || !slot.Accepts(r.node.kind) {
-				return fmt.Errorf("an inline %s it does not accept", schema.KindName(r.node.kind))
+				return nodeInvalid(spec, n, "slot %s: an inline %s it does not accept", slot.Name, schema.KindName(r.node.kind))
+			}
+			if sb != nil {
+				if err := sb.visit(r.node, n.id, slotIdx, false); err != nil {
+					return err
+				}
 			}
 			continue
 		}
 		if r.n == 0 {
-			return fmt.Errorf("an empty text run")
+			return nodeInvalid(spec, n, "slot %s: an empty text run", slot.Name)
+		}
+		if empty != nil && r.marks == empty {
+			if i > 0 && in.runs[i-1].node == nil && in.runs[i-1].marks == r.marks {
+				return nodeInvalid(spec, n, "slot %s: adjacent runs with the same marks", slot.Name)
+			}
+			continue
 		}
 		if !marks.Owns(r.marks) {
-			return fmt.Errorf("a mark set from another page")
+			return nodeInvalid(spec, n, "slot %s: a mark set from another page", slot.Name)
 		}
 		if i > 0 && in.runs[i-1].node == nil && in.runs[i-1].marks == r.marks {
-			return fmt.Errorf("adjacent runs with the same marks")
+			return nodeInvalid(spec, n, "slot %s: adjacent runs with the same marks", slot.Name)
+		}
+		var cacheIdx uint32
+		if mcache != nil {
+			cacheIdx = (r.marks.id*2654435761 ^ uint32(n.kind)<<3 ^ uint32(slotIdx)) & 63
+			ce := mcache[cacheIdx]
+			if ce.ms == r.marks && ce.kind == n.kind && ce.slot == uint16(slotIdx) {
+				continue
+			}
 		}
 		if slot.Literal && !r.marks.Empty() {
-			return fmt.Errorf("marks in a literal slot")
+			return nodeInvalid(spec, n, "slot %s: marks in a literal slot", slot.Name)
 		}
 		for _, m := range r.marks.Marks() {
 			mspec, ok := schema.Mark(m.Kind)
 			if !ok || slot.Marks == nil || !slot.Marks(m.Kind) {
-				return fmt.Errorf("a mark %d it does not accept", m.Kind)
+				return nodeInvalid(spec, n, "slot %s: a mark %d it does not accept", slot.Name, m.Kind)
 			}
 			if err := validAttrs(mspec.Name, mspec.Fields, m.Attrs); err != nil {
-				return err
+				return nodeInvalid(spec, n, "slot %s: %v", slot.Name, err)
 			}
 			if mspec.Excludes != nil {
 				for _, other := range r.marks.Marks() {
 					if other.Kind != m.Kind && mspec.Excludes(other.Kind) {
-						return fmt.Errorf("mark %s excludes mark %d", mspec.Name, other.Kind)
+						return nodeInvalid(spec, n, "slot %s: mark %s excludes mark %d", slot.Name, mspec.Name, other.Kind)
 					}
 				}
 			}
+		}
+		if mcache != nil {
+			mcache[cacheIdx] = markCacheEntry{ms: r.marks, kind: n.kind, slot: uint16(slotIdx)}
 		}
 	}
 	return nil
@@ -110,9 +151,10 @@ func validInline(schema *Schema, marks *Interner, slot SlotSpec, in *Inline) err
 // Validate checks every node of the snapshot; Commit checks only the nodes
 // it touched. Tests call this after transactions.
 func (s *Snapshot) Validate() error {
+	var mcache markCache
 	var walk func(n *Node) error
 	walk = func(n *Node) error {
-		if err := validateNode(s.schema, s.marks, n); err != nil {
+		if err := validateNodeWithCache(s.schema, s.marks, n, &mcache); err != nil {
 			return err
 		}
 		for _, sl := range n.slots {

@@ -63,49 +63,6 @@ func (t *trie[V]) set(key ID, value V) *trie[V] {
 	return out
 }
 
-// setMut inserts key into a freshly built, unshared trie in place, avoiding
-// path-copying allocations during bulk construction (NewSnapshot, WithProvenance).
-// Callers MUST NOT invoke setMut on any trie reachable from a published Snapshot.
-func (t *trie[V]) setMut(key ID, value V) *trie[V] {
-	out, _ := t.setAtMut(key, value, 0)
-	return out
-}
-
-func (t *trie[V]) setAtMut(key ID, value V, shift uint) (*trie[V], bool) {
-	if t == nil {
-		t = &trie[V]{}
-	}
-	bit := uint32(1) << ((uint64(key) >> shift) & 31)
-	i := bits.OnesCount32(t.bitmap & (bit - 1))
-	if t.bitmap&bit == 0 {
-		t.bitmap |= bit
-		t.slots = append(t.slots, trieSlot[V]{})
-		copy(t.slots[i+1:], t.slots[i:])
-		t.slots[i] = trieSlot[V]{key: key, value: value, leaf: true}
-		t.size++
-		return t, true
-	}
-	s := &t.slots[i]
-	switch {
-	case s.leaf && s.key == key:
-		s.value = value
-		return t, false
-	case s.leaf:
-		sub, _ := (&trie[V]{}).setAtMut(s.key, s.value, shift+trieBits)
-		sub, _ = sub.setAtMut(key, value, shift+trieBits)
-		*s = trieSlot[V]{sub: sub}
-		t.size++
-		return t, true
-	default:
-		sub, added := s.sub.setAtMut(key, value, shift+trieBits)
-		s.sub = sub
-		if added {
-			t.size++
-		}
-		return t, added
-	}
-}
-
 func (t *trie[V]) setAt(key ID, value V, shift uint) (*trie[V], bool) {
 	if t == nil {
 		t = &trie[V]{}

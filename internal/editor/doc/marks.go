@@ -20,6 +20,7 @@ type MarkSet struct {
 	marks []Mark
 	key   string
 	in    *Interner
+	id    uint32
 }
 
 // Marks returns the set's marks in kind order. The slice must not change.
@@ -128,7 +129,7 @@ func (in *Interner) Intern(marks []Mark) *MarkSet {
 	if set, ok := in.sets[key]; ok {
 		return set
 	}
-	set := &MarkSet{marks: sorted, key: key, in: in}
+	set := &MarkSet{marks: sorted, key: key, in: in, id: uint32(len(in.sets))}
 	in.sets[key] = set
 	return set
 }

@@ -187,14 +187,14 @@ func (s *Schema) Plain() Kind { return s.plain }
 
 // IsObject reports a node the caret selects whole (KindSpec.Object).
 func (s *Schema) IsObject(k Kind) bool {
-	spec, ok := s.kinds[k]
+	spec, ok := s.Kind(k)
 	return ok && spec.Object
 }
 
 // IsTextBlock reports a block whose first slot is inline text the caret
 // stands in.
 func (s *Schema) IsTextBlock(k Kind) bool {
-	spec, ok := s.kinds[k]
+	spec, ok := s.Kind(k)
 	return ok && spec.Placement == PlaceBlock && len(spec.Slots) > 0 && !spec.Slots[0].Blocks
 }
 
@@ -215,7 +215,7 @@ func (s *Schema) Literal(ms *MarkSet) bool {
 		return false
 	}
 	for _, m := range ms.Marks() {
-		if spec, ok := s.marks[m.Kind]; ok && spec.Literal {
+		if spec, ok := s.Mark(m.Kind); ok && spec.Literal {
 			return true
 		}
 	}
@@ -224,7 +224,7 @@ func (s *Schema) Literal(ms *MarkSet) bool {
 
 // KindName names a kind for messages.
 func (s *Schema) KindName(k Kind) string {
-	if spec, ok := s.kinds[k]; ok {
+	if spec, ok := s.Kind(k); ok {
 		return spec.Name
 	}
 	return fmt.Sprintf("kind(%d)", k)
@@ -240,31 +240,23 @@ func (s *Schema) Canonical(k Kind, a Attrs) Attrs {
 	return canonicalAttrs(spec.Fields, a)
 }
 
-// canonicalAttrs drops fields equal to their default in a single pass,
-// avoiding allocation when a is empty or already canonical.
+// canonicalAttrs drops fields equal to their default, avoiding allocation when
+// a is empty or already canonical.
 func canonicalAttrs(fields []FieldSpec, a Attrs) Attrs {
 	if len(a.fields) == 0 || len(fields) == 0 {
 		return a
 	}
-	drop := 0
+	hasDefault := false
 	for _, af := range a.fields {
 		if isDefaultField(fields, af) {
-			drop++
+			hasDefault = true
+			break
 		}
 	}
-	if drop == 0 {
+	if !hasDefault {
 		return a
 	}
-	if drop == len(a.fields) {
-		return Attrs{}
-	}
-	out := make([]Field, 0, len(a.fields)-drop)
-	for _, af := range a.fields {
-		if !isDefaultField(fields, af) {
-			out = append(out, af)
-		}
-	}
-	return Attrs{fields: out}
+	return sortFilterFields(fields, a.fields, nil)
 }
 
 func isDefaultField(fields []FieldSpec, af Field) bool {
@@ -282,6 +274,7 @@ func validAttrs(owner string, fields []FieldSpec, a Attrs) error {
 		for i := range fields {
 			if fields[i].Num == field.Num {
 				spec = &fields[i]
+				break
 			}
 		}
 		if spec == nil {
@@ -305,7 +298,7 @@ func (s *Schema) Attr(n *Node, num uint16) Value {
 	if v, ok := n.attrs.Get(num); ok {
 		return v
 	}
-	if spec, ok := s.kinds[n.kind]; ok {
+	if spec, ok := s.Kind(n.kind); ok {
 		for _, f := range spec.Fields {
 			if f.Num == num {
 				return f.Default
