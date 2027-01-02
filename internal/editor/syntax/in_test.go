@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -350,6 +351,179 @@ func TestInDirtyListItemPreservesUntouchedSiblings(t *testing.T) {
 	if got != want {
 		t.Fatalf("dirty sibling emit:\ngot:  %q\nwant: %q", got, want)
 	}
+}
+
+func TestInUntouchedEmitFastPath(t *testing.T) {
+	t.Parallel()
+
+	// 1. Clean UTF-8 .in with BOM + non-canonical trivia/syntax -> untouched fast path returns exact sf.Bytes.
+	const bomOrig = "\xEF\xBB\xBF= Title\n\n\n\n/math tex\nx + y\n/\n\n+1 one\n+ two\n\n"
+	snap := mustParseIn(t, bomOrig)
+	sf, ok := snap.UntouchedSource()
+	if !ok || sf == nil {
+		t.Fatal("expected UntouchedSource() to be true after ParseIn")
+	}
+	if sf.Format != uint8(FormatIn) {
+		t.Fatalf("sf.Format = %d, want %d (FormatIn)", sf.Format, uint8(FormatIn))
+	}
+	if !sf.HasBOM {
+		t.Fatal("expected sf.HasBOM to be true")
+	}
+	if got := mustEmitIn(t, snap); got != bomOrig {
+		t.Fatalf("untouched BOM emit differed:\ngot:  %q\nwant: %q", got, bomOrig)
+	}
+
+	// 2. Untouched SourceFile carrying both BOM and CRLF with FormatIn returns exact sf.Bytes.
+	crlfBytes := []byte("\xEF\xBB\xBF= Title\r\n\r\nBody line.\r\n")
+	crlfSF := &doc.SourceFile{
+		Bytes:   crlfBytes,
+		Format:  uint8(FormatIn),
+		HasBOM:  true,
+		HasCRLF: true,
+	}
+	crlfSnap := snap.WithProvenance(crlfSF, nil)
+	if gotSF, ok := crlfSnap.UntouchedSource(); !ok || gotSF != crlfSF {
+		t.Fatalf("expected UntouchedSource=(crlfSF, true), got (%v, %v)", gotSF, ok)
+	}
+	if got := mustEmitIn(t, crlfSnap); got != string(crlfBytes) {
+		t.Fatalf("untouched BOM+CRLF fast path differed:\ngot:  %q\nwant: %q", got, string(crlfBytes))
+	}
+
+	// 3. Mutation via Tx.Commit clears UntouchedSource and falls back cleanly.
+	kids := snap.Root().Slot(0).Children()
+	heading := kids[0]
+	tx := snap.Begin(doc.Origin{Class: doc.OriginTyping})
+	if err := tx.Apply(doc.EditText{
+		At:    doc.SlotRef{Node: heading.ID(), Slot: 0},
+		From:  0,
+		To:    5,
+		Items: []doc.Item{doc.TextItem("Edited", snap.Marks().Empty())},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mutSnap, err := tx.Commit()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := mutSnap.UntouchedSource(); ok {
+		t.Fatal("expected UntouchedSource() to be false after Tx.Commit mutation")
+	}
+	mutOut := mustEmitIn(t, mutSnap)
+	if mutOut == bomOrig {
+		t.Fatal("mutated snapshot emitted stale untouched bytes")
+	}
+	if !strings.HasPrefix(mutOut, "\xEF\xBB\xBF= Edited\n") {
+		t.Fatalf("mutated emit missing BOM or edited heading: %q", mutOut)
+	}
+	if !strings.Contains(mutOut, "/math tex\nx + y\n/") {
+		t.Fatalf("mutated emit failed to preserve untouched sibling block: %q", mutOut)
+	}
+
+	// 4. Format guard: untouched SourceFile with Format != FormatIn MUST NOT trigger fast path.
+	for _, badFmt := range []uint8{0, uint8(FormatMarkdown)} {
+		foreignBytes := []byte("# Foreign Markdown\n\nShould never be emitted raw.\n")
+		foreignSF := &doc.SourceFile{Bytes: foreignBytes, Format: badFmt}
+		foreignSnap := snap.WithProvenance(foreignSF, nil)
+		if _, ok := foreignSnap.UntouchedSource(); !ok {
+			t.Fatalf("fmt %d: expected UntouchedSource() true", badFmt)
+		}
+		got := mustEmitIn(t, foreignSnap)
+		if got == string(foreignBytes) {
+			t.Fatalf("fmt %d: EmitIn erroneously used untouched fast path for non-FormatIn source", badFmt)
+		}
+		if !strings.HasPrefix(got, "= Title\n") {
+			t.Fatalf("fmt %d: expected canonical .in emit, got %q", badFmt, got)
+		}
+	}
+
+	// 5. Cross-format ParseMD -> EmitIn must emit .in syntax, never raw Markdown.
+	mdSnap, err := ParseMD([]byte("# Heading\n\nA **bold** line.\n"))
+	if err != nil {
+		t.Fatalf("ParseMD failed: %v", err)
+	}
+	if got := mustEmitIn(t, mdSnap); got != "= Heading\n\nA **bold** line.\n" {
+		t.Fatalf("cross-format ParseMD->EmitIn = %q, want .in syntax", got)
+	}
+}
+
+func TestInRecursiveInlineScratchNoAliasing(t *testing.T) {
+	t.Parallel()
+	const src = "[**bold1** and *em1*](https://one.example) mid [++strike2++ and `code2`](https://two.example) end [*em3* **strong3**](https://three.example)\n" +
+		"[prefix /hl[*nested* **bold**] suffix](https://a.example) and /ruby[/hl[漢字] **注**](かんじ) and [second /note[inner *em*] link](https://b.example)\n" +
+		"[ok1](https://ok1.example) [$x$](https://notext.example) [ok2](https://ok2.example)\n"
+
+	snap := mustParseIn(t, src)
+	kids := snap.Root().Slot(0).Children()
+	if len(kids) != 1 || kids[0].Kind() != profile.Paragraph {
+		t.Fatalf("got %d top blocks, want 1 Paragraph", len(kids))
+	}
+
+	// Verify every link URL and text run is intact with zero cross-link aliasing.
+	items := docItemsOf(kids[0].Slot(0).Content())
+	linkTexts := map[string][]string{}
+	for _, it := range items {
+		if it.Node != nil {
+			continue
+		}
+		if url, ok := linkURLOf(it.Marks); ok {
+			linkTexts[url] = append(linkTexts[url], it.Text)
+		}
+	}
+	wantLinks := map[string]string{
+		"https://one.example":   "bold1 and em1",
+		"https://two.example":   "strike2 and code2",
+		"https://three.example": "em3 strong3",
+		"https://a.example":     "prefix  suffix",
+		"https://b.example":     "second  link",
+		"https://ok1.example":   "ok1",
+		"https://ok2.example":   "ok2",
+	}
+	if _, leaked := linkTexts["https://notext.example"]; leaked {
+		t.Fatalf("no-text link should have fallen back to literal, got items: %v", linkTexts["https://notext.example"])
+	}
+	for url, want := range wantLinks {
+		got := strings.Join(linkTexts[url], "")
+		if got != want {
+			t.Fatalf("link %s text = %q, want %q (possible scratch aliasing)", url, got, want)
+		}
+	}
+
+	// Verify canonical round-trip is identical and idempotent.
+	canon1 := mustEmitIn(t, stripProv(snap))
+	snap2 := mustParseIn(t, canon1)
+	if !nodesEqual(snap.Root(), snap2.Root()) {
+		t.Fatalf("AST mismatch after canonical round-trip:\ncanon1:\n%s", canon1)
+	}
+	if canon2 := mustEmitIn(t, stripProv(snap2)); canon1 != canon2 {
+		t.Fatalf("non-idempotent canonical emit:\ncanon1:\n%s\ncanon2:\n%s", canon1, canon2)
+	}
+
+	// Concurrent ParseIn + EmitIn stress to validate pool isolation under -race.
+	var wg sync.WaitGroup
+	for g := range 8 {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			docSrc := fmt.Sprintf("= Doc %d\n\n%s", id, src)
+			for range 15 {
+				s, err := ParseIn([]byte(docSrc))
+				if err != nil {
+					t.Errorf("goroutine %d ParseIn: %v", id, err)
+					return
+				}
+				if out, err := EmitInBytes(s); err != nil || string(out) != docSrc {
+					t.Errorf("goroutine %d untouched EmitIn mismatch: err=%v", id, err)
+					return
+				}
+				dirtyOut, err := EmitInBytes(stripProv(s))
+				if err != nil || !strings.HasPrefix(string(dirtyOut), fmt.Sprintf("= Doc %d\n", id)) {
+					t.Errorf("goroutine %d dirty EmitIn mismatch: err=%v", id, err)
+					return
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
 }
 
 // --- 4. ParseMetaOnly O(|meta|) & Zero-Alloc Steady-State ---------------
