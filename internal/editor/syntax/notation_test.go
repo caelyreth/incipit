@@ -74,12 +74,9 @@ func TestNotationSpecIncAndMD(t *testing.T) {
 		t.Fatalf("CodeSpanDelim(a`b) = %q, want ``", got)
 	}
 
-	// TableRow / tableAligns / ParseOrdered.
+	// TableRow / ParseOrdered.
 	if got := TableRow(`| a \| b | c |`); !slices.Equal(got, []string{"a | b", "c"}) {
 		t.Fatalf("TableRow = %v", got)
-	}
-	if aligns, ok := tableAligns("| :--- | :---: | ---: |"); !ok || !slices.Equal(aligns, []profile.Align{profile.AlignStart, profile.AlignCenter, profile.AlignEnd}) {
-		t.Fatalf("tableAligns = (%v, %v)", aligns, ok)
 	}
 	if n, ok := ParseOrdered("12."); !ok || n != 12 {
 		t.Fatalf("ParseOrdered(12.) = (%d, %v)", n, ok)

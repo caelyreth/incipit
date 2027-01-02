@@ -16,24 +16,214 @@ import (
 // maxMarkdownPasteBytes bounds clipboard Markdown input decoded into a slice.
 const maxMarkdownPasteBytes = 4 << 20
 
+// --- Lossy in -> md Export, Comment Stripping & Markdown Slice Emit -----
+
+// LossItem describes one .in-only feature degraded during lossy in -> md export.
+type LossItem struct {
+	Kind   string
+	Detail string
+}
+
+// LossReport summarizes all .in-only features stripped or downgraded by InToMD.
+type LossReport struct {
+	Items []LossItem
+}
+
+func (r LossReport) Empty() bool { return len(r.Items) == 0 }
+func (r *LossReport) add(kind, detail string) {
+	if r != nil {
+		r.Items = append(r.Items, LossItem{Kind: kind, Detail: detail})
+	}
+}
+
+// InToMD exports a snapshot to standard CommonMark/GFM Markdown, stripping
+// writing-only /comment blocks and returning a LossReport.
+func InToMD(snap *doc.Snapshot, picture func(media string) string) ([]byte, LossReport, error) {
+	var report LossReport
+	if snap == nil || snap.Root() == nil {
+		return nil, report, nil
+	}
+	e := acquireMDEmitter(nil, picture, &report, true)
+	defer releaseMDEmitter(e)
+	e.emitDocument(snap.Root(), true)
+	if e.buf.Len() == 0 {
+		return nil, report, nil
+	}
+	return bytes.Clone(e.buf.Bytes()), report, nil
+}
+
+// StripComments returns a publish-ready snapshot with all profile.Comment blocks removed.
+func StripComments(snap *doc.Snapshot) *doc.Snapshot {
+	if snap == nil || snap.Root() == nil || !hasCommentBlock(snap.Root()) {
+		return snap
+	}
+	marks := doc.NewInterner()
+	b := doc.NewBuilder(snap.Len())
+	s := commentStripper{b: b, marks: marks, empty: marks.Empty()}
+	root := snap.Root()
+	rootID, orig := root.ID(), root.Slot(0).Children()
+	kept := make([]*doc.Node, 0, len(orig))
+	for _, child := range orig {
+		if child.Kind() != profile.Comment {
+			if cleaned := s.stripNode(child); cleaned != nil {
+				kept = append(kept, cleaned)
+			}
+		}
+	}
+	seed := snap.Seed()
+	if len(kept) == 0 {
+		paraID := doc.ID(max(seed, uint64(rootID)+1))
+		seed = max(seed, uint64(paraID)+1)
+		kept = append(kept, b.Node(paraID, profile.Paragraph, doc.Attrs{}, b.TextSlot("", s.empty)))
+	}
+	newRoot := b.Node(rootID, root.Kind(), root.Attrs(), finishBlockSlot(b, kept))
+	if cleaned, err := b.BuildSnapshot(snap.Schema(), marks, newRoot, seed, nil, nil); err == nil {
+		return cleaned
+	}
+	return snap
+}
+
+type commentStripper struct {
+	b       *doc.Builder
+	marks   *doc.Interner
+	empty   *doc.MarkSet
+	markMap map[*doc.MarkSet]*doc.MarkSet
+	itemBuf []doc.Item
+}
+
+func (s *commentStripper) internMarks(src *doc.MarkSet) *doc.MarkSet {
+	if src == nil || src.Empty() {
+		return s.empty
+	}
+	if dst, ok := s.markMap[src]; ok {
+		return dst
+	}
+	dst := s.marks.Intern(src.Marks())
+	if s.markMap == nil {
+		s.markMap = make(map[*doc.MarkSet]*doc.MarkSet, 16)
+	}
+	s.markMap[src] = dst
+	return dst
+}
+
+func (s *commentStripper) stripInlineSlot(in *doc.Inline) doc.Slot {
+	if in == nil || in.Len() == 0 {
+		return s.b.TextSlot("", s.empty)
+	}
+	base := len(s.itemBuf)
+	in.Each(func(_ int, it doc.Item) bool {
+		if it.Node != nil {
+			if cleaned := s.stripNode(it.Node); cleaned != nil {
+				s.itemBuf = append(s.itemBuf, doc.NodeItem(cleaned))
+			}
+			return true
+		}
+		s.itemBuf = append(s.itemBuf, doc.TextItem(it.Text, s.internMarks(it.Marks)))
+		return true
+	})
+	items := s.itemBuf[base:]
+	slot := buildInlineSlotFromItems(s.b, s.empty, items)
+	clear(items)
+	s.itemBuf = s.itemBuf[:base]
+	return slot
+}
+
+func (s *commentStripper) stripNode(n *doc.Node) *doc.Node {
+	ns := n.NumSlots()
+	if ns == 0 {
+		return s.b.Node(n.ID(), n.Kind(), n.Attrs())
+	}
+	var slotBuf [4]doc.Slot
+	slots := slotBuf[:0]
+	if ns > len(slotBuf) {
+		slots = make([]doc.Slot, 0, ns)
+	}
+	for _, sl := range n.Slots() {
+		if sl.IsInline() {
+			slots = append(slots, s.stripInlineSlot(sl.Content()))
+			continue
+		}
+		orig := sl.Children()
+		var kidBuf [16]*doc.Node
+		kids := nodeSliceCap(kidBuf[:0], len(orig))
+		for _, c := range orig {
+			if c.Kind() != profile.Comment {
+				if cleaned := s.stripNode(c); cleaned != nil {
+					kids = append(kids, cleaned)
+				}
+			}
+		}
+		if len(orig) > 0 && len(kids) == 0 {
+			return nil
+		}
+		slots = append(slots, finishBlockSlot(s.b, kids))
+	}
+	return s.b.Node(n.ID(), n.Kind(), n.Attrs(), slots...)
+}
+
+func hasCommentBlock(n *doc.Node) bool {
+	found := false
+	n.Walk(func(c *doc.Node) bool {
+		if c.Kind() == profile.Comment {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
+}
+
+func EmitMarkdownDocument(root *doc.Node, picture func(media string) string) string {
+	if root == nil {
+		return ""
+	}
+	e := acquireMDEmitter(nil, picture, nil, true)
+	defer releaseMDEmitter(e)
+	e.emitDocument(root, true)
+	return e.buf.String()
+}
+
+func EmitMarkdownSlice(slice vocab.Slice) string {
+	if slice.Empty() {
+		return ""
+	}
+	e := acquireMDEmitter(nil, nil, nil, true)
+	defer releaseMDEmitter(e)
+	if len(slice.Nodes) == 0 {
+		return e.emitInlineItems(slice.Inline, false)
+	}
+	for i, n := range slice.Nodes {
+		if i > 0 {
+			e.buf.WriteString("\n\n")
+		}
+		if i == 0 && slice.OpenStart > 0 && n != nil && n.Kind() == profile.Heading {
+			e.emitInlineTo(&e.buf, n.Slot(0).Content(), false)
+		} else {
+			e.emitBlock(n, "")
+		}
+	}
+	return e.buf.String()
+}
+
 // --- Complete 1-Way md -> in Upgrade (beta-syntax-and-md-spec.md §3.1) --
 
 // MDToIn converts CommonMark/GFM bytes into canonical .in v1 bytes.
 func MDToIn(mdBytes []byte) ([]byte, error) {
-	topNodes, _ := defaultMDCodec.parseSliceNodes(mdBytes, false)
-	inSnap, err := mdNodesToInSnapshot(topNodes, max(len(mdBytes)/32, 16))
-	if err != nil {
-		return nil, err
-	}
-	return defaultIncCodec.EmitBytes(inSnap)
+	topNodes, _ := defaultMDCodec.parseSliceNodes(mdBytes, "", false)
+	_, _, root, _ := mdNodesToInRoot(topNodes, max(len(mdBytes)/32, 16))
+	return defaultIncCodec.emitRootBytes(root)
 }
 
 // MDToInSnapshot upgrades a parsed Markdown *doc.Snapshot into a validated CapsIn *doc.Snapshot.
 func MDToInSnapshot(mdSnap *doc.Snapshot) (*doc.Snapshot, error) {
-	if mdSnap == nil || mdSnap.Root() == nil {
-		return mdNodesToInSnapshot(nil, 1)
+	var topNodes []*doc.Node
+	hint := 1
+	if mdSnap != nil && mdSnap.Root() != nil {
+		topNodes = mdSnap.Root().Slot(0).Children()
+		hint = mdSnap.Len()
 	}
-	return mdNodesToInSnapshot(mdSnap.Root().Slot(0).Children(), mdSnap.Len())
+	b, marks, root, nextSeed := mdNodesToInRoot(topNodes, hint)
+	return b.BuildSnapshot(defaultIncCodec.Schema(), marks, root, nextSeed, nil, nil)
 }
 
 func collectUsedRefs(nodes []*doc.Node, used map[string]bool) {
@@ -44,7 +234,7 @@ func collectUsedRefs(nodes []*doc.Node, used map[string]bool) {
 					sl.Content().Each(func(_ int, it doc.Item) bool {
 						if it.Node == nil && it.Marks != nil {
 							if _, _, style, refLbl, ok := linkInfoOf(it.Marks); ok && style != profile.LinkInline && style != profile.LinkAutolink {
-								used[normalizeRefLabel([]byte(refLbl))] = true
+								used[normalizeRefLabel(refLbl)] = true
 							}
 						}
 						return true
@@ -56,7 +246,7 @@ func collectUsedRefs(nodes []*doc.Node, used map[string]bool) {
 	}
 }
 
-func mdNodesToInSnapshot(topNodes []*doc.Node, nodeHint int) (*doc.Snapshot, error) {
+func mdNodesToInRoot(topNodes []*doc.Node, nodeHint int) (*doc.Builder, *doc.Interner, *doc.Node, uint64) {
 	inSchema := defaultIncCodec.Schema()
 	marks := doc.NewInterner()
 	b := doc.NewBuilder(nodeHint)
@@ -64,7 +254,7 @@ func mdNodesToInSnapshot(topNodes []*doc.Node, nodeHint int) (*doc.Snapshot, err
 	rootID := conv.allocID()
 	if len(topNodes) == 0 {
 		root := b.Node(rootID, profile.Page, doc.Attrs{}, doc.Slot{})
-		return b.BuildSnapshot(inSchema, marks, root, uint64(conv.nextID)+1, nil, nil)
+		return b, marks, root, uint64(conv.nextID) + 1
 	}
 
 	hasRefDef := false
@@ -100,8 +290,8 @@ func mdNodesToInSnapshot(topNodes []*doc.Node, nodeHint int) (*doc.Snapshot, err
 				outBlocks = append(outBlocks, b.Node(conv.allocID(), profile.OpaqueBlock, inAttrs.rawFM, b.TextSlot(lit, conv.empty)))
 				continue
 			case "refdef":
-				label, dest, title, ok := parseRefDefLine([]byte(lit))
-				if ok && usedRefs[normalizeRefLabel([]byte(label))] {
+				label, dest, title, ok := parseRefDefLine(lit)
+				if ok && usedRefs[normalizeRefLabel(label)] {
 					continue
 				}
 				if ok && isValidInIdent(label, 1, 64, chInKey) && title == "" {
@@ -136,7 +326,7 @@ func mdNodesToInSnapshot(topNodes []*doc.Node, nodeHint int) (*doc.Snapshot, err
 
 	b.AssignOrds(outBlocks)
 	root := b.Node(rootID, profile.Page, doc.Attrs{}, b.BlockSlot(outBlocks))
-	return b.BuildSnapshot(inSchema, marks, root, uint64(conv.nextID)+1, nil, nil)
+	return b, marks, root, uint64(conv.nextID) + 1
 }
 
 type mdToInConverter struct {
@@ -178,10 +368,7 @@ func (c *mdToInConverter) convertChildrenSlot(nodes []*doc.Node) doc.Slot {
 		return doc.Slot{}
 	}
 	var buf [16]*doc.Node
-	out := buf[:0]
-	if len(nodes) > len(buf) {
-		out = make([]*doc.Node, 0, len(nodes))
-	}
+	out := nodeSliceCap(buf[:0], len(nodes))
 	for _, ch := range nodes {
 		if k := c.convertBlock(ch); k != nil {
 			out = append(out, k)
@@ -228,10 +415,7 @@ func (c *mdToInConverter) convertBlock(n *doc.Node) *doc.Node {
 	case profile.List:
 		children := n.Slot(0).Children()
 		var itemBuf [16]*doc.Node
-		items := itemBuf[:0]
-		if len(children) > len(itemBuf) {
-			items = make([]*doc.Node, 0, len(children))
-		}
+		items := nodeSliceCap(itemBuf[:0], len(children))
 		for _, it := range children {
 			task := profile.Task(attrInt(it, profile.FieldTask, int(profile.NoTask)))
 			items = append(items, c.b.Node(c.allocID(), profile.Item,
@@ -245,18 +429,11 @@ func (c *mdToInConverter) convertBlock(n *doc.Node) *doc.Node {
 			finishBlockSlot(c.b, items))
 	case profile.Table:
 		srcRows := n.Slot(0).Children()
-		var rowBuf [16]*doc.Node
-		rows := rowBuf[:0]
-		if len(srcRows) > len(rowBuf) {
-			rows = make([]*doc.Node, 0, len(srcRows))
-		}
-		var cellBuf [16]*doc.Node
+		var rowBuf, cellBuf [16]*doc.Node
+		rows := nodeSliceCap(rowBuf[:0], len(srcRows))
 		for _, r := range srcRows {
 			srcCells := r.Slot(0).Children()
-			cells := cellBuf[:0]
-			if len(srcCells) > len(cellBuf) {
-				cells = make([]*doc.Node, 0, len(srcCells))
-			}
+			cells := nodeSliceCap(cellBuf[:0], len(srcCells))
 			for _, cell := range srcCells {
 				cells = append(cells, c.b.Node(c.allocID(), profile.Cell, doc.Attrs{},
 					c.convertInlineSlot(cell.Slot(0).Content(), true, false)))
@@ -370,65 +547,12 @@ func (c *mdToInConverter) convertInlineSlot(in *doc.Inline, inTable, singleLine 
 		c.inlineBuf = append(c.inlineBuf, doc.TextItem(txt, c.convertMarks(it.Marks)))
 		return true
 	})
-	if len(c.inlineBuf) == 0 {
-		return c.b.TextSlot("", c.empty)
-	}
-	if len(c.inlineBuf) == 1 && c.inlineBuf[0].Node == nil {
-		return c.b.TextSlot(c.inlineBuf[0].Text, c.inlineBuf[0].Marks)
-	}
-	return c.b.InlineSlot(c.inlineBuf)
+	return buildInlineSlotFromItems(c.b, c.empty, c.inlineBuf)
 }
 
 func isHTMLBreakTag(s string) bool {
 	lo := strings.ToLower(strings.TrimSpace(s))
 	return lo == "<br>" || lo == "<br/>" || lo == "<br />"
-}
-
-func parseFlatFrontmatterEntries(raw string) ([]doc.Attrs, bool) {
-	first, rem, hasNL := strings.Cut(raw, "\n")
-	if !hasNL {
-		return nil, false
-	}
-	first = strings.TrimSuffix(first, "\r")
-	delim, sepChar, ok := frontmatterDelim(first)
-	if !ok {
-		return nil, false
-	}
-	var recs []doc.Attrs
-	for rem != "" {
-		ln, after, more := strings.Cut(rem, "\n")
-		ln = strings.TrimSuffix(ln, "\r")
-		if !more {
-			if !isFrontmatterClose(ln, delim) {
-				return nil, false
-			}
-			break
-		}
-		rem = after
-		if strings.TrimSpace(ln) == "" {
-			continue
-		}
-		if ln[0] == ' ' || ln[0] == '\t' || ln[0] == '-' {
-			return nil, false
-		}
-		sep := strings.IndexByte(ln, sepChar)
-		if sep <= 0 {
-			return nil, false
-		}
-		key := strings.ToLower(strings.TrimSpace(ln[:sep]))
-		if !isValidInIdent(key, 1, 64, chInKey) {
-			return nil, false
-		}
-		val := stripWrappingQuotes(strings.TrimSpace(ln[sep+1:]))
-		if key == "tags" && len(val) >= 2 && val[0] == '[' && val[len(val)-1] == ']' {
-			val = strings.Join(appendMetaTags(nil, val[1:len(val)-1], true), ", ")
-		}
-		recs = append(recs, doc.MakeAttrs(
-			doc.Field{Num: profile.FieldMetaKey, Value: doc.Text(key)},
-			doc.Field{Num: profile.FieldMetaValue, Value: doc.Text(val)},
-		))
-	}
-	return recs, len(recs) > 0
 }
 
 // --- Clipboard / Paste Markdown Slice & Local Picture Helpers -----------
@@ -443,7 +567,7 @@ type LocalPicture struct {
 	Alt    string
 }
 
-var defaultPasteMDCodec = NewMDCodecWithSchema(profile.Schema(), vocab.CapsAll)
+var defaultPasteMDCodec = newMDCodecWithSchema(profile.Schema(), vocab.CapsAll)
 
 // ParseMarkdownSlice parses clipboard Markdown text into a normalized vocab.Slice.
 func ParseMarkdownSlice(raw string, opt MarkdownSliceOptions) (vocab.Slice, bool) {
@@ -456,27 +580,59 @@ func ParseMarkdownSlice(raw string, opt MarkdownSliceOptions) (vocab.Slice, bool
 	if raw == "" {
 		return vocab.Slice{}, false
 	}
-	if strings.IndexByte(raw, '\r') < 0 {
-		return parseMarkdownSliceClean([]byte(raw), opt)
+	clean, cleanStr := []byte(raw), raw
+	if strings.IndexByte(raw, '\r') >= 0 {
+		clean, cleanStr = normalizeCR(raw), ""
 	}
-	return parseMarkdownSliceClean(normalizeCR(raw), opt)
+	children, marks := defaultPasteMDCodec.parseSliceNodes(clean, cleanStr, true)
+	return normalizeMarkdownSliceNodes(children, marks, opt)
 }
 
 // ParseMarkdownSliceBytes parses clipboard Markdown bytes into a normalized vocab.Slice.
 func ParseMarkdownSliceBytes(raw []byte, opt MarkdownSliceOptions) (vocab.Slice, bool) {
-	if len(raw) == 0 || len(raw) > maxMarkdownPasteBytes {
+	clean, ok := cleanMarkdownPasteBytes(raw)
+	if !ok {
 		return vocab.Slice{}, false
+	}
+	children, marks := defaultPasteMDCodec.parseSliceNodes(clean, "", true)
+	return normalizeMarkdownSliceNodes(children, marks, opt)
+}
+
+// ParseMarkdownSliceWithPictures parses clipboard Markdown bytes once, extracting
+// accepted local standalone pictures if accept != nil and returning them without
+// building the slice; otherwise it normalizes the parsed nodes into a vocab.Slice.
+func ParseMarkdownSliceWithPictures(raw []byte, accept func(path string) bool) (vocab.Slice, []LocalPicture, bool) {
+	clean, ok := cleanMarkdownPasteBytes(raw)
+	if !ok {
+		return vocab.Slice{}, nil, false
+	}
+	children, marks := defaultPasteMDCodec.parseSliceNodes(clean, "", true)
+	if len(children) == 0 {
+		return vocab.Slice{}, nil, false
+	}
+	if accept != nil && bytes.Contains(clean, []byte("![")) {
+		if pics := collectLocalPicturesFromNodes(children, accept); len(pics) > 0 {
+			return vocab.Slice{}, pics, false
+		}
+	}
+	slice, hasSlice := normalizeMarkdownSliceNodes(children, marks, MarkdownSliceOptions{})
+	return slice, nil, hasSlice
+}
+
+func cleanMarkdownPasteBytes(raw []byte) ([]byte, bool) {
+	if len(raw) == 0 || len(raw) > maxMarkdownPasteBytes {
+		return nil, false
 	}
 	if hasUTF8BOM(raw) {
 		raw = raw[3:]
 	}
 	if len(raw) == 0 {
-		return vocab.Slice{}, false
+		return nil, false
 	}
 	if bytes.IndexByte(raw, '\r') >= 0 {
 		raw = normalizeCR(raw)
 	}
-	return parseMarkdownSliceClean(raw, opt)
+	return raw, true
 }
 
 func normalizeCR[S byteSeq](src S) []byte {
@@ -496,8 +652,7 @@ func normalizeCR[S byteSeq](src S) []byte {
 	return append(out, src[start:]...)
 }
 
-func parseMarkdownSliceClean(clean []byte, opt MarkdownSliceOptions) (vocab.Slice, bool) {
-	children, marks := defaultPasteMDCodec.parseSliceNodes(clean, true)
+func normalizeMarkdownSliceNodes(children []*doc.Node, marks *doc.Interner, opt MarkdownSliceOptions) (vocab.Slice, bool) {
 	if len(children) == 0 {
 		return vocab.Slice{}, false
 	}
@@ -607,13 +762,13 @@ func splitParagraphStandaloneImages(n *doc.Node) ([]pastePart, bool) {
 	}
 	for _, ln := range splitDocItemsByNewline(items) {
 		if rawImg, ok := standaloneImageLine(ln); ok {
-			rawBytes := []byte(strings.TrimSpace(rawImg))
-			if altSp, dst, _, _, ok2 := matchMDStandaloneImage(0, rawBytes); ok2 {
+			rawTrim := strings.TrimSpace(rawImg)
+			if altSp, dst, _, _, ok2 := matchMDStandaloneImage(0, rawTrim); ok2 {
 				hasStandalone = true
 				flushText()
 				parts = append(parts, pastePart{
-					img: &LocalPicture{Source: dst, Alt: strings.TrimSpace(string(rawBytes[altSp.start:altSp.end]))},
-					raw: string(rawBytes),
+					img: &LocalPicture{Source: dst, Alt: strings.TrimSpace(rawTrim[altSp.start:altSp.end])},
+					raw: rawTrim,
 				})
 				continue
 			}
@@ -676,7 +831,11 @@ func LocalPictures(raw string, accept func(path string) bool) []LocalPicture {
 	if raw == "" || len(raw) > maxMarkdownPasteBytes || accept == nil || !strings.Contains(raw, "![") {
 		return nil
 	}
-	nodes, _ := defaultMDCodec.parseSliceNodes([]byte(raw), true)
+	nodes, _ := defaultMDCodec.parseSliceNodes([]byte(raw), raw, true)
+	return collectLocalPicturesFromNodes(nodes, accept)
+}
+
+func collectLocalPicturesFromNodes(nodes []*doc.Node, accept func(path string) bool) []LocalPicture {
 	var out []LocalPicture
 	add := func(src, alt string) {
 		if path, ok := localFile(src); ok && accept(path) {

@@ -57,22 +57,23 @@ func Read(read func(format string) []byte, accept func(path string) bool) Clip {
 		}
 	}
 	rawSource := rawText
-	var source string
+	fromMD := false
 	if rawMD := read(FormatMarkdown); len(rawMD) > 0 {
 		rawSource = rawMD
-		if accept != nil {
-			source = string(rawMD)
-		}
-	} else {
-		source = text
+		fromMD = true
 	}
-	if accept != nil && len(rawSource) > 0 {
-		if pics := syntax.LocalPictures(source, accept); len(pics) > 0 {
+	if len(rawSource) > 0 {
+		slice, pics, ok := syntax.ParseMarkdownSliceWithPictures(rawSource, accept)
+		if len(pics) > 0 {
+			source := text
+			if fromMD {
+				source = string(rawSource)
+			}
 			return Clip{Paste: vocab.Paste{Text: text}, Pictures: pics, text: source}
 		}
-	}
-	if slice, ok := syntax.ParseMarkdownSliceBytes(rawSource, syntax.MarkdownSliceOptions{}); ok && !slice.Empty() {
-		return Clip{Paste: vocab.Paste{Slice: slice, Text: text}}
+		if ok && !slice.Empty() {
+			return Clip{Paste: vocab.Paste{Slice: slice, Text: text}}
+		}
 	}
 	return Clip{Paste: vocab.Paste{Text: text}}
 }

@@ -18,8 +18,6 @@ const (
 	TaskDoneAltSpelling vocab.Spelling = "[X]"
 	FenceSpelling       vocab.Spelling = "```"
 	FormulaSpelling     vocab.Spelling = "$"
-	mathSpelling        vocab.Spelling = "$$"
-	dividerSpelling     vocab.Spelling = "---"
 	RuleChars                          = "-*_"
 )
 
@@ -60,26 +58,6 @@ func TableRow(line string) []string {
 		}
 	}
 	return cells
-}
-
-func tableAligns(line string) ([]profile.Align, bool) {
-	cells := TableRow(line)
-	if cells == nil {
-		return nil, false
-	}
-	aligns := make([]profile.Align, len(cells))
-	for i, c := range cells {
-		if dashes := strings.Trim(c, ":"); dashes == "" || strings.Trim(dashes, "-") != "" {
-			return nil, false
-		}
-		switch left, right := strings.HasPrefix(c, ":"), strings.HasSuffix(c, ":"); {
-		case left && right:
-			aligns[i] = profile.AlignCenter
-		case right:
-			aligns[i] = profile.AlignEnd
-		}
-	}
-	return aligns, true
 }
 
 func CodeFence(body, info string, delim byte, minLen int) (open, close vocab.Spelling, prefixLen int) {

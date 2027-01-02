@@ -99,6 +99,13 @@ func TestReadMarkdownBOMCRLFAndFastPath(t *testing.T) {
 	if len(c.Pictures) != 1 || c.Pictures[0].Source != "/tmp/p.png" || c.Paste.Text != "plain fallback" {
 		t.Fatalf("FormatMarkdown picture paste mismatch: pics=%+v text=%q", c.Pictures, c.Paste.Text)
 	}
+	// Remote image with non-nil accept parses once and yields slice with zero waiting pictures.
+	c, _ = clip(t, map[string]string{
+		FormatText: "## Remote\n\n![alt](https://example.com/img.png)\n",
+	}, accept)
+	if len(c.Pictures) != 0 || len(c.Paste.Slice.Nodes) != 2 {
+		t.Fatalf("remote image paste mismatch: pics=%+v nodes=%v", c.Pictures, kinds(c.Paste.Slice))
+	}
 }
 
 // BenchmarkReadPaste measures external Markdown and HTML clipboard

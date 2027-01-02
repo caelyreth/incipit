@@ -150,6 +150,64 @@ func findNewline(src []byte) int {
 	return len(src)
 }
 
+func indexByteSeq[S byteSeq](s S, c byte) int {
+	n, i, pat := len(s), 0, uint64(c)*ones64
+	for i+8 <= n {
+		if m := hasZeroByte(loadLE64(s[i:]) ^ pat); m != 0 {
+			return i + bits.TrailingZeros64(m)>>3
+		}
+		i += 8
+	}
+	for ; i < n; i++ {
+		if s[i] == c {
+			return i
+		}
+	}
+	return -1
+}
+
+func index3Bytes[S byteSeq](s S, a, b, c byte) int {
+	for i := 0; i+3 <= len(s); i++ {
+		off := indexByteSeq(s[i:len(s)-2], a)
+		if off < 0 {
+			return -1
+		}
+		if i += off; s[i+1] == b && s[i+2] == c {
+			return i
+		}
+	}
+	return -1
+}
+
+func hasPrefixStr[S byteSeq](s S, prefix string) bool {
+	if len(s) < len(prefix) {
+		return false
+	}
+	for i := 0; i < len(prefix); i++ {
+		if s[i] != prefix[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func decodeEdgeRune[S byteSeq](s S, last bool) rune {
+	var buf [4]byte
+	start, n := 0, min(len(s), 4)
+	if last {
+		start = len(s) - n
+	}
+	for i := range n {
+		buf[i] = s[start+i]
+	}
+	if last {
+		r, _ := utf8.DecodeLastRune(buf[:n])
+		return r
+	}
+	r, _ := utf8.DecodeRune(buf[:n])
+	return r
+}
+
 func isLineCleanValidUTF8(line []byte) bool {
 	for i, n := 0, len(line); i < n; {
 		i += swarScanCleanASCII(line[i:])
@@ -356,8 +414,7 @@ func startsWithSpaceSeq[S byteSeq](s S) bool {
 	if s[0] < 0x80 {
 		return mdCharTable[s[0]]&mdChSpace != 0
 	}
-	r, _ := utf8.DecodeRuneInString(string(s[:min(len(s), 4)]))
-	return unicode.IsSpace(r)
+	return unicode.IsSpace(decodeEdgeRune(s, false))
 }
 
 func endsWithSpaceSeq[S byteSeq](s S) bool {
@@ -367,8 +424,7 @@ func endsWithSpaceSeq[S byteSeq](s S) bool {
 	if last := s[len(s)-1]; last < 0x80 {
 		return mdCharTable[last]&mdChSpace != 0
 	}
-	r, _ := utf8.DecodeLastRuneInString(string(s[max(len(s)-4, 0):]))
-	return unicode.IsSpace(r)
+	return unicode.IsSpace(decodeEdgeRune(s, true))
 }
 
 func findClosingDollar[S byteSeq](s S, openIdx int) (end int, scannedEOL, ok bool) {

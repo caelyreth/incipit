@@ -912,7 +912,7 @@ func TestMDCodecScanMeta(t *testing.T) {
 			t.Errorf("%s: expected (nil, false), got (%+v, %v)", tc.name, h, ok)
 		}
 	}
-	noFMCodec := NewMDCodecWithSchema(defaultMDCodec.Schema(), vocab.CapsMarkdown&^vocab.CapFrontmatter)
+	noFMCodec := newMDCodecWithSchema(defaultMDCodec.Schema(), vocab.CapsMarkdown&^vocab.CapFrontmatter)
 	if h, ok := noFMCodec.ScanMeta([]byte(yamlDoc)); ok || h != nil {
 		t.Fatalf("ScanMeta with CapFrontmatter disabled returned (%+v, %v)", h, ok)
 	}

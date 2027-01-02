@@ -570,7 +570,7 @@ func TestParseMetaOnlyO1AndZeroAllocs(t *testing.T) {
 	}
 
 	// Symmetry with MDCodec.ScanMeta: CapMeta disabled must reject byte-0 /meta.
-	noMetaCodec := NewIncCodecWithSchema(defaultIncCodec.Schema(), vocab.CapsIn&^vocab.CapMeta)
+	noMetaCodec := newIncCodecWithSchema(defaultIncCodec.Schema(), vocab.CapsIn&^vocab.CapMeta)
 	if h, ok := noMetaCodec.ScanMeta(src); ok || h != nil {
 		t.Fatalf("ScanMeta with CapMeta disabled returned (%+v, %v)", h, ok)
 	}

@@ -5,9 +5,11 @@
 package syntax
 
 import (
+	"bytes"
 	"io"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/profile"
@@ -92,12 +94,12 @@ func CodecWith(format FormatID, schema *doc.Schema, caps vocab.CapabilitySet, fe
 		if len(features) == 0 && (caps == 0 || caps == vocab.CapsIn) && (schema == nil || schema == defaultIncCodec.schema) {
 			return defaultIncCodec
 		}
-		return NewIncCodecWithSchema(schema, caps, features...)
+		return newIncCodecWithSchema(schema, caps, features...)
 	case FormatMarkdown:
 		if len(features) == 0 && (caps == 0 || caps == vocab.CapsMarkdown) && (schema == nil || schema == defaultMDCodec.schema) {
 			return defaultMDCodec
 		}
-		return NewMDCodecWithSchema(schema, caps)
+		return newMDCodecWithSchema(schema, caps)
 	}
 	return nil
 }
@@ -119,46 +121,10 @@ type FileCodec interface {
 	Emit(w io.Writer, snap *doc.Snapshot) error
 	EmitBytes(snap *doc.Snapshot) ([]byte, error)
 	ScanMeta(src []byte) (*MetaHeader, bool)
+	HasMetaHeaderPrefix(head []byte) bool
+	IsMetaOnlyStub(raw []byte, endByte int) bool
+	FormatMetaStub(title string, created, updated time.Time) []byte
 	AsNotation(caps vocab.CapabilitySet, opts NotationOptions) vocab.NotationSpec
-}
-
-// KV is an ordered key-value header entry (used in /meta and slash-block headers).
-type KV struct {
-	Key   string
-	Value string
-}
-
-// MetaHeader is the structured byte-0 metadata block of a document (.in /meta
-// or .md YAML/TOML frontmatter), returned by FileCodec.ScanMeta and MetaScanner.Scan.
-type MetaHeader struct {
-	ID, Title, Created, Updated string
-	Tags                        []string
-	Extra                       []KV
-	RawLines                    []string
-	EndByte                     int
-}
-
-func (m *MetaHeader) reset() {
-	m.ID, m.Title, m.Created, m.Updated, m.EndByte = "", "", "", "", 0
-	m.Tags, m.Extra, m.RawLines = m.Tags[:0], m.Extra[:0], m.RawLines[:0]
-}
-
-func appendMetaTags(dst []string, raw string, stripQuotes bool) []string {
-	for rem := raw; ; {
-		part, after, hasMore := strings.Cut(rem, ",")
-		part = trimSpaces(part)
-		if stripQuotes {
-			part = trimSpaces(stripWrappingQuotes(part))
-		}
-		if part != "" {
-			dst = append(dst, part)
-		}
-		if !hasMore {
-			break
-		}
-		rem = after
-	}
-	return dst
 }
 
 // SlashBlockRule registers a custom extensible "/<kind>" block in IncCodec.
@@ -210,13 +176,18 @@ type IncCodec struct {
 
 // NewIncCodec constructs a locked .in v1 codec with optional custom Features.
 func NewIncCodec(features ...Feature) *IncCodec {
-	caps := vocab.CapsIn
+	return newIncCodecWithSchema(nil, 0, features...)
+}
+
+// newIncCodecWithSchema constructs an IncCodec backed by an optional caller-supplied schema.
+func newIncCodecWithSchema(schema *doc.Schema, caps vocab.CapabilitySet, features ...Feature) *IncCodec {
+	effCaps := vocab.CapsIn
 	var bundles []profile.KindBundle
 	var blocks map[string]*SlashBlockRule
 	var inlines map[string]*InlineExtRule
 	for _, f := range features {
 		if f.Cap != 0 {
-			caps = caps.With(f.Cap)
+			effCaps = effCaps.With(f.Cap)
 		}
 		if f.Bundle.ID != "" {
 			bundles = append(bundles, f.Bundle)
@@ -234,28 +205,20 @@ func NewIncCodec(features ...Feature) *IncCodec {
 			inlines[f.IncInline.Kind] = f.IncInline
 		}
 	}
-	schema := profile.SchemaFor(caps, bundles...)
+	if caps != 0 {
+		effCaps = caps
+	}
+	if schema == nil {
+		schema = profile.SchemaFor(effCaps, bundles...)
+	}
 	return &IncCodec{
-		caps:     caps,
+		caps:     effCaps,
 		schema:   schema,
 		attrs:    makeCodecAttrCache(schema),
 		features: slices.Clone(features),
 		blocks:   blocks,
 		inlines:  inlines,
 	}
-}
-
-// NewIncCodecWithSchema constructs an IncCodec backed by a caller-supplied schema.
-func NewIncCodecWithSchema(schema *doc.Schema, caps vocab.CapabilitySet, features ...Feature) *IncCodec {
-	c := NewIncCodec(features...)
-	if schema != nil {
-		c.schema = schema
-		c.attrs = makeCodecAttrCache(schema)
-	}
-	if caps != 0 {
-		c.caps = caps
-	}
-	return c
 }
 
 var defaultIncCodec = NewIncCodec()
@@ -273,9 +236,13 @@ func (c *IncCodec) ParseWith(src []byte, schema *doc.Schema) (*doc.Snapshot, err
 	tmp.attrs = makeCodecAttrCache(schema)
 	return tmp.parse(src)
 }
-func (c *IncCodec) Emit(w io.Writer, snap *doc.Snapshot) error { return c.emit(w, snap) }
+func (c *IncCodec) Emit(w io.Writer, snap *doc.Snapshot) error {
+	e, untouched, ok := c.emitPrepared(snap)
+	return writePreparedEmit(w, e, releaseInEmitter, untouched, ok)
+}
 func (c *IncCodec) EmitBytes(snap *doc.Snapshot) ([]byte, error) {
-	return c.emitBytes(snap)
+	e, untouched, ok := c.emitPrepared(snap)
+	return bytesPreparedEmit(e, releaseInEmitter, untouched, ok)
 }
 func (c *IncCodec) ScanMeta(src []byte) (*MetaHeader, bool) {
 	if !c.caps.Has(vocab.CapMeta) {
@@ -284,11 +251,125 @@ func (c *IncCodec) ScanMeta(src []byte) (*MetaHeader, bool) {
 	var s MetaScanner
 	return s.Scan(FormatIn, src)
 }
+func (*IncCodec) HasMetaHeaderPrefix(head []byte) bool { return HasMetaHeaderPrefix(FormatIn, head) }
+func (*IncCodec) IsMetaOnlyStub(raw []byte, endByte int) bool {
+	return IsMetaOnlyStub(FormatIn, raw, endByte)
+}
+func (*IncCodec) FormatMetaStub(title string, created, updated time.Time) []byte {
+	return FormatMetaStub(FormatIn, title, created, updated)
+}
 func (c *IncCodec) AsNotation(caps vocab.CapabilitySet, opts NotationOptions) vocab.NotationSpec {
 	if caps == 0 {
 		caps = c.caps
 	}
 	return newNotationSpec(FormatIn, caps, opts)
+}
+
+// MDCodec is the direct CommonMark/GFM minimal-diff FileCodec.
+type MDCodec struct {
+	caps   vocab.CapabilitySet
+	schema *doc.Schema
+	attrs  codecAttrCache
+}
+
+// NewMDCodec constructs a default CommonMark/GFM codec.
+func NewMDCodec() *MDCodec {
+	return newMDCodecWithSchema(nil, vocab.CapsMarkdown)
+}
+
+func newMDCodecWithSchema(schema *doc.Schema, caps vocab.CapabilitySet) *MDCodec {
+	if caps == 0 {
+		caps = vocab.CapsMarkdown
+	}
+	if schema == nil {
+		schema = profile.SchemaFor(caps)
+	}
+	return &MDCodec{caps: caps, schema: schema, attrs: makeCodecAttrCache(schema)}
+}
+
+var defaultMDCodec = NewMDCodec()
+
+func (*MDCodec) Format() FormatID                          { return FormatMarkdown }
+func (c *MDCodec) Capabilities() vocab.CapabilitySet       { return c.caps }
+func (c *MDCodec) Schema() *doc.Schema                     { return c.schema }
+func (c *MDCodec) Parse(src []byte) (*doc.Snapshot, error) { return c.parse(src, false) }
+func (c *MDCodec) ParseWith(src []byte, schema *doc.Schema) (*doc.Snapshot, error) {
+	if schema == nil || schema == c.schema {
+		return c.parse(src, false)
+	}
+	tmp := MDCodec{
+		caps:   c.caps,
+		schema: schema,
+		attrs:  makeCodecAttrCache(schema),
+	}
+	return tmp.parse(src, false)
+}
+func (c *MDCodec) Emit(w io.Writer, snap *doc.Snapshot) error {
+	e, untouched, ok := c.emitPrepared(snap)
+	return writePreparedEmit(w, e, releaseMDEmitter, untouched, ok)
+}
+func (c *MDCodec) EmitBytes(snap *doc.Snapshot) ([]byte, error) {
+	e, untouched, ok := c.emitPrepared(snap)
+	return bytesPreparedEmit(e, releaseMDEmitter, untouched, ok)
+}
+func (c *MDCodec) ScanMeta(src []byte) (*MetaHeader, bool) {
+	if !c.caps.Has(vocab.CapFrontmatter) {
+		return nil, false
+	}
+	var s MetaScanner
+	return s.Scan(FormatMarkdown, src)
+}
+func (*MDCodec) HasMetaHeaderPrefix(head []byte) bool {
+	return HasMetaHeaderPrefix(FormatMarkdown, head)
+}
+func (*MDCodec) IsMetaOnlyStub(raw []byte, endByte int) bool {
+	return IsMetaOnlyStub(FormatMarkdown, raw, endByte)
+}
+func (*MDCodec) FormatMetaStub(title string, created, updated time.Time) []byte {
+	return FormatMetaStub(FormatMarkdown, title, created, updated)
+}
+func (c *MDCodec) AsNotation(caps vocab.CapabilitySet, opts NotationOptions) vocab.NotationSpec {
+	if caps == 0 {
+		caps = c.caps
+	}
+	return newNotationSpec(FormatMarkdown, caps, opts)
+}
+
+type preparedEmitter[T any] interface {
+	*T
+	emittedBytes() []byte
+}
+
+func writePreparedEmit[T any, E preparedEmitter[T]](w io.Writer, e E, release func(E), untouched []byte, ok bool) error {
+	if !ok {
+		return nil
+	}
+	if e == nil {
+		_, err := w.Write(untouched)
+		return err
+	}
+	defer release(e)
+	bs := e.emittedBytes()
+	if len(bs) == 0 {
+		return nil
+	}
+	_, err := w.Write(bs)
+	return err
+}
+
+func bytesPreparedEmit[T any, E preparedEmitter[T]](e E, release func(E), untouched []byte, ok bool) ([]byte, error) {
+	if !ok {
+		return nil, nil
+	}
+	if e == nil {
+		return bytes.Clone(untouched), nil
+	}
+	defer release(e)
+	bs := e.emittedBytes()
+	if len(bs) == 0 {
+		return nil, nil
+	}
+	return bytes.Clone(bs), nil
 }
 
 // --- Shared Canonical Attr Cache ----------------------------------------
@@ -430,6 +511,79 @@ func ensureZeroSlice[T any](s []T, n int) []T {
 	s = s[:n]
 	clear(s)
 	return s
+}
+
+func resetMap[K comparable, V any](m map[K]V, maxLen int) map[K]V {
+	if len(m) > maxLen {
+		return nil
+	}
+	clear(m)
+	return m
+}
+
+func internCodeMark(marks *doc.Interner, dst **doc.MarkSet) *doc.MarkSet {
+	if *dst == nil {
+		var m [1]doc.Mark
+		m[0] = doc.Mark{Kind: profile.CodeMark}
+		*dst = marks.Intern(m[:])
+	}
+	return *dst
+}
+
+func nodeSliceCap(buf []*doc.Node, n int) []*doc.Node {
+	if n > cap(buf) {
+		return make([]*doc.Node, 0, n)
+	}
+	return buf[:0]
+}
+
+func buildInlineSlotFromItems(b *doc.Builder, empty *doc.MarkSet, items []doc.Item) doc.Slot {
+	if len(items) == 0 {
+		return b.TextSlot("", empty)
+	}
+	if len(items) == 1 && items[0].Node == nil {
+		return b.TextSlot(items[0].Text, items[0].Marks)
+	}
+	return b.InlineSlot(items)
+}
+
+type backtickFailCache struct {
+	mask uint64
+	big  map[int]bool
+}
+
+func (c *backtickFailCache) findClosing(s string, from, run int) int {
+	return findClosingBackticksCached(c, s, from, run)
+}
+
+func findClosingBackticksCached[S byteSeq](c *backtickFailCache, s S, from, run int) int {
+	if (run < 64 && c.mask&(uint64(1)<<run) != 0) || (run >= 64 && c.big[run]) {
+		return -1
+	}
+	end := findClosingBackticks(s, from, run)
+	if end < 0 {
+		if run < 64 {
+			c.mask |= uint64(1) << run
+		} else {
+			if c.big == nil {
+				c.big = map[int]bool{}
+			}
+			c.big[run] = true
+		}
+	}
+	return end
+}
+
+func mergeOuterMarks(ms, outer, empty *doc.MarkSet) *doc.MarkSet {
+	if ms == nil {
+		ms = empty
+	}
+	if outer != empty && !ms.Has(profile.CodeMark) {
+		for _, m := range outer.Marks() {
+			ms = ms.With(m)
+		}
+	}
+	return ms
 }
 
 func buildLinkAttrs(b *doc.Builder, url, title string, style profile.LinkRefStyle, refLabel string) doc.Attrs {
@@ -593,36 +747,6 @@ func writeCodeSpan(b *byteBuf, s string, escapePipe bool) {
 		b.WriteByte(' ')
 	}
 	writeRepeat(b, '`', n)
-}
-
-func stripWrappingQuotes[S byteSeq](s S) S {
-	if len(s) >= 2 && ((s[0] == '"' && s[len(s)-1] == '"') || (s[0] == '\'' && s[len(s)-1] == '\'')) {
-		return s[1 : len(s)-1]
-	}
-	return s
-}
-
-func frontmatterDelim[S byteSeq](line S) (delim, sep byte, ok bool) {
-	if len(line) == 3 {
-		if line[0] == '-' && line[1] == '-' && line[2] == '-' {
-			return '-', ':', true
-		}
-		if line[0] == '+' && line[1] == '+' && line[2] == '+' {
-			return '+', '=', true
-		}
-	}
-	return 0, 0, false
-}
-
-func isFrontmatterClose[S byteSeq](line S, delim byte) bool {
-	li := trimRightSpaces(line)
-	if len(li) != 3 {
-		return false
-	}
-	if delim == '-' {
-		return (li[0] == '-' && li[1] == '-' && li[2] == '-') || (li[0] == '.' && li[1] == '.' && li[2] == '.')
-	}
-	return delim == '+' && li[0] == '+' && li[1] == '+' && li[2] == '+'
 }
 
 func isValidInIdent[S byteSeq](s S, minLen, maxLen int, mask uint8) bool {
