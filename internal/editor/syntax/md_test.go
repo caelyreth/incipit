@@ -9,6 +9,7 @@ import (
 
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/profile"
+	"github.com/caelyreth/incipit/internal/editor/vocab"
 )
 
 func mustParseMD(t *testing.T, src string) *doc.Snapshot {
@@ -705,5 +706,387 @@ func BenchmarkMDToIn_1MiB(b *testing.B) {
 		if _, err := MDToIn(data); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+func BenchmarkScanMetaMD_1MiB(b *testing.B) {
+	data := make1MiBMDDoc()
+	b.ResetTimer()
+	for b.Loop() {
+		hdr, ok := defaultMDCodec.ScanMeta(data)
+		if !ok || hdr.Title != "Benchmark Document" {
+			b.Fatal("ScanMeta failed")
+		}
+	}
+}
+
+// --- 10. Untouched Emit Fast Path, ScanMeta, and Recursive Scratch Reuse ---
+
+func TestMDUntouchedEmitFastPathAndFormatGuard(t *testing.T) {
+	t.Parallel()
+	const raw = "\xEF\xBB\xBF---\r\ntitle: Fast Path\r\n---\r\n\r\n# Heading\r\n\r\nUntouched _emphasis_ line.\r\n"
+	snap := mustParseMD(t, raw)
+
+	sf, ok := snap.UntouchedSource()
+	if !ok || sf == nil {
+		t.Fatal("expected UntouchedSource() == true for freshly parsed Markdown snapshot")
+	}
+	if sf.Format != uint8(FormatMarkdown) {
+		t.Fatalf("SourceFile.Format = %d, want %d (FormatMarkdown)", sf.Format, FormatMarkdown)
+	}
+	if got := mustEmitMD(t, snap); got != raw {
+		t.Fatalf("untouched emit mismatch:\ngot:  %q\nwant: %q", got, raw)
+	}
+
+	// Mutating via Tx.Commit must clear UntouchedSource and fall back to normal emit.
+	var para *doc.Node
+	for _, ch := range snap.Root().Slot(0).Children() {
+		if ch.Kind() == profile.Paragraph {
+			para = ch
+			break
+		}
+	}
+	if para == nil {
+		t.Fatal("paragraph not found")
+	}
+	tx := snap.Begin(doc.Origin{Class: doc.OriginTyping})
+	if err := tx.Apply(doc.EditText{
+		At:    doc.SlotRef{Node: para.ID(), Slot: 0},
+		From:  0,
+		To:    9,
+		Items: []doc.Item{doc.TextItem("Modified", snap.Marks().Empty())},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	edited, err := tx.Commit()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := edited.UntouchedSource(); ok {
+		t.Fatal("expected UntouchedSource() == false after Tx.Commit")
+	}
+	gotEdited := mustEmitMD(t, edited)
+	if !strings.HasPrefix(gotEdited, "\xEF\xBB\xBF---\r\ntitle: Fast Path\r\n---\r\n") || !strings.Contains(gotEdited, "Modified _emphasis_ line.") {
+		t.Fatalf("dirty fallback emit failed:\n%q", gotEdited)
+	}
+
+	// Format guard: UntouchedSource with Format != FormatMarkdown MUST NOT trigger MD fast path!
+	for _, wrongFmt := range []uint8{0, uint8(FormatIn)} {
+		sentinel := []byte("WRONG-FORMAT-SENTINEL-BYTES")
+		wrongSF := &doc.SourceFile{Bytes: sentinel, Format: wrongFmt}
+		bare := stripProv(snap).WithProvenance(wrongSF, nil)
+		if gotSF, intact := bare.UntouchedSource(); !intact || gotSF != wrongSF {
+			t.Fatalf("setup failed for format=%d: intact=%v", wrongFmt, intact)
+		}
+		out := mustEmitMD(t, bare)
+		if out == string(sentinel) {
+			t.Fatalf("EmitMD fast path erroneously triggered for SourceFile.Format=%d", wrongFmt)
+		}
+		if !strings.Contains(out, "# Heading") || !strings.Contains(out, "Untouched _emphasis_ line.") {
+			t.Fatalf("EmitMD fallback output for format=%d unexpected:\n%q", wrongFmt, out)
+		}
+	}
+
+	// Cross-format ParseIn -> EmitMD must NOT trigger untouched fast path or leak .in raw slices.
+	inSnap, err := ParseIn([]byte("= In Heading\n\nHello *world*\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotCross := mustEmitMD(t, inSnap)
+	if strings.HasPrefix(gotCross, "= In Heading") || !strings.Contains(gotCross, "# In Heading") {
+		t.Fatalf("cross-format ParseIn -> EmitMD leaked .in raw bytes:\n%q", gotCross)
+	}
+}
+
+func TestMDCodecScanMeta(t *testing.T) {
+	t.Parallel()
+
+	// 1. YAML with BOM, CRLF, quoted values, inline [a, b] tags, extra, raw line, and "..." closer.
+	yamlDoc := "\xEF\xBB\xBF---\r\n" +
+		"id: \"01J9X4\"\r\n" +
+		"title: 'Ocean Tides'\r\n" +
+		"created: 2027-01-01\r\n" +
+		"updated: 2027-01-02\r\n" +
+		"tags: [ocean, \"deep tides\", 'bay']\r\n" +
+		"author: Caelyreth\r\n" +
+		"# raw comment line\r\n" +
+		"...\r\n\r\n# Body\r\n"
+	hdr, ok := defaultMDCodec.ScanMeta([]byte(yamlDoc))
+	if !ok || hdr == nil {
+		t.Fatal("ScanMeta missed BOM+CRLF YAML frontmatter")
+	}
+	if hdr.ID != "01J9X4" || hdr.Title != "Ocean Tides" || hdr.Created != "2027-01-01" || hdr.Updated != "2027-01-02" {
+		t.Fatalf("unexpected YAML MetaHeader: %+v", hdr)
+	}
+	wantTags := []string{"ocean", "deep tides", "bay"}
+	if len(hdr.Tags) != len(wantTags) {
+		t.Fatalf("YAML tags = %v, want %v", hdr.Tags, wantTags)
+	}
+	for i, wt := range wantTags {
+		if hdr.Tags[i] != wt {
+			t.Fatalf("YAML tag[%d] = %q, want %q", i, hdr.Tags[i], wt)
+		}
+	}
+	if len(hdr.Extra) != 1 || hdr.Extra[0] != (KV{Key: "author", Value: "Caelyreth"}) {
+		t.Fatalf("YAML Extra = %+v", hdr.Extra)
+	}
+	if len(hdr.RawLines) != 1 || hdr.RawLines[0] != "# raw comment line" {
+		t.Fatalf("YAML RawLines = %+v", hdr.RawLines)
+	}
+	if !strings.HasSuffix(yamlDoc[:hdr.EndByte], "...") {
+		t.Fatalf("EndByte = %d, prefix ends with %q", hdr.EndByte, yamlDoc[:hdr.EndByte])
+	}
+
+	// 2. YAML multi-line `- tag` list under `tags:` (indented and unindented) + comma-separated tags.
+	yamlListDoc := "---\n" +
+		"title: List Tags\n" +
+		"tags:\n" +
+		"  - alpha\n" +
+		"  - \"beta gamma\"\n" +
+		"- 'delta'\n" +
+		"updated: 2027-01-03\n" +
+		"---\n\nBody\n"
+	hdrList, ok := defaultMDCodec.ScanMeta([]byte(yamlListDoc))
+	if !ok || hdrList == nil {
+		t.Fatal("ScanMeta missed YAML block-list tags frontmatter")
+	}
+	wantListTags := []string{"alpha", "beta gamma", "delta"}
+	if hdrList.Title != "List Tags" || hdrList.Updated != "2027-01-03" || len(hdrList.Tags) != len(wantListTags) {
+		t.Fatalf("unexpected YAML list MetaHeader: %+v", hdrList)
+	}
+	for i, wt := range wantListTags {
+		if hdrList.Tags[i] != wt {
+			t.Fatalf("YAML list tag[%d] = %q, want %q", i, hdrList.Tags[i], wt)
+		}
+	}
+
+	csvTagsDoc := "---\ntags: one, two, three\n---\n"
+	if hdrCSV, ok := defaultMDCodec.ScanMeta([]byte(csvTagsDoc)); !ok || len(hdrCSV.Tags) != 3 || hdrCSV.Tags[1] != "two" {
+		t.Fatalf("comma-separated tags = %+v, %v", hdrCSV, ok)
+	}
+
+	// 3. TOML frontmatter (`+++ ... +++`).
+	tomlDoc := "+++\n" +
+		"id = \"toml-1\"\n" +
+		"title = \"TOML Note\"\n" +
+		"created = \"2027-01-01\"\n" +
+		"updated = \"2027-01-02\"\n" +
+		"tags = [\"go\", \"markdown\"]\n" +
+		"slug = \"toml-note\"\n" +
+		"+++\n\nHello\n"
+	hdrToml, ok := defaultMDCodec.ScanMeta([]byte(tomlDoc))
+	if !ok || hdrToml == nil {
+		t.Fatal("ScanMeta missed TOML frontmatter")
+	}
+	if hdrToml.ID != "toml-1" || hdrToml.Title != "TOML Note" || hdrToml.Created != "2027-01-01" || hdrToml.Updated != "2027-01-02" {
+		t.Fatalf("unexpected TOML MetaHeader: %+v", hdrToml)
+	}
+	if len(hdrToml.Tags) != 2 || hdrToml.Tags[0] != "go" || hdrToml.Tags[1] != "markdown" {
+		t.Fatalf("TOML tags = %v", hdrToml.Tags)
+	}
+	if len(hdrToml.Extra) != 1 || hdrToml.Extra[0] != (KV{Key: "slug", Value: "toml-note"}) {
+		t.Fatalf("TOML Extra = %+v", hdrToml.Extra)
+	}
+
+	// 4. Negative cases: unclosed, blank line after open, non-byte-0 ---, empty, disabled cap.
+	negCases := []struct {
+		name string
+		src  string
+	}{
+		{"empty", ""},
+		{"unclosed-yaml", "---\ntitle: Unclosed\nno closing fence\n"},
+		{"unclosed-toml", "+++\ntitle = \"Unclosed\"\n"},
+		{"blank-after-open", "---\n\n---\n"},
+		{"non-byte-0-leading-nl", "\n---\ntitle: Late\n---\n"},
+		{"non-byte-0-mid-doc", "# Title\n\n---\ntitle: Mid\n---\n"},
+		{"indented-open", " ---\ntitle: Indented\n---\n"},
+		{"plain-doc", "# Just Markdown\n\nHello world.\n"},
+	}
+	for _, tc := range negCases {
+		if h, ok := defaultMDCodec.ScanMeta([]byte(tc.src)); ok || h != nil {
+			t.Errorf("%s: expected (nil, false), got (%+v, %v)", tc.name, h, ok)
+		}
+	}
+	noFMCodec := NewMDCodecWithSchema(defaultMDCodec.Schema(), vocab.CapsMarkdown&^vocab.CapFrontmatter)
+	if h, ok := noFMCodec.ScanMeta([]byte(yamlDoc)); ok || h != nil {
+		t.Fatalf("ScanMeta with CapFrontmatter disabled returned (%+v, %v)", h, ok)
+	}
+
+	// 5. O(|frontmatter|) latency check on 1 MiB document!
+	bigDoc := make1MiBMDDoc()
+	_, _ = defaultMDCodec.ScanMeta(bigDoc)
+	start := time.Now()
+	const iters = 200
+	for range iters {
+		h, ok := defaultMDCodec.ScanMeta(bigDoc)
+		if !ok || h.Title != "Benchmark Document" {
+			t.Fatal("ScanMeta on 1 MiB doc failed")
+		}
+	}
+	if perCall := time.Since(start) / iters; perCall > 50*time.Microsecond {
+		t.Fatalf("ScanMeta on 1 MiB doc took %v/op (not O(|frontmatter|)!)", perCall)
+	}
+
+	// Fast-reject on 1 MiB doc with no frontmatter.
+	noFMBig := []byte(strings.Repeat("Regular paragraph text without any frontmatter.\n\n", 20000))
+	start = time.Now()
+	for range iters {
+		if h, ok := defaultMDCodec.ScanMeta(noFMBig); ok || h != nil {
+			t.Fatal("unexpected frontmatter match on plain 1 MiB doc")
+		}
+	}
+	if perCall := time.Since(start) / iters; perCall > 50*time.Microsecond {
+		t.Fatalf("ScanMeta fast-reject on 1 MiB doc took %v/op", perCall)
+	}
+}
+
+func TestMDRecursiveLinkInlineScratchNoAliasing(t *testing.T) {
+	t.Parallel()
+	const src = "Before &amp; [*em* **strong** ~~strike~~ `code` &lt;tag&gt;](https://example.com/1 \"Title 1\") and [](https://empty.example) and [plain](https://example.com/2) after &amp; end.\n\n" +
+		"**Outer bold with [_inner em_ and &quot;quoted&quot;](https://example.com/3) still bold** and *outer em*.\n\n" +
+		"Escape \\*before\\* [label with \\*esc\\* and &amp; entity](https://example.com/4) and \\[not link\\].\n\n" +
+		"Ref link [**bold ref** &amp; _em_][r1] tail.\n\n" +
+		"[r1]: https://example.com/r1 \"Ref Title\"\n"
+
+	snap := mustParseMD(t, src)
+	children := snap.Root().Slot(0).Children()
+	if len(children) != 5 {
+		t.Fatalf("got %d blocks, want 5", len(children))
+	}
+
+	// Paragraph 0: check decoded text & marks (including unconsumed empty link [](https://empty.example)).
+	p0In := children[0].Slot(0).Content()
+	wantP0 := "Before & em strong strike code <tag> and [](https://empty.example) and plain after & end."
+	if got := p0In.Text(); got != wantP0 {
+		t.Fatalf("p0 text:\ngot:  %q\nwant: %q", got, wantP0)
+	}
+	var seenEmLink, seenStrongLink, seenStrikeLink, seenCodeLink, seenPlainLink bool
+	p0In.Each(func(_ int, it doc.Item) bool {
+		if it.Marks == nil {
+			return true
+		}
+		if url, title, _, _, isLink := linkInfoOf(it.Marks); isLink {
+			if url == "https://example.com/1" && title == "Title 1" {
+				if it.Text == "em" && it.Marks.Has(profile.Emphasis) {
+					seenEmLink = true
+				}
+				if it.Text == "strong" && it.Marks.Has(profile.Strong) {
+					seenStrongLink = true
+				}
+				if it.Text == "strike" && it.Marks.Has(profile.Strike) {
+					seenStrikeLink = true
+				}
+				if it.Text == "code" && it.Marks.Has(profile.CodeMark) {
+					seenCodeLink = true
+				}
+			}
+			if url == "https://example.com/2" && it.Text == "plain" {
+				seenPlainLink = true
+			}
+		}
+		return true
+	})
+	if !seenEmLink || !seenStrongLink || !seenStrikeLink || !seenCodeLink || !seenPlainLink {
+		t.Fatalf("p0 missing expected link marks: em=%v strong=%v strike=%v code=%v plain=%v",
+			seenEmLink, seenStrongLink, seenStrikeLink, seenCodeLink, seenPlainLink)
+	}
+
+	// Paragraph 1: outer strong merges cleanly into inner link marks without corrupting outer text.
+	p1In := children[1].Slot(0).Content()
+	wantP1 := "Outer bold with inner em and \"quoted\" still bold and outer em."
+	if got := p1In.Text(); got != wantP1 {
+		t.Fatalf("p1 text:\ngot:  %q\nwant: %q", got, wantP1)
+	}
+	foundInnerEmStrongLink := false
+	p1In.Each(func(_ int, it doc.Item) bool {
+		if it.Text == "inner em" && it.Marks != nil &&
+			it.Marks.Has(profile.Emphasis) && it.Marks.Has(profile.Strong) && it.Marks.Has(profile.Link) {
+			foundInnerEmStrongLink = true
+		}
+		return true
+	})
+	if !foundInnerEmStrongLink {
+		t.Fatal("p1 did not preserve merged Strong+Emphasis+Link on inner link label")
+	}
+
+	// Paragraph 2: escapes & entities inside and around link.
+	p2In := children[2].Slot(0).Content()
+	wantP2 := "Escape *before* label with *esc* and & entity and [not link]."
+	if got := p2In.Text(); got != wantP2 {
+		t.Fatalf("p2 text:\ngot:  %q\nwant: %q", got, wantP2)
+	}
+
+	// Paragraph 3: reference link with formatted label.
+	p3In := children[3].Slot(0).Content()
+	wantP3 := "Ref link bold ref & em tail."
+	if got := p3In.Text(); got != wantP3 {
+		t.Fatalf("p3 text:\ngot:  %q\nwant: %q", got, wantP3)
+	}
+	foundRefLink := false
+	p3In.Each(func(_ int, it doc.Item) bool {
+		if url, title, style, refLbl, ok := linkInfoOf(it.Marks); ok &&
+			url == "https://example.com/r1" && title == "Ref Title" && style == profile.LinkRefFull && refLbl == "r1" {
+			foundRefLink = true
+		}
+		return true
+	})
+	if !foundRefLink {
+		t.Fatal("p3 reference link metadata lost or aliased")
+	}
+
+	// Dirty emit and re-parse must preserve all text identically.
+	dirtyMD := mustEmitMD(t, stripProv(snap))
+	reparsed := mustParseMD(t, dirtyMD)
+	for i := range 4 {
+		got := reparsed.Root().Slot(0).Children()[i].Slot(0).Content().Text()
+		want := children[i].Slot(0).Content().Text()
+		if got != want {
+			t.Fatalf("dirty reparse block %d mismatch:\ngot:  %q\nwant: %q", i, got, want)
+		}
+	}
+}
+
+func TestMDDirtyEmitMultilinePlainLinkBOLEscaping(t *testing.T) {
+	t.Parallel()
+	schema := defaultMDCodec.Schema()
+	marks := doc.NewInterner()
+	empty := marks.Empty()
+
+	linkPlain := marks.Intern([]doc.Mark{{
+		Kind:  profile.Link,
+		Attrs: makeLinkAttrs("https://example.com", "", profile.LinkInline, ""),
+	}})
+	linkMultilineTitle := marks.Intern([]doc.Mark{{
+		Kind:  profile.Link,
+		Attrs: makeLinkAttrs("https://example.com/t", "line1\n# title", profile.LinkInline, ""),
+	}})
+
+	p1 := doc.NewNodeWithID(2, profile.Paragraph, doc.Attrs{}, "a", doc.InlineSlot(
+		doc.TextItem("hello ", empty),
+		doc.TextItem("line1\n# heading", linkPlain),
+	))
+	p2 := doc.NewNodeWithID(3, profile.Paragraph, doc.Attrs{}, "b", doc.InlineSlot(
+		doc.TextItem("hello ", empty),
+		doc.TextItem("titled", linkMultilineTitle),
+	))
+	h1 := doc.NewNodeWithID(4, profile.Heading, doc.Attrs{}, "c", doc.InlineSlot(
+		doc.TextItem("head ", empty),
+		doc.TextItem("titled", linkMultilineTitle),
+	))
+	root := doc.NewNodeWithID(1, profile.Page, doc.Attrs{}, "", doc.BlockSlot(p1, p2, h1))
+	snap, err := doc.NewSnapshot(schema, marks, root, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := mustEmitMD(t, snap)
+	if !strings.Contains(got, "hello [line1\n\\# heading](https://example.com)") {
+		t.Fatalf("multiline plain link did not escape BOL '# heading':\n%q", got)
+	}
+	if !strings.Contains(got, "hello [titled](https://example.com/t \"line1\n\\# title\")") {
+		t.Fatalf("multiline link title did not escape BOL '# title':\n%q", got)
+	}
+	if !strings.Contains(got, "# head [titled](https://example.com/t \"line1 # title\")") {
+		t.Fatalf("multiline link title inside ATX heading was not flattened to single line:\n%q", got)
 	}
 }

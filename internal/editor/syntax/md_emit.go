@@ -35,8 +35,12 @@ func (c *MDCodec) emit(w io.Writer, snap *doc.Snapshot) error {
 	if snap == nil || snap.Root() == nil {
 		return nil
 	}
+	if sf, ok := snap.UntouchedSource(); ok && sf.Format == uint8(FormatMarkdown) {
+		_, err := w.Write(sf.Bytes)
+		return err
+	}
 	e := &mdEmitter{snap: snap, eol: "\n"}
-	if sf := snap.SourceFile(); sf != nil {
+	if sf := snap.SourceFile(); sf != nil && sf.Format == uint8(FormatMarkdown) {
 		if sf.HasCRLF {
 			e.eol = "\r\n"
 		}
@@ -185,10 +189,38 @@ type mdEmitter struct {
 	picture func(media string) string
 	loss    *LossReport
 	export  bool
+
+	itemBuf []doc.Item
+	emitBuf []mdEmitItem
+}
+
+func (e *mdEmitter) readInlineItems(in *doc.Inline) []doc.Item {
+	if in == nil || in.Len() == 0 {
+		return nil
+	}
+	out := e.itemBuf[:0]
+	in.Each(func(_ int, it doc.Item) bool {
+		out = append(out, it)
+		return true
+	})
+	e.itemBuf = out
+	return out
+}
+
+func (e *mdEmitter) emitInlineTo(b *strings.Builder, in *doc.Inline, inTable bool) {
+	items := e.readInlineItems(in)
+	if len(items) == 0 {
+		return
+	}
+	list := e.buildMDEmitItems(items, true)
+	e.emitMDEmitListTo(b, list, inTable)
 }
 
 func (e *mdEmitter) provOf(id doc.ID) (doc.Provenance, bool) {
 	if e.export || e.snap == nil {
+		return doc.Provenance{}, false
+	}
+	if sf := e.snap.SourceFile(); sf != nil && sf.Format != uint8(FormatMarkdown) {
 		return doc.Provenance{}, false
 	}
 	return e.snap.Provenance(id)
@@ -225,7 +257,7 @@ func (e *mdEmitter) emitDocument(root *doc.Node, stripExportOnly bool) {
 		if i == 0 {
 			if hasProv && prov.LeadTrivia.Valid() && prov.LeadTrivia.Start == 0 {
 				e.buf.Write(prov.LeadTrivia.Bytes())
-			} else if !e.export && e.snap != nil && e.snap.SourceFile() != nil && e.snap.SourceFile().HasBOM {
+			} else if !e.export && e.snap != nil && e.snap.SourceFile() != nil && e.snap.SourceFile().Format == uint8(FormatMarkdown) && e.snap.SourceFile().HasBOM {
 				e.buf.WriteString("\xEF\xBB\xBF")
 			}
 		} else if hasProv && prov.LeadTrivia.Valid() && prov.LeadTrivia.Len() > 0 {
@@ -258,7 +290,14 @@ func (e *mdEmitter) emitFenced(delim byte, minLen int, info, body, curPrefix str
 	e.buf.WriteString(info)
 	e.buf.WriteString(e.eol)
 	if body != "" {
-		for _, ln := range splitLF(body) {
+		for rem := body; ; {
+			nl := strings.IndexByte(rem, '\n')
+			var ln string
+			if nl < 0 {
+				ln = rem
+			} else {
+				ln = rem[:nl]
+			}
 			if ln == "" {
 				writeMDBlankPrefix(&e.buf, curPrefix)
 			} else {
@@ -266,6 +305,10 @@ func (e *mdEmitter) emitFenced(delim byte, minLen int, info, body, curPrefix str
 				e.buf.WriteString(ln)
 			}
 			e.buf.WriteString(e.eol)
+			if nl < 0 {
+				break
+			}
+			rem = rem[nl+1:]
 		}
 	}
 	e.buf.WriteString(curPrefix)
@@ -299,11 +342,19 @@ func (e *mdEmitter) emitBlock(n *doc.Node, curPrefix string) {
 
 	switch n.Kind() {
 	case profile.Paragraph:
-		writeMDPrefixedLines(&e.buf, e.emitInlineItems(docItemsOf(n.Slot(0).Content()), false), curPrefix, e.eol, true)
+		in := n.Slot(0).Content()
+		items := e.readInlineItems(in)
+		list := e.buildMDEmitItems(items, true)
+		if curPrefix == "" && e.eol == "\n" && mdEmitListSafeDirectParagraph(list) {
+			e.emitMDEmitListTo(&e.buf, list, false)
+			return
+		}
+		writeMDPrefixedLines(&e.buf, e.emitMDEmitList(list, false), curPrefix, e.eol, true)
 	case profile.Heading:
 		level := min(max(attrInt(n, profile.FieldLevel, 1), 1), 6)
-		text := e.emitInlineItems(docItemsOf(n.Slot(0).Content()), false)
+		in := n.Slot(0).Content()
 		if hasProv && prov.Style.Variant == variantHeadingSetext && level <= 2 {
+			text := e.emitInlineItems(e.readInlineItems(in), false)
 			delim := byte('=')
 			if level == 2 {
 				delim = '-'
@@ -316,9 +367,16 @@ func (e *mdEmitter) emitBlock(n *doc.Node, curPrefix string) {
 		}
 		e.buf.WriteString(curPrefix)
 		writeRepeat(&e.buf, '#', level)
-		if text != "" {
-			e.buf.WriteByte(' ')
-			e.buf.WriteString(strings.ReplaceAll(text, "\n", " "))
+		items := e.readInlineItems(in)
+		if len(items) > 0 {
+			list := e.buildMDEmitItems(items, true)
+			if mdEmitListSingleLineNonEmpty(list) {
+				e.buf.WriteByte(' ')
+				e.emitMDEmitListTo(&e.buf, list, false)
+			} else if text := e.emitMDEmitList(list, false); text != "" {
+				e.buf.WriteByte(' ')
+				e.buf.WriteString(strings.ReplaceAll(text, "\n", " "))
+			}
 		}
 	case profile.Divider:
 		delim := prov.Style.Delim
@@ -330,9 +388,16 @@ func (e *mdEmitter) emitBlock(n *doc.Node, curPrefix string) {
 	case profile.Code:
 		body, info := n.Slot(0).Content().Text(), attrText(n, profile.FieldInfo)
 		if hasProv && prov.Style.Variant == variantCodeIndented && info == "" {
-			for i, ln := range splitLF(body) {
+			for i, rem := 0, body; ; i++ {
 				if i > 0 {
 					e.buf.WriteString(e.eol)
+				}
+				nl := strings.IndexByte(rem, '\n')
+				var ln string
+				if nl < 0 {
+					ln = rem
+				} else {
+					ln = rem[:nl]
 				}
 				if ln == "" {
 					writeMDBlankPrefix(&e.buf, curPrefix)
@@ -341,6 +406,10 @@ func (e *mdEmitter) emitBlock(n *doc.Node, curPrefix string) {
 					e.buf.WriteString("    ")
 					e.buf.WriteString(ln)
 				}
+				if nl < 0 {
+					break
+				}
+				rem = rem[nl+1:]
 			}
 			return
 		}
@@ -357,7 +426,7 @@ func (e *mdEmitter) emitBlock(n *doc.Node, curPrefix string) {
 		}
 		e.emitFenced('$', max(int(prov.Style.FenceLen), 2), info, body, curPrefix)
 	case profile.Figure:
-		alt, media := e.emitInlineItems(docItemsOf(n.Slot(0).Content()), false), attrText(n, profile.FieldMedia)
+		media := attrText(n, profile.FieldMedia)
 		dest := media
 		if e.picture != nil {
 			dest = e.picture(media)
@@ -368,7 +437,7 @@ func (e *mdEmitter) emitBlock(n *doc.Node, curPrefix string) {
 		}
 		e.buf.WriteString(curPrefix)
 		e.buf.WriteString("![")
-		e.buf.WriteString(alt)
+		e.emitInlineTo(&e.buf, n.Slot(0).Content(), false)
 		e.buf.WriteString("](")
 		if prov.Style.Flags&mdFlagAngleDest != 0 || needsMDAngleDest(dest) {
 			e.buf.WriteByte('<')
@@ -465,15 +534,49 @@ func (e *mdEmitter) writeListFirstLines(lines []string, childPrefix string) {
 	}
 }
 
+func (e *mdEmitter) writeListFirstText(text, childPrefix string) {
+	for li, rem := 0, text; ; li++ {
+		nl := strings.IndexByte(rem, '\n')
+		var ln string
+		if nl < 0 {
+			ln = rem
+		} else {
+			ln = rem[:nl]
+		}
+		if li == 0 {
+			e.buf.WriteString(ln)
+		} else {
+			e.buf.WriteString(e.eol)
+			if ln == "" {
+				writeMDBlankPrefix(&e.buf, childPrefix)
+			} else {
+				e.buf.WriteString(childPrefix)
+				e.buf.WriteString(ln)
+			}
+		}
+		if nl < 0 {
+			break
+		}
+		rem = rem[nl+1:]
+	}
+}
+
 func (e *mdEmitter) emitDirtyListItem(item *doc.Node, style profile.ListStyle, num int, delim byte, curPrefix string) {
 	prov, _ := e.provOf(item.ID())
-	marker := string([]byte{delim, ' '})
-	if style != profile.Bullet {
-		marker = strconv.Itoa(num) + marker
-	}
-	childPrefix := curPrefix + spacesOf(len(marker))
+	var markerLen int
 	e.buf.WriteString(curPrefix)
-	e.buf.WriteString(marker)
+	if style == profile.Bullet {
+		e.buf.WriteByte(delim)
+		e.buf.WriteByte(' ')
+		markerLen = 2
+	} else {
+		var numBuf [24]byte
+		ns := strconv.AppendInt(numBuf[:0], int64(num), 10)
+		e.buf.Write(ns)
+		e.buf.WriteByte(delim)
+		e.buf.WriteByte(' ')
+		markerLen = len(ns) + 2
+	}
 	switch profile.Task(attrInt(item, profile.FieldTask, int(profile.NoTask))) {
 	case profile.TaskOpen:
 		e.buf.WriteString("[ ] ")
@@ -485,40 +588,68 @@ func (e *mdEmitter) emitDirtyListItem(item *doc.Node, style profile.ListStyle, n
 		}
 	}
 
-	headItems, bodyChildren := docItemsOf(item.Slot(0).Content()), item.Slot(1).Children()
+	headIn, bodyChildren := item.Slot(0).Content(), item.Slot(1).Children()
 	startBody := 0
-	if len(headItems) > 0 {
-		e.writeListFirstLines(splitLF(e.emitInlineItems(headItems, false)), childPrefix)
+	if headIn != nil && headIn.Len() > 0 {
+		items := e.readInlineItems(headIn)
+		list := e.buildMDEmitItems(items, true)
+		if mdEmitListSingleLine(list) {
+			e.emitMDEmitListTo(&e.buf, list, false)
+		} else {
+			childPrefix := spacesOf(markerLen)
+			if curPrefix != "" {
+				childPrefix = curPrefix + childPrefix
+			}
+			e.writeListFirstText(e.emitMDEmitList(list, false), childPrefix)
+		}
 	} else if len(bodyChildren) > 0 {
+		childPrefix := spacesOf(markerLen)
+		if curPrefix != "" {
+			childPrefix = curPrefix + childPrefix
+		}
 		sub := &mdEmitter{snap: e.snap, eol: e.eol, picture: e.picture, loss: e.loss, export: e.export}
 		sub.emitBlock(bodyChildren[0], "")
 		e.writeListFirstLines(splitLinesAny(sub.buf.String()), childPrefix)
 		startBody = 1
 	}
-	for _, child := range bodyChildren[startBody:] {
-		e.buf.WriteString(e.eol)
-		if child.Kind() != profile.List {
-			writeMDBlankPrefix(&e.buf, curPrefix)
-			e.buf.WriteString(e.eol)
+	if startBody < len(bodyChildren) {
+		childPrefix := spacesOf(markerLen)
+		if curPrefix != "" {
+			childPrefix = curPrefix + childPrefix
 		}
-		e.emitBlock(child, childPrefix)
+		for _, child := range bodyChildren[startBody:] {
+			e.buf.WriteString(e.eol)
+			if child.Kind() != profile.List {
+				writeMDBlankPrefix(&e.buf, curPrefix)
+				e.buf.WriteString(e.eol)
+			}
+			e.emitBlock(child, childPrefix)
+		}
 	}
 }
 
 func (e *mdEmitter) emitDirtyGFMTable(n *doc.Node, curPrefix string) {
-	cols := tableColSpecsOf(n)
+	v, ok := n.Attrs().Get(profile.FieldColumns)
+	if !ok || v.Kind() != doc.ValueList {
+		return
+	}
+	recs := v.Records()
 	if e.loss != nil {
 		if !attrBool(n, profile.FieldHeader, true) {
 			e.loss.add("table.header", "GFM tables require a header row")
 		}
-		for _, cs := range cols {
-			if cs.width > 0 || cs.fit {
+		for _, rec := range recs {
+			if w, ok := rec.Get(profile.FieldColumnWidth); ok && w.Int() > 0 {
+				e.loss.add("table.layout", "dropped table column width/fit attributes")
+				break
+			}
+			if f, ok := rec.Get(profile.FieldColumnFit); ok && f.Bool() {
 				e.loss.add("table.layout", "dropped table column width/fit attributes")
 				break
 			}
 		}
 	}
-	numCols := len(cols)
+	numCols := len(recs)
 	if numCols == 0 {
 		return
 	}
@@ -532,7 +663,7 @@ func (e *mdEmitter) emitDirtyGFMTable(n *doc.Node, curPrefix string) {
 		for c := range numCols {
 			e.buf.WriteByte(' ')
 			if c < len(cells) {
-				e.buf.WriteString(e.emitInlineItems(docItemsOf(cells[c].Slot(0).Content()), true))
+				e.emitInlineTo(&e.buf, cells[c].Slot(0).Content(), true)
 			}
 			e.buf.WriteString(" |")
 		}
@@ -541,7 +672,11 @@ func (e *mdEmitter) emitDirtyGFMTable(n *doc.Node, curPrefix string) {
 			e.buf.WriteString(curPrefix)
 			e.buf.WriteByte('|')
 			for c := range numCols {
-				switch cols[c].align {
+				var align profile.Align
+				if a, ok := recs[c].Get(profile.FieldColumnAlign); ok {
+					align = profile.Align(a.Int())
+				}
+				switch align {
 				case profile.AlignCenter:
 					e.buf.WriteString(" :---: |")
 				case profile.AlignEnd:
@@ -621,9 +756,16 @@ func writeMDBlankPrefix(b *strings.Builder, prefix string) {
 }
 
 func writeMDPrefixedLines(b *strings.Builder, text, prefix, eol string, escapeBOL bool) {
-	for i, ln := range splitLF(text) {
+	for i, rem := 0, text; ; i++ {
 		if i > 0 {
 			b.WriteString(eol)
+		}
+		nl := strings.IndexByte(rem, '\n')
+		var ln string
+		if nl < 0 {
+			ln = rem
+		} else {
+			ln = rem[:nl]
 		}
 		if escapeBOL && ln != "" {
 			ln = escapeMDBOLIfNeeded(ln)
@@ -634,6 +776,10 @@ func writeMDPrefixedLines(b *strings.Builder, text, prefix, eol string, escapeBO
 			b.WriteString(prefix)
 			b.WriteString(ln)
 		}
+		if nl < 0 {
+			break
+		}
+		rem = rem[nl+1:]
 	}
 }
 
@@ -687,6 +833,9 @@ func fieldDelimOf(ms *doc.MarkSet) byte {
 
 func (e *mdEmitter) buildMDEmitItems(items []doc.Item, allowLinks bool) []mdEmitItem {
 	var out []mdEmitItem
+	if allowLinks {
+		out = e.emitBuf[:0]
+	}
 	for i := 0; i < len(items); {
 		it := items[i]
 		if it.Node != nil {
@@ -718,7 +867,11 @@ func (e *mdEmitter) buildMDEmitItems(items []doc.Item, allowLinks bool) []mdEmit
 					}
 					break
 				}
-				out = append(out, mdEmitItem{kind: 2, linkURL: url, linkTitle: title, linkStyle: st, linkRef: refLbl, children: e.buildMDEmitItems(items[i:j], false)})
+				if j == i+1 && !it.Marks.Has(profile.CodeMark) && proseMaskOf(it.Marks) == 0 {
+					out = append(out, mdEmitItem{kind: 2, text: it.Text, linkURL: url, linkTitle: title, linkStyle: st, linkRef: refLbl})
+				} else {
+					out = append(out, mdEmitItem{kind: 2, linkURL: url, linkTitle: title, linkStyle: st, linkRef: refLbl, children: e.buildMDEmitItems(items[i:j], false)})
+				}
 				i = j
 				continue
 			}
@@ -744,7 +897,95 @@ func (e *mdEmitter) buildMDEmitItems(items []doc.Item, allowLinks bool) []mdEmit
 		}
 		i++
 	}
+	if allowLinks {
+		e.emitBuf = out
+	}
 	return out
+}
+
+func isMDBOLTriggerByte(c byte) bool {
+	switch c {
+	case '#', '>', '`', '~', '$', '-', '*', '_', '+', '<', '[':
+		return true
+	}
+	return c >= '0' && c <= '9'
+}
+
+func isSafeMDBOLPrefix(s string) bool {
+	i := 0
+	for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+		i++
+	}
+	if i >= len(s) {
+		return false
+	}
+	return !isMDBOLTriggerByte(s[i])
+}
+
+func mdEmitListSingleLine(list []mdEmitItem) bool {
+	for i := range list {
+		it := &list[i]
+		if it.kind == 5 {
+			return false
+		}
+		if it.kind == 2 && (strings.IndexByte(it.linkTitle, '\n') >= 0 ||
+			strings.IndexByte(it.linkURL, '\n') >= 0 ||
+			strings.IndexByte(it.linkRef, '\n') >= 0 ||
+			!mdEmitListSingleLine(it.children)) {
+			return false
+		}
+		if strings.IndexByte(it.text, '\n') >= 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func mdEmitListSingleLineNonEmpty(list []mdEmitItem) bool {
+	return len(list) > 0 && mdEmitListSingleLine(list)
+}
+
+func mdEmitListSafeDirectParagraph(list []mdEmitItem) bool {
+	if len(list) == 0 {
+		return true
+	}
+	if list[0].kind != 0 || list[0].mask != 0 || !isSafeMDBOLPrefix(list[0].text) {
+		return false
+	}
+	for i := range list {
+		it := &list[i]
+		if it.kind == 5 {
+			return false
+		}
+		if it.kind == 2 {
+			if strings.IndexByte(it.text, '\n') >= 0 ||
+				strings.IndexByte(it.linkTitle, '\n') >= 0 ||
+				strings.IndexByte(it.linkURL, '\n') >= 0 ||
+				strings.IndexByte(it.linkRef, '\n') >= 0 ||
+				!mdEmitListSingleLine(it.children) {
+				return false
+			}
+			continue
+		}
+		if it.kind != 0 || it.mask != 0 {
+			if strings.IndexByte(it.text, '\n') >= 0 {
+				return false
+			}
+			continue
+		}
+		rem := it.text
+		for {
+			nl := strings.IndexByte(rem, '\n')
+			if nl < 0 {
+				break
+			}
+			rem = rem[nl+1:]
+			if !isSafeMDBOLPrefix(rem) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func (e *mdEmitter) emitInlineItems(items []doc.Item, inTable bool) string {
@@ -756,16 +997,25 @@ func (e *mdEmitter) emitMDEmitList(list []mdEmitItem, inTable bool) string {
 		return ""
 	}
 	var b strings.Builder
+	e.emitMDEmitListTo(&b, list, inTable)
+	return b.String()
+}
+
+func (e *mdEmitter) emitMDEmitListTo(b *strings.Builder, list []mdEmitItem, inTable bool) {
+	if len(list) == 0 {
+		return
+	}
+	startLen := b.Len()
 	for i, it := range list {
 		switch it.kind {
 		case 1:
-			writeCodeSpan(&b, it.text, inTable)
+			writeCodeSpan(b, it.text, inTable)
 		case 3:
 			if it.dialect == profile.DialectTypst {
 				e.loss.add("math.typst", "exported inline Typst formula as $...$")
 			}
 			b.WriteByte('$')
-			if inTable {
+			if inTable && strings.IndexByte(it.text, '|') >= 0 {
 				b.WriteString(strings.ReplaceAll(it.text, "|", `\|`))
 			} else {
 				b.WriteString(it.text)
@@ -774,9 +1024,28 @@ func (e *mdEmitter) emitMDEmitList(list []mdEmitItem, inTable bool) string {
 		case 4:
 			b.WriteString(it.text)
 		case 5:
-			b.WriteString(e.emitMDEmitList(it.children, inTable))
+			e.emitMDEmitListTo(b, it.children, inTable)
 		case 2:
-			label := e.emitMDEmitList(it.children, inTable)
+			if it.linkStyle == profile.LinkInline {
+				b.WriteByte('[')
+				if len(it.children) == 0 {
+					emitMDPlainText(b, it.text, inTable)
+				} else {
+					e.emitMDEmitListTo(b, it.children, inTable)
+				}
+				b.WriteString("](")
+				writeMDLinkDest(b, it.linkURL, it.linkTitle)
+				b.WriteByte(')')
+				continue
+			}
+			var label string
+			if len(it.children) == 0 {
+				var lb strings.Builder
+				emitMDPlainText(&lb, it.text, inTable)
+				label = lb.String()
+			} else {
+				label = e.emitMDEmitList(it.children, inTable)
+			}
 			switch it.linkStyle {
 			case profile.LinkAutolink:
 				if label == it.linkURL {
@@ -803,36 +1072,44 @@ func (e *mdEmitter) emitMDEmitList(list []mdEmitItem, inTable bool) string {
 			b.WriteByte('[')
 			b.WriteString(label)
 			b.WriteString("](")
-			writeMDLinkDest(&b, it.linkURL, it.linkTitle)
+			writeMDLinkDest(b, it.linkURL, it.linkTitle)
 			b.WriteByte(')')
 		case 0:
-			emitText := func(txt string, nextR rune) {
-				if it.mask == 0 {
-					emitMDPlainText(&b, txt, inTable)
-				} else {
-					emitMDMarkedText(&b, txt, it.mask, it.fieldDelim, lastEmittedRune(b.String()), nextR, inTable)
-				}
-			}
-			if inTable && strings.ContainsRune(it.text, '\n') {
-				parts := strings.Split(it.text, "\n")
-				for pi, part := range parts {
+			if inTable && strings.IndexByte(it.text, '\n') >= 0 {
+				for pi, rem := 0, it.text; ; pi++ {
 					if pi > 0 {
 						b.WriteString("<br>")
 					}
-					if part != "" {
-						nextR := rune('<')
-						if pi == len(parts)-1 {
-							nextR = nextMDEmitRune(list, i+1)
-						}
-						emitText(part, nextR)
+					nl := strings.IndexByte(rem, '\n')
+					var part string
+					if nl < 0 {
+						part = rem
+					} else {
+						part = rem[:nl]
 					}
+					if part != "" {
+						if it.mask == 0 {
+							emitMDPlainText(b, part, inTable)
+						} else {
+							nextR := rune('<')
+							if nl < 0 {
+								nextR = nextMDEmitRune(list, i+1)
+							}
+							emitMDMarkedText(b, part, it.mask, it.fieldDelim, lastEmittedRune(b.String()[startLen:]), nextR, inTable)
+						}
+					}
+					if nl < 0 {
+						break
+					}
+					rem = rem[nl+1:]
 				}
+			} else if it.mask == 0 {
+				emitMDPlainText(b, it.text, inTable)
 			} else {
-				emitText(it.text, nextMDEmitRune(list, i+1))
+				emitMDMarkedText(b, it.text, it.mask, it.fieldDelim, lastEmittedRune(b.String()[startLen:]), nextMDEmitRune(list, i+1), inTable)
 			}
 		}
 	}
-	return b.String()
 }
 
 func emitMDMarkedText(b *strings.Builder, text string, mask uint8, fieldDelim byte, prevRune, nextRune rune, inTable bool) {
@@ -851,10 +1128,6 @@ func emitMDMarkedText(b *strings.Builder, text string, mask uint8, fieldDelim by
 	_, canCloseStrike := flankRunes(lastInner, nextRune, '~')
 	canFlankStar, canFlankStrike := canOpenStar && canCloseStar, canOpenStrike && canCloseStrike
 
-	var inner strings.Builder
-	emitMDPlainText(&inner, text, inTable)
-	escaped := inner.String()
-
 	if mask&inMaskStrike != 0 {
 		if canFlankStrike {
 			b.WriteString("~~")
@@ -863,7 +1136,7 @@ func emitMDMarkedText(b *strings.Builder, text string, mask uint8, fieldDelim by
 		}
 	}
 	if mask&(inMaskEm|inMaskStrong) == 0 {
-		b.WriteString(escaped)
+		emitMDPlainText(b, text, inTable)
 	} else if !canFlankStar {
 		if mask&inMaskStrong != 0 {
 			b.WriteString("<strong>")
@@ -871,7 +1144,7 @@ func emitMDMarkedText(b *strings.Builder, text string, mask uint8, fieldDelim by
 		if mask&inMaskEm != 0 {
 			b.WriteString("<em>")
 		}
-		b.WriteString(escaped)
+		emitMDPlainText(b, text, inTable)
 		if mask&inMaskEm != 0 {
 			b.WriteString("</em>")
 		}
@@ -887,7 +1160,7 @@ func emitMDMarkedText(b *strings.Builder, text string, mask uint8, fieldDelim by
 			n++
 		}
 		writeRepeat(b, delim, n)
-		b.WriteString(escaped)
+		emitMDPlainText(b, text, inTable)
 		writeRepeat(b, delim, n)
 	}
 	if mask&inMaskStrike != 0 {
@@ -999,12 +1272,14 @@ func emitMDPlainText(b *strings.Builder, s string, inTable bool) {
 }
 
 func escapeMDBOLIfNeeded(line string) string {
-	b := []byte(line)
-	_, st := countMDIndentCols(b)
-	if st >= len(b) {
+	st := 0
+	for st < len(line) && (line[st] == ' ' || line[st] == '\t') {
+		st++
+	}
+	if st >= len(line) || !isMDBOLTriggerByte(line[st]) {
 		return line
 	}
-	rest := b[st:]
+	rest := []byte(line[st:])
 	if rest[0] >= '0' && rest[0] <= '9' {
 		if _, _, _, mLen, ok := matchMDListMarker(rest); ok && mLen >= 2 {
 			dIdx := st + mLen - 2
