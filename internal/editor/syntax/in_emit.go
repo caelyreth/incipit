@@ -109,27 +109,6 @@ func isOrderedList(n *doc.Node) bool {
 	return false
 }
 
-func attrText(n *doc.Node, num uint16) string {
-	if v, ok := n.Attrs().Get(num); ok && v.Kind() == doc.ValueText {
-		return v.Text()
-	}
-	return ""
-}
-
-func attrInt(n *doc.Node, num uint16, def int) int {
-	if v, ok := n.Attrs().Get(num); ok && v.Kind() == doc.ValueInt {
-		return int(v.Int())
-	}
-	return def
-}
-
-func attrBool(n *doc.Node, num uint16, def bool) bool {
-	if v, ok := n.Attrs().Get(num); ok && v.Kind() == doc.ValueBool {
-		return v.Bool()
-	}
-	return def
-}
-
 func literalFenceWidth(body string) int {
 	n := 1
 	if body == "" {
@@ -880,41 +859,6 @@ func escapeBOLIfNeeded(line string, inStructured, checkBareAnchor bool) string {
 
 // --- Inline Canonical Emission (§6.2) -----------------------------------
 
-func docItemsOf(in *doc.Inline) []doc.Item {
-	if in == nil || in.Len() == 0 {
-		return nil
-	}
-	var out []doc.Item
-	in.Each(func(_ int, it doc.Item) bool {
-		out = append(out, it)
-		return true
-	})
-	return out
-}
-
-func splitDocItemsByNewline(items []doc.Item) [][]doc.Item {
-	if len(items) == 0 {
-		return nil
-	}
-	lines := [][]doc.Item{{}}
-	for _, it := range items {
-		if it.Node != nil || !strings.ContainsRune(it.Text, '\n') {
-			lines[len(lines)-1] = append(lines[len(lines)-1], it)
-			continue
-		}
-		parts := strings.Split(it.Text, "\n")
-		for i, part := range parts {
-			if part != "" {
-				lines[len(lines)-1] = append(lines[len(lines)-1], doc.TextItem(part, it.Marks))
-			}
-			if i+1 < len(parts) {
-				lines = append(lines, nil)
-			}
-		}
-	}
-	return lines
-}
-
 // emitSegment is a normalized inline segment ready for canonical .in emission.
 type emitSegKind uint8
 
@@ -1189,7 +1133,7 @@ func emitSegLine(segs []emitSeg, inTable, inLink, escapeTrailingAnchor bool) str
 		switch s.kind {
 		case segCode:
 			transition(0)
-			writeCodeSpan(&b, s.text)
+			writeCodeSpan(&b, s.text, false)
 			afterArglessExt = false
 			afterDollarFormula = false
 
@@ -1371,31 +1315,6 @@ func canEmitDollarFormula(src string, nextByte byte) bool {
 		}
 	}
 	return true
-}
-
-func writeCodeSpan(b *strings.Builder, s string) {
-	maxRun, cur := 0, 0
-	for i := 0; i < len(s); i++ {
-		if s[i] == '`' {
-			cur++
-			if cur > maxRun {
-				maxRun = cur
-			}
-		} else {
-			cur = 0
-		}
-	}
-	fence := strings.Repeat("`", maxRun+1)
-	pad := len(s) > 0 && (s[0] == '`' || s[len(s)-1] == '`' || (len(s) >= 2 && s[0] == ' ' && s[len(s)-1] == ' ' && hasNonSpace(s)))
-	b.WriteString(fence)
-	if pad {
-		b.WriteByte(' ')
-	}
-	b.WriteString(s)
-	if pad {
-		b.WriteByte(' ')
-	}
-	b.WriteString(fence)
 }
 
 func writeEscapedBrackets(b *strings.Builder, s string) {

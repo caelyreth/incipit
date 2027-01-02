@@ -1003,7 +1003,7 @@ func (e *mdEmitter) emitMDEmitList(list []mdEmitItem, inTable bool) string {
 	for i, it := range list {
 		switch it.kind {
 		case 1: // CodeMark
-			emitMDCodeSpan(&b, it.text, inTable)
+			writeCodeSpan(&b, it.text, inTable)
 		case 3: // Formula
 			if it.dialect == profile.DialectTypst {
 				e.loss.add("math.typst", "exported inline Typst formula as $...$")
@@ -1106,27 +1106,6 @@ func (e *mdEmitter) emitMDEmitList(list []mdEmitItem, inTable bool) string {
 		}
 	}
 	return b.String()
-}
-
-func emitMDCodeSpan(b *strings.Builder, code string, inTable bool) {
-	if inTable {
-		code = strings.ReplaceAll(code, "|", `\|`)
-	}
-	n := maxCharRun(code, '`') + 1
-	for range n {
-		b.WriteByte('`')
-	}
-	needPad := len(code) > 0 && (code[0] == '`' || code[len(code)-1] == '`' || (len(code) >= 2 && code[0] == ' ' && code[len(code)-1] == ' ' && hasNonSpace(code)))
-	if needPad {
-		b.WriteByte(' ')
-	}
-	b.WriteString(code)
-	if needPad {
-		b.WriteByte(' ')
-	}
-	for range n {
-		b.WriteByte('`')
-	}
 }
 
 func emitMDMarkedText(b *strings.Builder, text string, mask uint8, fieldDelim byte, prevRune, nextRune rune, inTable bool) {
@@ -1425,31 +1404,4 @@ func needsMDAngleDest(url string) bool {
 		}
 	}
 	return false
-}
-
-func maxCharRun(s string, ch byte) int {
-	best, cur := 0, 0
-	for i := 0; i < len(s); i++ {
-		if s[i] == ch {
-			cur++
-			if cur > best {
-				best = cur
-			}
-		} else {
-			cur = 0
-		}
-	}
-	return best
-}
-
-func splitLF(s string) []string {
-	if s == "" {
-		return []string{""}
-	}
-	return strings.Split(s, "\n")
-}
-
-func splitLinesAny(s string) []string {
-	s = strings.ReplaceAll(s, "\r\n", "\n")
-	return strings.Split(s, "\n")
 }

@@ -145,16 +145,7 @@ func ParseMDWith(src []byte, schema *doc.Schema) (*doc.Snapshot, error) {
 func EmitMD(w io.Writer, snap *doc.Snapshot) error { return defaultMDCodec.Emit(w, snap) }
 
 // EmitMDBytes returns snap serialized as CommonMark/GFM bytes.
-func EmitMDBytes(snap *doc.Snapshot) ([]byte, error) {
-	var buf bytes.Buffer
-	if err := defaultMDCodec.Emit(&buf, snap); err != nil {
-		return nil, err
-	}
-	if buf.Len() == 0 {
-		return nil, nil
-	}
-	return buf.Bytes(), nil
-}
+func EmitMDBytes(snap *doc.Snapshot) ([]byte, error) { return emitBytes(defaultMDCodec.Emit, snap) }
 
 // --- Phase 1 & 2 Native CommonMark/GFM Parser ---------------------------
 
@@ -2825,38 +2816,10 @@ func stripMDIndentCols(b []byte, maxCols int) int {
 	return i
 }
 
-func isMDBlankBytes(b []byte) bool {
-	for i := 0; i < len(b); i++ {
-		if b[i] != ' ' && b[i] != '\t' {
-			return false
-		}
-	}
-	return true
-}
-
-func trimMDSpacesOffsets(b []byte) (int, int) {
-	lo, hi := 0, len(b)
-	for lo < hi && (b[lo] == ' ' || b[lo] == '\t') {
-		lo++
-	}
-	for hi > lo && (b[hi-1] == ' ' || b[hi-1] == '\t') {
-		hi--
-	}
-	return lo, hi
-}
-
-func trimMDSpaces(b []byte) []byte {
-	lo, hi := trimMDSpacesOffsets(b)
-	return b[lo:hi]
-}
-
-func trimRightMDSpaces(b []byte) []byte {
-	hi := len(b)
-	for hi > 0 && (b[hi-1] == ' ' || b[hi-1] == '\t') {
-		hi--
-	}
-	return b[:hi]
-}
+func isMDBlankBytes(b []byte) bool           { return isBlankSeq(b) }
+func trimMDSpacesOffsets(b []byte) (int, int) { return trimSpaceBounds(b) }
+func trimMDSpaces(b []byte) []byte            { return trimSpaces(b) }
+func trimRightMDSpaces(b []byte) []byte       { return trimRightSpaces(b) }
 
 func matchATXHeading(rest []byte) (level, contentOff, contentLen int, hasClosing, ok bool) {
 	for level < len(rest) && level < 7 && rest[level] == '#' {
@@ -3108,55 +3071,6 @@ func containsFoldBytes(haystack []byte, lowerNeedle string) bool {
 	return false
 }
 
-func countRunBytes(b []byte, i int, ch byte) int {
-	j := i
-	for j < len(b) && b[j] == ch {
-		j++
-	}
-	return j - i
-}
-
-func findClosingBackticksBytes(b []byte, from, run int) int {
-	for i := from; i < len(b); {
-		idx := bytes.IndexByte(b[i:], '`')
-		if idx < 0 {
-			return -1
-		}
-		i += idx
-		r := countRunBytes(b, i, '`')
-		if r == run {
-			return i
-		}
-		i += r
-	}
-	return -1
-}
-
-func findClosingDollarBytes(b []byte, openIdx int) (end int, scannedEOL, ok bool) {
-	n := len(b)
-	if openIdx+1 >= n || b[openIdx+1] == '$' || mdCharTable[b[openIdx+1]]&mdChSpace != 0 {
-		return -1, false, false
-	}
-	for i := openIdx + 1; i < n; i++ {
-		if b[i] == '\\' {
-			i++
-			continue
-		}
-		if b[i] == '$' {
-			if i+1 < n && b[i+1] == '$' {
-				for i+1 < n && b[i+1] == '$' {
-					i++
-				}
-				continue
-			}
-			if i == openIdx+1 || mdCharTable[b[i-1]]&mdChSpace != 0 {
-				continue
-			}
-			if i+1 < n && b[i+1] >= '0' && b[i+1] <= '9' {
-				continue
-			}
-			return i, false, true
-		}
-	}
-	return -1, true, false
-}
+func countRunBytes(b []byte, i int, ch byte) int       { return countRun(b, i, ch) }
+func findClosingBackticksBytes(b []byte, from, run int) int { return findClosingBackticks(b, from, run) }
+func findClosingDollarBytes(b []byte, openIdx int) (int, bool, bool) { return findClosingDollar(b, openIdx) }

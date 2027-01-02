@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"io"
 	"slices"
+	"strings"
 
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/profile"
@@ -22,7 +23,6 @@ const (
 	FormatMarkdown
 )
 
-// String returns the canonical short format name ("in" or "markdown").
 func (f FormatID) String() string {
 	switch f {
 	case FormatIn:
@@ -69,8 +69,7 @@ type MetaHeader struct {
 	EndByte  int
 }
 
-// BlockSpan records the byte bounds and kind of one top-level block from
-// ParseBlocksOnly without parsing inline runs.
+// BlockSpan records the byte bounds and kind of one top-level block from ParseBlocksOnly.
 type BlockSpan struct {
 	Kind      doc.Kind
 	Tag       string
@@ -84,16 +83,14 @@ type BlockIndex struct {
 	Blocks []BlockSpan
 }
 
-// SlashBlockRule registers a custom extensible "/<kind>" block in IncCodec
-// without editing doc, vocab, policy, present, or engine.
+// SlashBlockRule registers a custom extensible "/<kind>" block in IncCodec.
 type SlashBlockRule struct {
 	Kind  string
 	Parse func(args string, headers []KV, body string, schema *doc.Schema, marks *doc.Interner, allocID func() doc.ID) (*doc.Node, error)
 	Emit  func(n *doc.Node) (args string, headers []KV, body string, ok bool)
 }
 
-// InlineExtRule registers a custom extensible "/<kind>[text](args)" inline
-// object in IncCodec.
+// InlineExtRule registers a custom extensible "/<kind>[text](args)" inline object in IncCodec.
 type InlineExtRule struct {
 	Kind  string
 	Rich  bool
@@ -112,23 +109,15 @@ type Feature struct {
 
 // StyleToken variants stored in doc.Provenance.Style.Variant.
 const (
-	variantDefault uint8 = 0
-
-	// Heading variants.
+	variantDefault       uint8 = 0
 	variantHeadingATX    uint8 = 1
 	variantHeadingSetext uint8 = 2
-
-	// Code variants.
-	variantCodeFenced   uint8 = 1
-	variantCodeIndented uint8 = 2
-
-	// Quote variants.
-	variantQuoteCompact uint8 = 1
-	variantQuoteSlash   uint8 = 2
-
-	// List variants.
-	variantListTight uint8 = 1
-	variantListLoose uint8 = 2
+	variantCodeFenced    uint8 = 1
+	variantCodeIndented  uint8 = 2
+	variantQuoteCompact  uint8 = 1
+	variantQuoteSlash    uint8 = 2
+	variantListTight     uint8 = 1
+	variantListLoose     uint8 = 2
 )
 
 // IncCodec is the locked .in v1 FileCodec.
@@ -141,7 +130,6 @@ type IncCodec struct {
 }
 
 // NewIncCodec constructs a locked .in v1 codec with optional custom Features.
-// Passing zero features uses profile.SchemaFor(vocab.CapsIn).
 func NewIncCodec(features ...Feature) *IncCodec {
 	caps := vocab.CapsIn
 	var bundles []profile.KindBundle
@@ -176,8 +164,7 @@ func NewIncCodec(features ...Feature) *IncCodec {
 	}
 }
 
-// NewIncCodecWithSchema constructs an IncCodec backed by a caller-supplied schema
-// (for example, profile.Schema() with CapsAll during incremental migration).
+// NewIncCodecWithSchema constructs an IncCodec backed by a caller-supplied schema.
 func NewIncCodecWithSchema(schema *doc.Schema, caps vocab.CapabilitySet, features ...Feature) *IncCodec {
 	c := NewIncCodec(features...)
 	if schema != nil {
@@ -191,27 +178,11 @@ func NewIncCodecWithSchema(schema *doc.Schema, caps vocab.CapabilitySet, feature
 
 var defaultIncCodec = NewIncCodec()
 
-// Format returns FormatIn.
-func (*IncCodec) Format() FormatID { return FormatIn }
-
-// Capabilities returns the capability set for this codec.
-func (c *IncCodec) Capabilities() vocab.CapabilitySet { return c.caps }
-
-// Schema returns the doc.Schema used by this codec.
-func (c *IncCodec) Schema() *doc.Schema { return c.schema }
-
-// Parse parses .in v1 bytes into a validated *doc.Snapshot with detached provenance.
-func (c *IncCodec) Parse(src []byte) (*doc.Snapshot, error) {
-	return c.parse(src)
-}
-
-// Emit writes a *doc.Snapshot as .in v1 bytes, preserving untouched Provenance.Raw
-// verbatim and emitting canonical .in v1 for dirty/synthesized nodes.
-func (c *IncCodec) Emit(w io.Writer, snap *doc.Snapshot) error {
-	return c.emit(w, snap)
-}
-
-// AsNotation projects a read-only vocab.NotationSpec from this codec's rules.
+func (*IncCodec) Format() FormatID                     { return FormatIn }
+func (c *IncCodec) Capabilities() vocab.CapabilitySet  { return c.caps }
+func (c *IncCodec) Schema() *doc.Schema                { return c.schema }
+func (c *IncCodec) Parse(src []byte) (*doc.Snapshot, error) { return c.parse(src) }
+func (c *IncCodec) Emit(w io.Writer, snap *doc.Snapshot) error { return c.emit(w, snap) }
 func (c *IncCodec) AsNotation(caps vocab.CapabilitySet, opts NotationOptions) vocab.NotationSpec {
 	if caps == 0 {
 		caps = c.caps
@@ -219,24 +190,19 @@ func (c *IncCodec) AsNotation(caps vocab.CapabilitySet, opts NotationOptions) vo
 	return newNotationSpec(FormatIn, caps, opts)
 }
 
-// ParseIn parses .in v1 bytes using the default CapsIn codec.
 func ParseIn(src []byte) (*doc.Snapshot, error) { return defaultIncCodec.Parse(src) }
-
-// ParseInWith parses .in v1 bytes using a caller-supplied schema.
 func ParseInWith(src []byte, schema *doc.Schema) (*doc.Snapshot, error) {
 	if schema == nil || schema == defaultIncCodec.schema {
 		return defaultIncCodec.Parse(src)
 	}
 	return NewIncCodecWithSchema(schema, vocab.CapsIn).Parse(src)
 }
-
-// EmitIn writes snap as .in v1 bytes to w using the default CapsIn codec.
 func EmitIn(w io.Writer, snap *doc.Snapshot) error { return defaultIncCodec.Emit(w, snap) }
+func EmitInBytes(snap *doc.Snapshot) ([]byte, error) { return emitBytes(defaultIncCodec.Emit, snap) }
 
-// EmitInBytes returns snap serialized as .in v1 bytes using the default CapsIn codec.
-func EmitInBytes(snap *doc.Snapshot) ([]byte, error) {
+func emitBytes(emit func(io.Writer, *doc.Snapshot) error, snap *doc.Snapshot) ([]byte, error) {
 	var buf bytes.Buffer
-	if err := defaultIncCodec.Emit(&buf, snap); err != nil {
+	if err := emit(&buf, snap); err != nil {
 		return nil, err
 	}
 	if buf.Len() == 0 {
@@ -245,33 +211,35 @@ func EmitInBytes(snap *doc.Snapshot) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// --- Shared Order Key Generation ----------------------------------------
+// --- Shared AST, Attr, Inline & Code-Span Helpers -----------------------
 
 const ordDigits = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 
-// makeLinkAttrs builds canonical Link mark attrs (omitting zero defaults).
 func makeLinkAttrs(url, title string, style profile.LinkRefStyle, refLabel string) doc.Attrs {
-	var fields []doc.Field
+	var fields [4]doc.Field
+	n := 0
 	if url != "" {
-		fields = append(fields, doc.Field{Num: profile.FieldURL, Value: doc.Text(url)})
+		fields[n] = doc.Field{Num: profile.FieldURL, Value: doc.Text(url)}
+		n++
 	}
 	if title != "" {
-		fields = append(fields, doc.Field{Num: profile.FieldTitle, Value: doc.Text(title)})
+		fields[n] = doc.Field{Num: profile.FieldTitle, Value: doc.Text(title)}
+		n++
 	}
 	if style != profile.LinkInline {
-		fields = append(fields, doc.Field{Num: profile.FieldRefStyle, Value: doc.Int(int64(style))})
+		fields[n] = doc.Field{Num: profile.FieldRefStyle, Value: doc.Int(int64(style))}
+		n++
 	}
 	if refLabel != "" {
-		fields = append(fields, doc.Field{Num: profile.FieldRefLabel, Value: doc.Text(refLabel)})
+		fields[n] = doc.Field{Num: profile.FieldRefLabel, Value: doc.Text(refLabel)}
+		n++
 	}
-	if len(fields) == 0 {
+	if n == 0 {
 		return doc.Attrs{}
 	}
-	return doc.MakeAttrs(fields...)
+	return doc.MakeAttrs(fields[:n]...)
 }
 
-// spreadOrds generates n evenly spaced, strictly increasing base-62 order keys
-// compatible with doc.Snapshot validation and subsequent fractional inserts.
 func spreadOrds(n int) []string {
 	if n <= 0 {
 		return nil
@@ -282,10 +250,7 @@ func spreadOrds(n int) []string {
 		room *= len(ordDigits)
 	}
 	keys := make([]string, n)
-	step := room / (n + 1)
-	if step == 0 {
-		step = 1
-	}
+	step := max(room/(n+1), 1)
 	buf := make([]byte, width)
 	for i := range keys {
 		v := step * (i + 1)
@@ -296,4 +261,120 @@ func spreadOrds(n int) []string {
 		keys[i] = string(buf)
 	}
 	return keys
+}
+
+func assignChildOrds(nodes []*doc.Node) {
+	if len(nodes) == 0 {
+		return
+	}
+	ords := spreadOrds(len(nodes))
+	for i, n := range nodes {
+		nodes[i] = doc.NewNodeWithID(n.ID(), n.Kind(), n.Attrs(), ords[i], n.Slots()...)
+	}
+}
+
+func attrText(n *doc.Node, num uint16) string {
+	if v, ok := n.Attrs().Get(num); ok && v.Kind() == doc.ValueText {
+		return v.Text()
+	}
+	return ""
+}
+
+func attrInt(n *doc.Node, num uint16, def int) int {
+	if v, ok := n.Attrs().Get(num); ok && v.Kind() == doc.ValueInt {
+		return int(v.Int())
+	}
+	return def
+}
+
+func attrBool(n *doc.Node, num uint16, def bool) bool {
+	if v, ok := n.Attrs().Get(num); ok && v.Kind() == doc.ValueBool {
+		return v.Bool()
+	}
+	return def
+}
+
+func docItemsOf(in *doc.Inline) []doc.Item {
+	if in == nil || in.Len() == 0 {
+		return nil
+	}
+	var out []doc.Item
+	in.Each(func(_ int, it doc.Item) bool {
+		out = append(out, it)
+		return true
+	})
+	return out
+}
+
+func splitDocItemsByNewline(items []doc.Item) [][]doc.Item {
+	if len(items) == 0 {
+		return nil
+	}
+	lines := [][]doc.Item{{}}
+	for _, it := range items {
+		if it.Node != nil || !strings.ContainsRune(it.Text, '\n') {
+			lines[len(lines)-1] = append(lines[len(lines)-1], it)
+			continue
+		}
+		parts := strings.Split(it.Text, "\n")
+		for i, part := range parts {
+			if part != "" {
+				lines[len(lines)-1] = append(lines[len(lines)-1], doc.TextItem(part, it.Marks))
+			}
+			if i+1 < len(parts) {
+				lines = append(lines, nil)
+			}
+		}
+	}
+	return lines
+}
+
+func coalesceDocItems(items []doc.Item) []doc.Item {
+	if len(items) == 0 {
+		return nil
+	}
+	out := make([]doc.Item, 0, len(items))
+	for _, it := range items {
+		if it.Node == nil && it.Text == "" {
+			continue
+		}
+		if n := len(out); n > 0 && it.Node == nil && out[n-1].Node == nil && out[n-1].Marks == it.Marks {
+			out[n-1].Text += it.Text
+			continue
+		}
+		out = append(out, it)
+	}
+	return out
+}
+
+func writeCodeSpan(b *strings.Builder, s string, escapePipe bool) {
+	if escapePipe {
+		s = strings.ReplaceAll(s, "|", `\|`)
+	}
+	n := maxCharRun(s, '`') + 1
+	for range n {
+		b.WriteByte('`')
+	}
+	pad := len(s) > 0 && (s[0] == '`' || s[len(s)-1] == '`' || (len(s) >= 2 && s[0] == ' ' && s[len(s)-1] == ' ' && hasNonSpace(s)))
+	if pad {
+		b.WriteByte(' ')
+	}
+	b.WriteString(s)
+	if pad {
+		b.WriteByte(' ')
+	}
+	for range n {
+		b.WriteByte('`')
+	}
+}
+
+func splitLF(s string) []string {
+	if s == "" {
+		return []string{""}
+	}
+	return strings.Split(s, "\n")
+}
+
+func splitLinesAny(s string) []string {
+	return strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n")
 }

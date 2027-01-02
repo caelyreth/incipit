@@ -3,60 +3,48 @@ package syntax
 import (
 	"bytes"
 	"math/bits"
+	"unicode"
 	"unicode/utf8"
 )
 
-// Pure-Go portable 64-bit SWAR (SIMD-Within-A-Register) lexical scanners.
-// Zero unsafe, zero assembly, CGO_ENABLED=0 clean.
+// Pure-Go portable 64-bit SWAR (SIMD-Within-A-Register) lexical scanners and
+// shared byteSeq (~[]byte | ~string) primitives. Zero unsafe, zero asm.
+
+type byteSeq interface {
+	~[]byte | ~string
+}
 
 const (
 	ones64  uint64 = 0x0101010101010101
 	highs64 uint64 = 0x8080808080808080
 )
 
-// hasZeroByte sets bit 7 of the lowest lane equal to 0x00 (safe for
-// TrailingZeros64; higher lanes may borrow if preceded by 0x00).
-func hasZeroByte(v uint64) uint64 {
-	return (v - ones64) &^ v & highs64
-}
+func hasZeroByte(v uint64) uint64 { return (v - ones64) &^ v & highs64 }
 
-// eqZeroExact sets bit 7 in EVERY lane equal to 0x00 with zero cross-lane
-// borrow or carry, making it safe to invert/mask with &^.
+// eqZeroExact sets bit 7 in every lane equal to 0x00 with zero cross-lane borrow.
 func eqZeroExact(v uint64) uint64 {
 	return ^(((v &^ highs64) + 0x7F*ones64) | v) & highs64
 }
 
-func loadLE64(b []byte) uint64 {
+func loadLE64[S byteSeq](b S) uint64 {
 	_ = b[7]
-	return uint64(b[0]) |
-		uint64(b[1])<<8 |
-		uint64(b[2])<<16 |
-		uint64(b[3])<<24 |
-		uint64(b[4])<<32 |
-		uint64(b[5])<<40 |
-		uint64(b[6])<<48 |
-		uint64(b[7])<<56
+	return uint64(b[0]) | uint64(b[1])<<8 | uint64(b[2])<<16 | uint64(b[3])<<24 |
+		uint64(b[4])<<32 | uint64(b[5])<<40 | uint64(b[6])<<48 | uint64(b[7])<<56
 }
 
 // swarScanCleanASCII returns the index of the first byte c where
 // (c < 0x20 && c != '\n' && c != '\t') || c >= 0x7F, or len(src).
-// Uses borrow-free lane arithmetic: (ascii|0x80) >= 0x80 > 0x20 guarantees
-// subtraction never borrows across byte lanes.
 func swarScanCleanASCII(src []byte) int {
-	n := len(src)
-	i := 0
+	n, i := len(src), 0
 	for i+8 <= n {
 		w := loadLE64(src[i:])
-		hi := w & highs64
-		ascii := w &^ highs64
+		hi, ascii := w&highs64, w&^highs64
 		lt20 := ^((ascii | highs64) - 0x20*ones64) & highs64 &^ hi
 		eq7F := hasZeroByte(w ^ (0x7F * ones64))
 		m := hi | lt20 | eq7F
 		if m != 0 {
 			if lt20 != 0 {
-				eqLF := eqZeroExact(w ^ ('\n' * ones64))
-				eqTab := eqZeroExact(w ^ ('\t' * ones64))
-				m = hi | (lt20 &^ (eqLF | eqTab)) | eq7F
+				m = hi | (lt20 &^ (eqZeroExact(w^('\n'*ones64)) | eqZeroExact(w^('\t'*ones64)))) | eq7F
 			}
 			if m != 0 {
 				return i + bits.TrailingZeros64(m)>>3
@@ -65,95 +53,21 @@ func swarScanCleanASCII(src []byte) int {
 		i += 8
 	}
 	for ; i < n; i++ {
-		c := src[i]
-		if c >= 0x7F || (c < 0x20 && c != '\n' && c != '\t') {
+		if c := src[i]; c >= 0x7F || (c < 0x20 && c != '\n' && c != '\t') {
 			return i
 		}
 	}
 	return n
 }
 
-// swarNextInInlineTrigger returns the index of the first byte in src matching
-// any of {\, `, $, *, +, [, /, #}, or len(src) if none.
-func swarNextInInlineTrigger(src []byte) int {
-	n := len(src)
-	i := 0
-	for i+8 <= n {
-		w := loadLE64(src[i:])
-		m := hasZeroByte(w^('\\'*ones64)) |
-			hasZeroByte(w^('`'*ones64)) |
-			hasZeroByte(w^('$'*ones64)) |
-			hasZeroByte(w^('*'*ones64)) |
-			hasZeroByte(w^('+'*ones64)) |
-			hasZeroByte(w^('['*ones64)) |
-			hasZeroByte(w^('/'*ones64)) |
-			hasZeroByte(w^('#'*ones64))
-		if m != 0 {
-			return i + bits.TrailingZeros64(m)>>3
-		}
-		i += 8
-	}
-	for ; i < n; i++ {
-		if inCharTable[src[i]]&chInInlineTrig != 0 {
-			return i
-		}
-	}
-	return n
-}
-
-// swarNextInTableTrigger returns the index of the first byte in src matching
-// any of {\, `, $, /, [, |}, or len(src) if none.
-func swarNextInTableTrigger(src []byte) int {
-	n := len(src)
-	i := 0
-	for i+8 <= n {
-		w := loadLE64(src[i:])
-		m := hasZeroByte(w^('\\'*ones64)) |
-			hasZeroByte(w^('`'*ones64)) |
-			hasZeroByte(w^('$'*ones64)) |
-			hasZeroByte(w^('/'*ones64)) |
-			hasZeroByte(w^('['*ones64)) |
-			hasZeroByte(w^('|'*ones64))
-		if m != 0 {
-			return i + bits.TrailingZeros64(m)>>3
-		}
-		i += 8
-	}
-	for ; i < n; i++ {
-		if inCharTable[src[i]]&chInTableTrig != 0 {
-			return i
-		}
-	}
-	return n
-}
-
-func loadLE64Str(s string) uint64 {
-	_ = s[7]
-	return uint64(s[0]) |
-		uint64(s[1])<<8 |
-		uint64(s[2])<<16 |
-		uint64(s[3])<<24 |
-		uint64(s[4])<<32 |
-		uint64(s[5])<<40 |
-		uint64(s[6])<<48 |
-		uint64(s[7])<<56
-}
-
-// swarNextInInlineTriggerStr returns the index of the first byte in s matching
-// any of {\, `, $, *, +, [, /, #}, or len(s) if none. Zero allocations.
 func swarNextInInlineTriggerStr(s string) int {
-	n := len(s)
-	i := 0
+	n, i := len(s), 0
 	for i+8 <= n {
-		w := loadLE64Str(s[i:])
-		m := hasZeroByte(w^('\\'*ones64)) |
-			hasZeroByte(w^('`'*ones64)) |
-			hasZeroByte(w^('$'*ones64)) |
-			hasZeroByte(w^('*'*ones64)) |
-			hasZeroByte(w^('+'*ones64)) |
-			hasZeroByte(w^('['*ones64)) |
-			hasZeroByte(w^('/'*ones64)) |
-			hasZeroByte(w^('#'*ones64))
+		w := loadLE64(s[i:])
+		m := hasZeroByte(w^('\\'*ones64)) | hasZeroByte(w^('`'*ones64)) |
+			hasZeroByte(w^('$'*ones64)) | hasZeroByte(w^('*'*ones64)) |
+			hasZeroByte(w^('+'*ones64)) | hasZeroByte(w^('['*ones64)) |
+			hasZeroByte(w^('/'*ones64)) | hasZeroByte(w^('#'*ones64))
 		if m != 0 {
 			return i + bits.TrailingZeros64(m)>>3
 		}
@@ -167,19 +81,13 @@ func swarNextInInlineTriggerStr(s string) int {
 	return n
 }
 
-// swarNextInTableTriggerStr returns the index of the first byte in s matching
-// any of {\, `, $, /, [, |}, or len(s) if none. Zero allocations.
 func swarNextInTableTriggerStr(s string) int {
-	n := len(s)
-	i := 0
+	n, i := len(s), 0
 	for i+8 <= n {
-		w := loadLE64Str(s[i:])
-		m := hasZeroByte(w^('\\'*ones64)) |
-			hasZeroByte(w^('`'*ones64)) |
-			hasZeroByte(w^('$'*ones64)) |
-			hasZeroByte(w^('/'*ones64)) |
-			hasZeroByte(w^('['*ones64)) |
-			hasZeroByte(w^('|'*ones64))
+		w := loadLE64(s[i:])
+		m := hasZeroByte(w^('\\'*ones64)) | hasZeroByte(w^('`'*ones64)) |
+			hasZeroByte(w^('$'*ones64)) | hasZeroByte(w^('/'*ones64)) |
+			hasZeroByte(w^('['*ones64)) | hasZeroByte(w^('|'*ones64))
 		if m != 0 {
 			return i + bits.TrailingZeros64(m)>>3
 		}
@@ -193,23 +101,15 @@ func swarNextInTableTriggerStr(s string) int {
 	return n
 }
 
-// swarNextMDInlineTrigger returns the offset of the first byte in b matching
-// any of {\, `, *, _, ~, [, !, <, $, &, \n}, or len(b) if none.
 func swarNextMDInlineTrigger(b []byte) int {
-	n := len(b)
-	i := 0
+	n, i := len(b), 0
 	for i+8 <= n {
 		w := loadLE64(b[i:])
-		m := hasZeroByte(w^('\\'*ones64)) |
-			hasZeroByte(w^('`'*ones64)) |
-			hasZeroByte(w^('*'*ones64)) |
-			hasZeroByte(w^('_'*ones64)) |
-			hasZeroByte(w^('~'*ones64)) |
-			hasZeroByte(w^('['*ones64)) |
-			hasZeroByte(w^('!'*ones64)) |
-			hasZeroByte(w^('<'*ones64)) |
-			hasZeroByte(w^('$'*ones64)) |
-			hasZeroByte(w^('&'*ones64)) |
+		m := hasZeroByte(w^('\\'*ones64)) | hasZeroByte(w^('`'*ones64)) |
+			hasZeroByte(w^('*'*ones64)) | hasZeroByte(w^('_'*ones64)) |
+			hasZeroByte(w^('~'*ones64)) | hasZeroByte(w^('['*ones64)) |
+			hasZeroByte(w^('!'*ones64)) | hasZeroByte(w^('<'*ones64)) |
+			hasZeroByte(w^('$'*ones64)) | hasZeroByte(w^('&'*ones64)) |
 			hasZeroByte(w^('\n'*ones64))
 		if m != 0 {
 			return i + bits.TrailingZeros64(m)>>3
@@ -224,17 +124,12 @@ func swarNextMDInlineTrigger(b []byte) int {
 	return n
 }
 
-// swarNextMDTableTrigger returns the offset of the first byte in b matching
-// any of {\, `, $, |}, or len(b) if none.
 func swarNextMDTableTrigger(b []byte) int {
-	n := len(b)
-	i := 0
+	n, i := len(b), 0
 	for i+8 <= n {
 		w := loadLE64(b[i:])
-		m := hasZeroByte(w^('\\'*ones64)) |
-			hasZeroByte(w^('`'*ones64)) |
-			hasZeroByte(w^('$'*ones64)) |
-			hasZeroByte(w^('|'*ones64))
+		m := hasZeroByte(w^('\\'*ones64)) | hasZeroByte(w^('`'*ones64)) |
+			hasZeroByte(w^('$'*ones64)) | hasZeroByte(w^('|'*ones64))
 		if m != 0 {
 			return i + bits.TrailingZeros64(m)>>3
 		}
@@ -248,7 +143,6 @@ func swarNextMDTableTrigger(b []byte) int {
 	return n
 }
 
-// findNewline returns the offset of the next '\n' in src, or len(src).
 func findNewline(src []byte) int {
 	if idx := bytes.IndexByte(src, '\n'); idx >= 0 {
 		return idx
@@ -256,13 +150,9 @@ func findNewline(src []byte) int {
 	return len(src)
 }
 
-// isLineCleanValidUTF8 reports whether line contains zero forbidden control
-// bytes (including '\r', NUL, 0x7F, < 0x20 other than '\t') and valid UTF-8.
 func isLineCleanValidUTF8(line []byte) bool {
-	n := len(line)
-	for i := 0; i < n; {
-		off := swarScanCleanASCII(line[i:])
-		i += off
+	for i, n := 0, len(line); i < n; {
+		i += swarScanCleanASCII(line[i:])
 		if i >= n {
 			return true
 		}
@@ -270,8 +160,8 @@ func isLineCleanValidUTF8(line []byte) bool {
 		if b0 < 0x80 {
 			return false
 		}
-		// Fast RFC 3629 UTF-8 validation (3-byte CJK first).
-		if b0 >= 0xE0 && b0 < 0xF0 {
+		switch {
+		case b0 >= 0xE0 && b0 < 0xF0:
 			if i+2 >= n {
 				return false
 			}
@@ -280,16 +170,12 @@ func isLineCleanValidUTF8(line []byte) bool {
 				return false
 			}
 			i += 3
-			continue
-		}
-		if b0 >= 0xC2 && b0 < 0xE0 {
+		case b0 >= 0xC2 && b0 < 0xE0:
 			if i+1 >= n || (line[i+1]&0xC0) != 0x80 {
 				return false
 			}
 			i += 2
-			continue
-		}
-		if b0 >= 0xF0 && b0 <= 0xF4 {
+		case b0 >= 0xF0 && b0 <= 0xF4:
 			if i+3 >= n {
 				return false
 			}
@@ -299,21 +185,15 @@ func isLineCleanValidUTF8(line []byte) bool {
 				return false
 			}
 			i += 4
-			continue
+		default:
+			return false
 		}
-		return false
 	}
 	return true
 }
 
-// sanitizeInBytes validates and sanitizes raw .in bytes in a single SWAR pass:
-//   - strips optional leading UTF-8 BOM (recording hasBOM)
-//   - replaces invalid UTF-8 sequences with U+FFFD
-//   - normalizes \r\n and bare \r to \n (recording hasCRLF)
-//   - strips NUL, 0x7F, and ASCII control bytes < 0x20 other than '\t' and '\n'
-//
-// When input is already clean UTF-8 LF (with or without BOM), clean is a
-// zero-copy subslice of src and modified is false!
+// sanitizeInBytes validates and sanitizes raw .in bytes in a single SWAR pass.
+// Clean UTF-8 LF inputs return a zero-copy subslice with modified == false.
 func sanitizeInBytes(src []byte) (clean []byte, hasBOM, hasCRLF, modified bool) {
 	if len(src) >= 3 && src[0] == 0xEF && src[1] == 0xBB && src[2] == 0xBF {
 		hasBOM = true
@@ -325,8 +205,7 @@ func sanitizeInBytes(src []byte) (clean []byte, hasBOM, hasCRLF, modified bool) 
 	}
 	dirtyAt := -1
 	for i := 0; i < n; {
-		off := swarScanCleanASCII(src[i:])
-		i += off
+		i += swarScanCleanASCII(src[i:])
 		if i >= n {
 			return src, hasBOM, false, false
 		}
@@ -334,7 +213,6 @@ func sanitizeInBytes(src []byte) (clean []byte, hasBOM, hasCRLF, modified bool) 
 			dirtyAt = i
 			break
 		}
-		// High byte (>= 0x80): validate through end of line.
 		lineEnd := i + findNewline(src[i:])
 		if !isLineCleanValidUTF8(src[i:lineEnd]) {
 			dirtyAt = i
@@ -348,12 +226,10 @@ func sanitizeInBytes(src []byte) (clean []byte, hasBOM, hasCRLF, modified bool) 
 	if dirtyAt < 0 {
 		return src, hasBOM, false, false
 	}
-
 	out := make([]byte, dirtyAt, n)
 	copy(out, src[:dirtyAt])
 	for i := dirtyAt; i < n; {
-		c := src[i]
-		if c < 0x80 {
+		if c := src[i]; c < 0x80 {
 			switch {
 			case c == '\r':
 				out = append(out, '\n')
@@ -367,7 +243,7 @@ func sanitizeInBytes(src []byte) (clean []byte, hasBOM, hasCRLF, modified bool) 
 				out = append(out, c)
 				i++
 			default:
-				i++ // strip NUL, NodeByte (0x1A), and control bytes
+				i++
 			}
 			continue
 		}
@@ -381,4 +257,164 @@ func sanitizeInBytes(src []byte) (clean []byte, hasBOM, hasCRLF, modified bool) 
 		}
 	}
 	return out, hasBOM, hasCRLF, true
+}
+
+// --- Shared Generic byteSeq Primitives ----------------------------------
+
+func isBlankSeq[S byteSeq](s S) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] != ' ' && s[i] != '\t' {
+			return false
+		}
+	}
+	return true
+}
+
+func trimSpaceBounds[S byteSeq](s S) (int, int) {
+	lo, hi := 0, len(s)
+	for lo < hi && (s[lo] == ' ' || s[lo] == '\t') {
+		lo++
+	}
+	for hi > lo && (s[hi-1] == ' ' || s[hi-1] == '\t') {
+		hi--
+	}
+	return lo, hi
+}
+
+func trimSpaces[S byteSeq](s S) S {
+	lo, hi := trimSpaceBounds(s)
+	return s[lo:hi]
+}
+
+func trimRightSpaces[S byteSeq](s S) S {
+	hi := len(s)
+	for hi > 0 && (s[hi-1] == ' ' || s[hi-1] == '\t') {
+		hi--
+	}
+	return s[:hi]
+}
+
+func countRun[S byteSeq](s S, i int, ch byte) int {
+	j := i
+	for j < len(s) && s[j] == ch {
+		j++
+	}
+	return j - i
+}
+
+func maxCharRun(s string, ch byte) int {
+	best, cur := 0, 0
+	for i := 0; i < len(s); i++ {
+		if s[i] == ch {
+			cur++
+			if cur > best {
+				best = cur
+			}
+		} else {
+			cur = 0
+		}
+	}
+	return best
+}
+
+func bareSlashLen[S byteSeq](line S) int {
+	trimmed := trimRightSpaces(line)
+	if len(trimmed) == 0 {
+		return 0
+	}
+	for i := 0; i < len(trimmed); i++ {
+		if trimmed[i] != '/' {
+			return 0
+		}
+	}
+	return len(trimmed)
+}
+
+func matchSlashOpen[S byteSeq](line S) (n int, kind, args S, ok bool) {
+	var zero S
+	if len(line) < 2 || line[0] != '/' {
+		return 0, zero, zero, false
+	}
+	for n < len(line) && line[n] == '/' {
+		n++
+	}
+	if n >= len(line) || line[n] < 'a' || line[n] > 'z' {
+		return 0, zero, zero, false
+	}
+	j := n + 1
+	for j < len(line) && inCharTable[line[j]]&chInKind != 0 {
+		j++
+	}
+	if kLen := j - n; kLen < 1 || kLen > 32 {
+		return 0, zero, zero, false
+	}
+	if j == len(line) {
+		return n, line[n:j], zero, true
+	}
+	if line[j] == ' ' {
+		return n, line[n:j], line[j+1:], true
+	}
+	return 0, zero, zero, false
+}
+
+func findClosingBackticks[S byteSeq](s S, from, run int) int {
+	for i := from; i < len(s); {
+		if s[i] != '`' {
+			i++
+			continue
+		}
+		r := countRun(s, i, '`')
+		if r == run {
+			return i
+		}
+		i += r
+	}
+	return -1
+}
+
+func startsWithSpaceSeq[S byteSeq](s S) bool {
+	if len(s) == 0 {
+		return true
+	}
+	if s[0] < 0x80 {
+		return mdCharTable[s[0]]&mdChSpace != 0
+	}
+	r, _ := utf8.DecodeRuneInString(string(s[:min(len(s), 4)]))
+	return unicode.IsSpace(r)
+}
+
+func endsWithSpaceSeq[S byteSeq](s S) bool {
+	if len(s) == 0 {
+		return true
+	}
+	if last := s[len(s)-1]; last < 0x80 {
+		return mdCharTable[last]&mdChSpace != 0
+	}
+	r, _ := utf8.DecodeLastRuneInString(string(s[max(len(s)-4, 0):]))
+	return unicode.IsSpace(r)
+}
+
+func findClosingDollar[S byteSeq](s S, openIdx int) (end int, scannedEOL, ok bool) {
+	if openIdx+1 >= len(s) || s[openIdx+1] == '$' || startsWithSpaceSeq(s[openIdx+1:]) {
+		return -1, false, false
+	}
+	for i := openIdx + 1; i < len(s); i++ {
+		if s[i] == '\\' {
+			i++
+			continue
+		}
+		if s[i] == '$' {
+			if i+1 < len(s) && s[i+1] == '$' {
+				for i+1 < len(s) && s[i+1] == '$' {
+					i++
+				}
+				continue
+			}
+			if i == openIdx+1 || endsWithSpaceSeq(s[:i]) || (i+1 < len(s) && s[i+1] >= '0' && s[i+1] <= '9') {
+				continue
+			}
+			return i, false, true
+		}
+	}
+	return -1, true, false
 }

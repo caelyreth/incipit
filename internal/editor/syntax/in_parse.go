@@ -5,8 +5,6 @@ import (
 	"crypto/sha256"
 	"strconv"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/profile"
@@ -92,7 +90,7 @@ func (s *MetaScanner) Scan(src []byte) (*MetaHeader, bool) {
 		nl := findNewline(src)
 		line0 := src[:nl]
 		if isLineCleanValidUTF8(line0) {
-			n, kind, args, ok := matchSlashOpenBytes(line0)
+			n, kind, args, ok := matchSlashOpen(line0)
 			if !ok || len(args) != 0 || string(kind) != "meta" {
 				return nil, false
 			}
@@ -114,7 +112,7 @@ func (s *MetaScanner) Scan(src []byte) (*MetaHeader, bool) {
 					dirty = true
 					break
 				}
-				if len(line) > 0 && line[0] == '/' && bareSlashLenBytes(line) == n {
+				if len(line) > 0 && line[0] == '/' && bareSlashLen(line) == n {
 					s.hdr.EndByte = lEnd
 					return &s.hdr, true
 				}
@@ -492,17 +490,6 @@ func (c *IncCodec) parse(src []byte) (*doc.Snapshot, error) {
 		snap = snap.WithProvenance(sf, p.prov)
 	}
 	return snap, nil
-}
-
-func assignChildOrds(nodes []*doc.Node) {
-	if len(nodes) == 0 {
-		return
-	}
-	ords := spreadOrds(len(nodes))
-	for i, n := range nodes {
-		// Re-wrap with ord key via doc.NewNodeWithID preserving ID, kind, attrs, slots.
-		nodes[i] = doc.NewNodeWithID(n.ID(), n.Kind(), n.Attrs(), ords[i], n.Slots()...)
-	}
 }
 
 func splitInLines(s string) []inLineRec {
@@ -1854,53 +1841,15 @@ func (p *inParser) resolveInMarks(toks []inTok) []doc.Item {
 	return coalesceDocItems(out)
 }
 
-func coalesceDocItems(items []doc.Item) []doc.Item {
-	if len(items) == 0 {
-		return nil
-	}
-	out := make([]doc.Item, 0, len(items))
-	for _, it := range items {
-		if it.Node == nil && it.Text == "" {
-			continue
-		}
-		if n := len(out); n > 0 && it.Node == nil && out[n-1].Node == nil && out[n-1].Marks == it.Marks {
-			out[n-1].Text += it.Text
-			continue
-		}
-		out = append(out, it)
-	}
-	return out
-}
-
 // --- Lexical Helpers (§2.2, §4.1, §4.8, §5) -----------------------------
 
 func isKindChar(c byte) bool   { return inCharTable[c]&chInKind != 0 }
 func isKeyChar(c byte) bool    { return inCharTable[c]&chInKey != 0 }
 func isLowerAlpha(c byte) bool { return c >= 'a' && c <= 'z' }
 func isASCIIAlnum(c byte) bool { return inCharTable[c]&chInAlnum != 0 }
-func isInEscapeByte(c byte) bool {
-	return inCharTable[c]&chInEscape != 0
-}
-
-func isBlankLine(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if s[i] != ' ' && s[i] != '\t' {
-			return false
-		}
-	}
-	return true
-}
-
-func trimASCIISpace(s string) string {
-	lo, hi := 0, len(s)
-	for lo < hi && (s[lo] == ' ' || s[lo] == '\t') {
-		lo++
-	}
-	for hi > lo && (s[hi-1] == ' ' || s[hi-1] == '\t') {
-		hi--
-	}
-	return s[lo:hi]
-}
+func isInEscapeByte(c byte) bool { return inCharTable[c]&chInEscape != 0 }
+func isBlankLine(s string) bool { return isBlankSeq(s) }
+func trimASCIISpace(s string) string { return trimSpaces(s) }
 
 func spacesOf(n int) string {
 	const pad64 = "                                                                "
@@ -1946,90 +1895,7 @@ func joinStrippedLines(lines []inLineRec, indentCols int) string {
 	return b.String()
 }
 
-func bareSlashLen(line string) int {
-	trimmed := strings.TrimRight(line, " \t")
-	if trimmed == "" {
-		return 0
-	}
-	for i := 0; i < len(trimmed); i++ {
-		if trimmed[i] != '/' {
-			return 0
-		}
-	}
-	return len(trimmed)
-}
-
-func bareSlashLenBytes(line []byte) int {
-	hi := len(line)
-	for hi > 0 && (line[hi-1] == ' ' || line[hi-1] == '\t') {
-		hi--
-	}
-	if hi == 0 {
-		return 0
-	}
-	for i := 0; i < hi; i++ {
-		if line[i] != '/' {
-			return 0
-		}
-	}
-	return hi
-}
-
 func isSlashClose(line string, n int) bool { return bareSlashLen(line) == n }
-
-func matchSlashOpen(line string) (n int, kind, args string, ok bool) {
-	if len(line) < 2 || line[0] != '/' {
-		return 0, "", "", false
-	}
-	for n < len(line) && line[n] == '/' {
-		n++
-	}
-	if n >= len(line) || !isLowerAlpha(line[n]) {
-		return 0, "", "", false
-	}
-	kStart := n
-	j := n + 1
-	for j < len(line) && isKindChar(line[j]) {
-		j++
-	}
-	if kLen := j - kStart; kLen < 1 || kLen > 32 {
-		return 0, "", "", false
-	}
-	if j == len(line) {
-		return n, line[kStart:j], "", true
-	}
-	if line[j] == ' ' {
-		return n, line[kStart:j], line[j+1:], true
-	}
-	return 0, "", "", false
-}
-
-func matchSlashOpenBytes(line []byte) (n int, kind, args []byte, ok bool) {
-	if len(line) < 2 || line[0] != '/' {
-		return 0, nil, nil, false
-	}
-	for n < len(line) && line[n] == '/' {
-		n++
-	}
-	if n >= len(line) || !isLowerAlpha(line[n]) {
-		return 0, nil, nil, false
-	}
-	kStart := n
-	j := n + 1
-	for j < len(line) && isKindChar(line[j]) {
-		j++
-	}
-	if kLen := j - kStart; kLen < 1 || kLen > 32 {
-		return 0, nil, nil, false
-	}
-	if j == len(line) {
-		return n, line[kStart:j], nil, true
-	}
-	if line[j] == ' ' {
-		return n, line[kStart:j], line[j+1:], true
-	}
-	return 0, nil, nil, false
-}
 
 func matchHeaderKV(line string) (key, val string, ok bool) {
 	if len(line) < 4 || line[0] != '/' || !isLowerAlpha(line[1]) {
@@ -2208,14 +2074,6 @@ func stripTrailingAnchor(line string) (text, anchor string) {
 	return line[:idx-1], cand
 }
 
-func countRun(s string, i int, ch byte) int {
-	j := i
-	for j < len(s) && s[j] == ch {
-		j++
-	}
-	return j - i
-}
-
 func hasNonSpace(s string) bool {
 	for i := 0; i < len(s); i++ {
 		if s[i] != ' ' {
@@ -2225,71 +2083,8 @@ func hasNonSpace(s string) bool {
 	return false
 }
 
-func startsWithSpace(s string) bool {
-	if s == "" {
-		return true
-	}
-	if s[0] < 0x80 {
-		return s[0] == ' ' || s[0] == '\t' || s[0] == '\n' || s[0] == '\r' || s[0] == '\v' || s[0] == '\f'
-	}
-	r, _ := utf8.DecodeRuneInString(s)
-	return unicode.IsSpace(r)
-}
-
-func endsWithSpace(s string) bool {
-	if s == "" {
-		return true
-	}
-	if last := s[len(s)-1]; last < 0x80 {
-		return last == ' ' || last == '\t' || last == '\n' || last == '\r' || last == '\v' || last == '\f'
-	}
-	r, _ := utf8.DecodeLastRuneInString(s)
-	return unicode.IsSpace(r)
-}
-
-func findClosingBackticks(s string, from, run int) int {
-	for i := from; i < len(s); {
-		rel := strings.IndexByte(s[i:], '`')
-		if rel < 0 {
-			return -1
-		}
-		i += rel
-		r := countRun(s, i, '`')
-		if r == run {
-			return i
-		}
-		i += r
-	}
-	return -1
-}
-
-func findClosingDollar(s string, openIdx int) (end int, scannedEOL bool, ok bool) {
-	if openIdx+1 >= len(s) || s[openIdx+1] == '$' || startsWithSpace(s[openIdx+1:]) {
-		return -1, false, false
-	}
-	for i := openIdx + 1; i < len(s); i++ {
-		if s[i] == '\\' {
-			i++
-			continue
-		}
-		if s[i] == '$' {
-			if i+1 < len(s) && s[i+1] == '$' {
-				for i+1 < len(s) && s[i+1] == '$' {
-					i++
-				}
-				continue
-			}
-			if i == openIdx+1 || endsWithSpace(s[:i]) {
-				continue
-			}
-			if i+1 < len(s) && s[i+1] >= '0' && s[i+1] <= '9' {
-				continue
-			}
-			return i, false, true
-		}
-	}
-	return -1, true, false
-}
+func startsWithSpace(s string) bool { return startsWithSpaceSeq(s) }
+func endsWithSpace(s string) bool   { return endsWithSpaceSeq(s) }
 
 func matchInLink(s string, start int) (label, dest string, end int, foundClose, hitParenEOL, ok bool) {
 	depth := 1
