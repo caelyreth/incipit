@@ -144,6 +144,7 @@ type SavedFile struct {
 	Size      int64
 	MtimeNS   int64
 	Compacted *doc.Snapshot
+	fid       fileID
 }
 
 // SaveFile serializes snap in format, writes it atomically to path via
@@ -225,9 +226,14 @@ func savePreparedFile(path string, format syntax.FormatID, snap *doc.Snapshot, p
 	}
 	var size int64 = int64(len(out))
 	var mtimeNS int64
+	var fid fileID
 	if info, serr := os.Stat(path); serr == nil {
 		size = info.Size()
 		mtimeNS = info.ModTime().UnixNano()
+		fid = fileIDFromInfo(path, info)
+	}
+	if !fid.valid() {
+		fid = fileIDForPath(path)
 	}
 	compacted := compactProvenanceWith(snap, out, hash, format, reparsed)
 	return &SavedFile{
@@ -238,6 +244,7 @@ func savePreparedFile(path string, format syntax.FormatID, snap *doc.Snapshot, p
 		Size:      size,
 		MtimeNS:   mtimeNS,
 		Compacted: compacted,
+		fid:       fid,
 	}, nil
 }
 

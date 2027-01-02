@@ -385,3 +385,232 @@ func TestMarkdownFrontmatterStubAndFallbackSync(t *testing.T) {
 		t.Fatalf("metadata-only touch altered cached tasks: got %+v, want %+v", tasksAfter, tasksBefore)
 	}
 }
+
+func TestOfflineAndOnlineRenameThreeTiers(t *testing.T) {
+	root := t.TempDir()
+
+	// Seed 5 files covering Tier 1 (.in /id + .md frontmatter id), Tier 2 (unique sha256),
+	// Tier 3 (local OS fileID + in-place edit), and duplicate-hash ambiguity safety.
+	inPath := filepath.Join(root, "alpha.in")
+	mdIDPath := filepath.Join(root, "beta.md")
+	mdHashPath := filepath.Join(root, "gamma.md")
+	mdInodePath := filepath.Join(root, "delta.md")
+	dupAPath := filepath.Join(root, "dup_a.md")
+	dupBPath := filepath.Join(root, "dup_b.md")
+
+	if err := os.WriteFile(inPath, []byte("/meta\n/id = note-alpha\n/title = Alpha\n/\n\nOriginal alpha body.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(mdIDPath, []byte("---\nid: note-beta\ntitle: Beta\n---\n\nOriginal beta body.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gammaBytes := []byte("# Gamma\n\n- [ ] Unique content for sha256 tier.\n")
+	if err := os.WriteFile(mdHashPath, gammaBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(mdInodePath, []byte("# Delta\n\nOriginal delta without frontmatter.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dupBytes := []byte("# Duplicate\n\nIdentical bytes across two sheets.\n")
+	if err := os.WriteFile(dupAPath, dupBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dupBPath, dupBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Open and pin/order sheets in workspace.toml + record viewed timestamps.
+	s1, err := Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nb1, err := s1.Load()
+	if err != nil {
+		_ = s1.Close()
+		t.Fatal(err)
+	}
+	keyByRel := map[string]PageKey{}
+	for _, p := range nb1.Pages {
+		keyByRel[p.Path] = p.Key
+	}
+	alphaKey := keyByRel["alpha.in"]
+	betaKey := keyByRel["beta.md"]
+	gammaKey := keyByRel["gamma.md"]
+	deltaKey := keyByRel["delta.md"]
+	dupAKey := keyByRel["dup_a.md"]
+	dupBKey := keyByRel["dup_b.md"]
+
+	viewedAt := time.Date(2026, 5, 10, 12, 0, 0, 0, time.UTC)
+	saver := s1.Autosave()
+	for _, k := range []PageKey{alphaKey, betaKey, gammaKey, deltaKey} {
+		saver.Viewed(k, viewedAt)
+	}
+	if err := saver.Close(); err != nil {
+		_ = s1.Close()
+		t.Fatal(err)
+	}
+	meta := &WorkspaceMeta{
+		Version: workspaceMetaVer,
+		Sheets: []SheetMeta{
+			{Path: "alpha.in", ID: int64(alphaKey), Position: 10, Pinned: true},
+			{Path: "beta.md", ID: int64(betaKey), Position: 20, Pinned: true},
+			{Path: "gamma.md", ID: int64(gammaKey), Position: 30, Pinned: true},
+			{Path: "delta.md", ID: int64(deltaKey), Position: 40, Pinned: true},
+		},
+	}
+	if err := SaveWorkspaceMeta(root, meta, s1.Echo()); err != nil {
+		_ = s1.Close()
+		t.Fatal(err)
+	}
+	if err := s1.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// --- OFFLINE EDITS & RENAMES (Incipit is closed) ---
+
+	// Tier 1 (.in): remove old + write new path with NEW content and NEW inode, keeping /id = note-alpha.
+	if err := os.Remove(inPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "alpha_renamed.in"), []byte("/meta\n/id = note-alpha\n/title = Alpha Edited\n/\n\nEdited offline body.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Tier 1 (.md): remove old + write new path with NEW content and NEW inode, keeping id: note-beta.
+	if err := os.Remove(mdIDPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "beta_renamed.md"), []byte("---\nid: note-beta\ntitle: Beta Edited\n---\n\nEdited beta body.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Tier 2 (unique sha256): copy to new file (NEW inode) + remove old, identical bytes, no /id.
+	if err := os.Remove(mdHashPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "gamma_moved.md"), gammaBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Tier 3 (local OS fileID): rename preserving inode + edit in place (O_WRONLY|O_TRUNC), no /id, new bytes.
+	deltaNewPath := filepath.Join(root, "delta_inplace.md")
+	if err := os.Rename(mdInodePath, deltaNewPath); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(deltaNewPath, os.O_WRONLY|os.O_TRUNC, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString("# Delta Edited In Place\n\nCompletely different bytes, same OS file ID.\n"); err != nil {
+		_ = f.Close()
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Ambiguity check: both dup_a.md and dup_b.md vanish (duplicate sha256), one new file with same bytes appears -> must NOT steal either key.
+	if err := os.Remove(dupAPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(dupBPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "dup_new.md"), dupBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Reopen and verify all three tiers preserved PageKey, Viewed, and workspace.toml pins/positions.
+	s2, err := Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s2.Close()
+	if s2.cacheRebuilt {
+		t.Fatal("expected incremental reopen without full cache rebuild")
+	}
+	nb2, err := s2.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pageByRel := map[string]Page{}
+	for _, p := range nb2.Pages {
+		pageByRel[p.Path] = p
+	}
+
+	checkPreserved := func(rel string, wantKey PageKey, wantTitle string) {
+		t.Helper()
+		p, ok := pageByRel[rel]
+		if !ok {
+			t.Fatalf("missing renamed page %q", rel)
+		}
+		if p.Key != wantKey {
+			t.Fatalf("%s: Key = %d, want preserved %d", rel, p.Key, wantKey)
+		}
+		if !p.Viewed.Equal(viewedAt) {
+			t.Fatalf("%s: Viewed = %v, want preserved %v", rel, p.Viewed, viewedAt)
+		}
+		if p.Summary.Title != wantTitle {
+			t.Fatalf("%s: Title = %q, want %q", rel, p.Summary.Title, wantTitle)
+		}
+	}
+	checkPreserved("alpha_renamed.in", alphaKey, "Alpha Edited")
+	checkPreserved("beta_renamed.md", betaKey, "Beta Edited")
+	checkPreserved("gamma_moved.md", gammaKey, "Gamma")
+	checkPreserved("delta_inplace.md", deltaKey, "Delta Edited In Place")
+
+	// Verify Tier 2 preserved cached tasks without re-parsing.
+	gammaTasks, err := s2.TasksForPage(gammaKey)
+	if err != nil || len(gammaTasks) != 1 || gammaTasks[0].Text != "Unique content for sha256 tier." {
+		t.Fatalf("gamma tasks after Tier 2 rename = %+v, err = %v", gammaTasks, err)
+	}
+
+	// Verify ambiguous duplicate-hash file received a fresh key.
+	dupNew, ok := pageByRel["dup_new.md"]
+	if !ok || dupNew.Key == dupAKey || dupNew.Key == dupBKey {
+		t.Fatalf("ambiguous duplicate hash should allocate fresh key, got %+v (old %d, %d)", dupNew, dupAKey, dupBKey)
+	}
+
+	// Verify workspace.toml updated all four renamed paths while keeping pins & positions.
+	metaAfter, err := LoadWorkspaceMeta(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sheetByID := map[int64]SheetMeta{}
+	for _, sm := range metaAfter.Sheets {
+		sheetByID[sm.ID] = sm
+	}
+	for _, want := range []struct {
+		id   PageKey
+		path string
+		pos  int
+	}{
+		{alphaKey, "alpha_renamed.in", 10},
+		{betaKey, "beta_renamed.md", 20},
+		{gammaKey, "gamma_moved.md", 30},
+		{deltaKey, "delta_inplace.md", 40},
+	} {
+		sm, ok := sheetByID[int64(want.id)]
+		if !ok || sm.Path != want.path || !sm.Pinned || sm.Position != want.pos {
+			t.Fatalf("workspace.toml sheet %d = %+v, want path=%q pinned=true pos=%d", want.id, sm, want.path, want.pos)
+		}
+	}
+
+	// --- ONLINE EXTERNAL RENAME (SyncExternal) ---
+	if err := os.Rename(filepath.Join(root, "gamma_moved.md"), filepath.Join(root, "gamma_online.md")); err != nil {
+		t.Fatal(err)
+	}
+	ext, err := s2.SyncExternal(nb2.NextKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ext.Deleted) != 0 || len(ext.Added) != 0 {
+		t.Fatalf("online rename should not produce Deleted/Added, got deleted=%v added=%+v", ext.Deleted, ext.Added)
+	}
+	if len(ext.Modified) != 1 || ext.Modified[0].Key != gammaKey || ext.Modified[0].RelPath != "gamma_online.md" {
+		t.Fatalf("online rename Modified = %+v, want key=%d rel=gamma_online.md", ext.Modified, gammaKey)
+	}
+	if rel, _, ok := s2.PagePath(gammaKey); !ok || rel != "gamma_online.md" {
+		t.Fatalf("PagePath(%d) = (%q, %v), want gamma_online.md", gammaKey, rel, ok)
+	}
+}

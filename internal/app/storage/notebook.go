@@ -207,6 +207,8 @@ type cachedFileRow struct {
 	metaOnly  bool
 	isStub    bool
 	seed      uint64
+	docID     string
+	fid       fileID
 	summary   Summary
 	mediaRefs []string
 }
@@ -217,6 +219,7 @@ type diskFile struct {
 	mtimeNS int64
 	size    int64
 	inTrash bool
+	fid     fileID
 }
 
 type diskScan struct {
@@ -286,6 +289,7 @@ func scanNotebookDisk(root string) (diskScan, error) {
 			mtimeNS: info.ModTime().UnixNano(),
 			size:    info.Size(),
 			inTrash: strings.HasPrefix(slash, trashDir+"/"),
+			fid:     fileIDFromInfo(full, info),
 		})
 		return nil
 	})
@@ -296,6 +300,7 @@ func (s *Store) loadCachedFiles(ctx context.Context) (map[string]cachedFileRow, 
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT f.page_key, f.rel_path, f.format, f.mtime_ns, f.size, f.sha256,
 		       f.created, f.updated, f.viewed, f.meta_only, f.is_stub, f.seed,
+		       f.doc_id, f.dev_id, f.file_id,
 		       COALESCE(s.title, ''), COALESCE(s.excerpt, ''), COALESCE(s.words, 0),
 		       COALESCE(s.tags, '[]'), COALESCE(s.open_tasks, 0), COALESCE(s.done_tasks, 0),
 		       COALESCE(s.picture, ''), COALESCE(s.media_refs, '[]')
@@ -309,11 +314,12 @@ func (s *Store) loadCachedFiles(ctx context.Context) (map[string]cachedFileRow, 
 	for rows.Next() {
 		var r cachedFileRow
 		var fmtID, metaOnly, isStub int
-		var seed int64
+		var seed, devID, inoID int64
 		var tagsJSON, mediaJSON string
 		if err := rows.Scan(
 			&r.key, &r.relPath, &fmtID, &r.mtimeNS, &r.size, &r.hash,
 			&r.createdMS, &r.updatedMS, &r.viewedMS, &metaOnly, &isStub, &seed,
+			&r.docID, &devID, &inoID,
 			&r.summary.Title, &r.summary.Excerpt, &r.summary.Words,
 			&tagsJSON, &r.summary.Tasks.Open, &r.summary.Tasks.Done,
 			&r.summary.Picture, &mediaJSON,
@@ -324,6 +330,7 @@ func (s *Store) loadCachedFiles(ctx context.Context) (map[string]cachedFileRow, 
 		r.metaOnly = metaOnly != 0
 		r.isStub = isStub != 0
 		r.seed = uint64(seed)
+		r.fid = fileID{dev: uint64(devID), ino: uint64(inoID)}
 		_ = json.Unmarshal([]byte(tagsJSON), &r.summary.Tags)
 		_ = json.Unmarshal([]byte(mediaJSON), &r.mediaRefs)
 		out[r.relPath] = r
@@ -338,10 +345,210 @@ type syncResult struct {
 	byRel map[string]cachedFileRow
 }
 
+type pendingDiskFile struct {
+	df       diskFile
+	fullPath string
+	raw      []byte
+	sum      [32]byte
+	docID    string
+}
+
+type pathRename struct {
+	key      PageKey
+	oldRel   string
+	newRel   string
+	oldTrash bool
+	newTrash bool
+}
+
+type indexedUpdate struct {
+	row      cachedFileRow
+	tasks    []CachedTask
+	statOnly bool
+	moveOnly bool
+}
+
+func scanDocID(ms *syntax.MetaScanner, format syntax.FormatID, raw []byte) string {
+	if ms != nil {
+		if hdr, ok := ms.Scan(format, raw); ok {
+			return hdr.ID
+		}
+		return ""
+	}
+	if codec := syntax.CodecFor(format); codec != nil {
+		if hdr, ok := codec.ScanMeta(raw); ok {
+			return hdr.ID
+		}
+	}
+	return ""
+}
+
+// matchRenamedFiles reconciles newly appeared disk paths against vanished cache
+// rows in three tiers:
+//  1. Unique non-empty document /id (.in /meta /id or .md frontmatter id)
+//  2. Unique content SHA-256 (exact rename/move with unchanged bytes)
+//  3. Unique local OS (dev_id, file_id) (same-machine rename + in-place edit)
+//
+// Matched rows are removed from stale; the returned map keys are indices into added.
+func matchRenamedFiles(added []pendingDiskFile, stale map[string]cachedFileRow) map[int]cachedFileRow {
+	if len(added) == 0 || len(stale) == 0 {
+		return nil
+	}
+	matched := make(map[int]cachedFileRow)
+
+	// Tier 1: unique non-empty doc_id match.
+	staleByDoc := make(map[string]string, len(stale))
+	dupStaleDoc := map[string]bool{}
+	for rel, r := range stale {
+		if r.docID == "" {
+			continue
+		}
+		if _, exists := staleByDoc[r.docID]; exists {
+			dupStaleDoc[r.docID] = true
+		} else {
+			staleByDoc[r.docID] = rel
+		}
+	}
+	addDocCount := make(map[string]int, len(added))
+	for i := range added {
+		if id := added[i].docID; id != "" {
+			addDocCount[id]++
+		}
+	}
+	for i := range added {
+		id := added[i].docID
+		if id == "" || dupStaleDoc[id] || addDocCount[id] != 1 {
+			continue
+		}
+		if rel, ok := staleByDoc[id]; ok {
+			if prev, still := stale[rel]; still {
+				matched[i] = prev
+				delete(stale, rel)
+			}
+		}
+	}
+
+	// Tier 2: unique content SHA-256 match.
+	if len(matched) < len(added) && len(stale) > 0 {
+		staleByHash := make(map[[32]byte]string, len(stale))
+		dupStaleHash := map[[32]byte]bool{}
+		for rel, r := range stale {
+			if len(r.hash) != 32 {
+				continue
+			}
+			var h [32]byte
+			copy(h[:], r.hash)
+			if _, exists := staleByHash[h]; exists {
+				dupStaleHash[h] = true
+			} else {
+				staleByHash[h] = rel
+			}
+		}
+		addHashCount := make(map[[32]byte]int, len(added))
+		for i := range added {
+			if _, done := matched[i]; !done {
+				addHashCount[added[i].sum]++
+			}
+		}
+		for i := range added {
+			if _, done := matched[i]; done {
+				continue
+			}
+			h := added[i].sum
+			if dupStaleHash[h] || addHashCount[h] != 1 {
+				continue
+			}
+			if rel, ok := staleByHash[h]; ok {
+				if prev, still := stale[rel]; still {
+					matched[i] = prev
+					delete(stale, rel)
+				}
+			}
+		}
+	}
+
+	// Tier 3: unique local OS (dev, file_id) match.
+	if len(matched) < len(added) && len(stale) > 0 {
+		staleByFID := make(map[fileID]string, len(stale))
+		dupStaleFID := map[fileID]bool{}
+		for rel, r := range stale {
+			if !r.fid.valid() {
+				continue
+			}
+			if _, exists := staleByFID[r.fid]; exists {
+				dupStaleFID[r.fid] = true
+			} else {
+				staleByFID[r.fid] = rel
+			}
+		}
+		if len(staleByFID) > 0 {
+			addFIDCount := make(map[fileID]int, len(added))
+			for i := range added {
+				if _, done := matched[i]; done {
+					continue
+				}
+				if !added[i].df.fid.valid() {
+					added[i].df.fid = fileIDForPath(added[i].fullPath)
+				}
+				if added[i].df.fid.valid() {
+					addFIDCount[added[i].df.fid]++
+				}
+			}
+			for i := range added {
+				if _, done := matched[i]; done {
+					continue
+				}
+				fid := added[i].df.fid
+				if !fid.valid() || dupStaleFID[fid] || addFIDCount[fid] != 1 {
+					continue
+				}
+				if rel, ok := staleByFID[fid]; ok {
+					if prev, still := stale[rel]; still {
+						matched[i] = prev
+						delete(stale, rel)
+					}
+				}
+			}
+		}
+	}
+
+	return matched
+}
+
+func rewriteWorkspaceMetaRenames(meta *WorkspaceMeta, renames []pathRename) bool {
+	if meta == nil || len(renames) == 0 {
+		return false
+	}
+	changed := false
+	for _, rn := range renames {
+		if !rn.oldTrash && !rn.newTrash {
+			for i := range meta.Sheets {
+				if filepath.ToSlash(meta.Sheets[i].Path) == rn.oldRel || (rn.key > 0 && meta.Sheets[i].ID == int64(rn.key)) {
+					if meta.Sheets[i].Path != rn.newRel {
+						meta.Sheets[i].Path = rn.newRel
+						changed = true
+					}
+				}
+			}
+		} else if rn.oldTrash && rn.newTrash {
+			for i := range meta.Trash {
+				if !meta.Trash[i].IsFolder && (filepath.ToSlash(meta.Trash[i].TrashPath) == rn.oldRel || (rn.key > 0 && meta.Trash[i].ID == int64(rn.key))) {
+					if meta.Trash[i].TrashPath != rn.newRel {
+						meta.Trash[i].TrashPath = rn.newRel
+						changed = true
+					}
+				}
+			}
+		}
+	}
+	return changed
+}
+
 // syncIndex stat-diffs plain files on disk against .nosync/cache.sqlite,
-// reading and SHA-256 hashing each changed file once, scanning byte-0 metadata
-// uniformly for .in and .md (fast-pathing metadata-only stubs), and full-parsing
-// body content to keep summaries, tasks, and media_refs up to date.
+// reading and SHA-256 hashing each changed file once, reconciling offline
+// renames across 3 tiers (doc_id -> sha256 -> OS fileID), scanning byte-0
+// metadata uniformly for .in and .md (fast-pathing metadata-only stubs), and
+// full-parsing changed body content to keep summaries, tasks, and media_refs up to date.
 func (s *Store) syncIndex(ctx context.Context) (syncResult, error) {
 	meta, err := LoadWorkspaceMeta(s.root)
 	if err != nil {
@@ -391,12 +598,8 @@ func (s *Store) syncIndex(ctx context.Context) (syncResult, error) {
 	}
 
 	diskSet := make(map[string]bool, len(scan.files))
-	type indexedUpdate struct {
-		row      cachedFileRow
-		tasks    []CachedTask
-		statOnly bool
-	}
 	var updates []indexedUpdate
+	var added []pendingDiskFile
 	resultByRel := make(map[string]cachedFileRow, len(scan.files))
 	var ms syntax.MetaScanner
 
@@ -413,18 +616,32 @@ func (s *Store) syncIndex(ctx context.Context) (syncResult, error) {
 			continue
 		}
 		sum := sha256.Sum256(raw)
-		if hadPrev && bytes.Equal(prev.hash, sum[:]) && !prev.metaOnly {
+		if !hadPrev {
+			added = append(added, pendingDiskFile{
+				df:       df,
+				fullPath: fullPath,
+				raw:      raw,
+				sum:      sum,
+				docID:    scanDocID(&ms, df.format, raw),
+			})
+			continue
+		}
+		if bytes.Equal(prev.hash, sum[:]) && !prev.metaOnly {
 			prev.mtimeNS = df.mtimeNS
 			prev.size = df.size
+			if df.fid.valid() {
+				prev.fid = df.fid
+			} else if !prev.fid.valid() {
+				prev.fid = fileIDForPath(fullPath)
+			}
 			updates = append(updates, indexedUpdate{row: prev, statOnly: true})
 			resultByRel[df.relPath] = prev
 			continue
 		}
-		key := prev.key
-		if !hadPrev {
-			key = allocKey(df.relPath)
+		if !df.fid.valid() {
+			df.fid = fileIDForPath(fullPath)
 		}
-		row, tasks, err := indexDiskBytes(raw, sum, df, key, prev, hadPrev, &ms)
+		row, tasks, err := indexDiskBytes(raw, sum, df, prev.key, prev, true, &ms)
 		if err != nil {
 			continue
 		}
@@ -432,11 +649,67 @@ func (s *Store) syncIndex(ctx context.Context) (syncResult, error) {
 		resultByRel[df.relPath] = row
 	}
 
-	var staleKeys []PageKey
+	staleByRel := make(map[string]cachedFileRow)
 	for rel, prev := range cached {
 		if !diskSet[rel] {
-			staleKeys = append(staleKeys, prev.key)
+			staleByRel[rel] = prev
 		}
+	}
+
+	renamesMatched := matchRenamedFiles(added, staleByRel)
+	var renames []pathRename
+	for i := range added {
+		a := &added[i]
+		if prev, renamed := renamesMatched[i]; renamed {
+			renames = append(renames, pathRename{
+				key:      prev.key,
+				oldRel:   prev.relPath,
+				newRel:   a.df.relPath,
+				oldTrash: strings.HasPrefix(prev.relPath, trashDir+"/"),
+				newTrash: a.df.inTrash,
+			})
+			if !a.df.fid.valid() {
+				a.df.fid = fileIDForPath(a.fullPath)
+			}
+			if bytes.Equal(prev.hash, a.sum[:]) && !prev.metaOnly && prev.format == a.df.format {
+				prev.relPath = a.df.relPath
+				prev.mtimeNS = a.df.mtimeNS
+				prev.size = a.df.size
+				prev.docID = a.docID
+				if a.df.fid.valid() {
+					prev.fid = a.df.fid
+				}
+				updates = append(updates, indexedUpdate{row: prev, moveOnly: true})
+				resultByRel[a.df.relPath] = prev
+				continue
+			}
+			row, tasks, err := indexDiskBytes(a.raw, a.sum, a.df, prev.key, prev, true, &ms)
+			if err != nil {
+				continue
+			}
+			updates = append(updates, indexedUpdate{row: row, tasks: tasks})
+			resultByRel[a.df.relPath] = row
+			continue
+		}
+		if !a.df.fid.valid() {
+			a.df.fid = fileIDForPath(a.fullPath)
+		}
+		key := allocKey(a.df.relPath)
+		row, tasks, err := indexDiskBytes(a.raw, a.sum, a.df, key, cachedFileRow{}, false, &ms)
+		if err != nil {
+			continue
+		}
+		updates = append(updates, indexedUpdate{row: row, tasks: tasks})
+		resultByRel[a.df.relPath] = row
+	}
+
+	var staleKeys []PageKey
+	for _, prev := range staleByRel {
+		staleKeys = append(staleKeys, prev.key)
+	}
+
+	if rewriteWorkspaceMetaRenames(meta, renames) {
+		_ = SaveWorkspaceMeta(s.root, meta, s.echo)
 	}
 
 	if len(updates) > 0 || len(staleKeys) > 0 {
@@ -451,14 +724,19 @@ func (s *Store) syncIndex(ctx context.Context) (syncResult, error) {
 			}
 		}
 		for _, u := range updates {
-			if u.statOnly {
-				if err := refreshCacheFileStatTx(ctx, tx, u.row.key, u.row.mtimeNS, u.row.size); err != nil {
+			switch {
+			case u.moveOnly:
+				if err := moveCacheFileTx(ctx, tx, u.row); err != nil {
 					return syncResult{}, err
 				}
-				continue
-			}
-			if err := upsertCachePageTx(ctx, tx, u.row, u.tasks); err != nil {
-				return syncResult{}, err
+			case u.statOnly:
+				if err := refreshCacheFileStatTx(ctx, tx, u.row.key, u.row.mtimeNS, u.row.size, u.row.fid); err != nil {
+					return syncResult{}, err
+				}
+			default:
+				if err := upsertCachePageTx(ctx, tx, u.row, u.tasks); err != nil {
+					return syncResult{}, err
+				}
 			}
 		}
 		if err := tx.Commit(); err != nil {
@@ -576,12 +854,8 @@ func (s *Store) SyncExternal(minNextKey PageKey) (*ExternalSync, error) {
 	}
 
 	diskSet := make(map[string]bool, len(scan.files))
-	type indexedUpdate struct {
-		row      cachedFileRow
-		tasks    []CachedTask
-		statOnly bool
-	}
 	var updates []indexedUpdate
+	var added []pendingDiskFile
 	out := &ExternalSync{}
 	var ms syntax.MetaScanner
 
@@ -600,23 +874,37 @@ func (s *Store) SyncExternal(minNextKey PageKey) (*ExternalSync, error) {
 		if s.echo != nil && s.echo.IsSelfWrite(fullPath, sum) {
 			continue
 		}
-		if hadPrev && bytes.Equal(prev.hash, sum[:]) && !prev.metaOnly {
+		if !hadPrev {
+			added = append(added, pendingDiskFile{
+				df:       df,
+				fullPath: fullPath,
+				raw:      raw,
+				sum:      sum,
+				docID:    scanDocID(&ms, df.format, raw),
+			})
+			continue
+		}
+		if bytes.Equal(prev.hash, sum[:]) && !prev.metaOnly {
 			// Metadata-only touch (identical content): refresh stat in cache only.
 			prev.mtimeNS = df.mtimeNS
 			prev.size = df.size
+			if df.fid.valid() {
+				prev.fid = df.fid
+			} else if !prev.fid.valid() {
+				prev.fid = fileIDForPath(fullPath)
+			}
 			updates = append(updates, indexedUpdate{row: prev, statOnly: true})
 			continue
 		}
-		key := prev.key
-		if !hadPrev {
-			key = allocKey(df.relPath)
+		if !df.fid.valid() {
+			df.fid = fileIDForPath(fullPath)
 		}
-		row, tasks, err := indexDiskBytes(raw, sum, df, key, prev, hadPrev, &ms)
+		row, tasks, err := indexDiskBytes(raw, sum, df, prev.key, prev, true, &ms)
 		if err != nil {
 			continue
 		}
 		updates = append(updates, indexedUpdate{row: row, tasks: tasks})
-		change := ExternalChange{
+		out.Modified = append(out.Modified, ExternalChange{
 			Key:      row.key,
 			RelPath:  row.relPath,
 			FullPath: fullPath,
@@ -625,19 +913,97 @@ func (s *Store) SyncExternal(minNextKey PageKey) (*ExternalSync, error) {
 			Created:  time.UnixMilli(row.createdMS),
 			Updated:  time.UnixMilli(row.updatedMS),
 			Hash:     sum,
-		}
-		if hadPrev {
-			out.Modified = append(out.Modified, change)
-		} else {
-			out.Added = append(out.Added, change)
+		})
+	}
+
+	staleByRel := make(map[string]cachedFileRow)
+	for rel, prev := range cached {
+		if !diskSet[rel] {
+			staleByRel[rel] = prev
 		}
 	}
 
-	var staleKeys []PageKey
-	for rel, prev := range cached {
-		if !diskSet[rel] {
-			staleKeys = append(staleKeys, prev.key)
+	renamesMatched := matchRenamedFiles(added, staleByRel)
+	var renames []pathRename
+	for i := range added {
+		a := &added[i]
+		if prev, renamed := renamesMatched[i]; renamed {
+			renames = append(renames, pathRename{
+				key:      prev.key,
+				oldRel:   prev.relPath,
+				newRel:   a.df.relPath,
+				oldTrash: strings.HasPrefix(prev.relPath, trashDir+"/"),
+				newTrash: a.df.inTrash,
+			})
+			if !a.df.fid.valid() {
+				a.df.fid = fileIDForPath(a.fullPath)
+			}
+			if bytes.Equal(prev.hash, a.sum[:]) && !prev.metaOnly && prev.format == a.df.format {
+				prev.relPath = a.df.relPath
+				prev.mtimeNS = a.df.mtimeNS
+				prev.size = a.df.size
+				prev.docID = a.docID
+				if a.df.fid.valid() {
+					prev.fid = a.df.fid
+				}
+				updates = append(updates, indexedUpdate{row: prev, moveOnly: true})
+				out.Modified = append(out.Modified, ExternalChange{
+					Key:      prev.key,
+					RelPath:  prev.relPath,
+					FullPath: a.fullPath,
+					Format:   prev.format,
+					Summary:  prev.summary,
+					Created:  time.UnixMilli(prev.createdMS),
+					Updated:  time.UnixMilli(prev.updatedMS),
+					Hash:     a.sum,
+				})
+				continue
+			}
+			row, tasks, err := indexDiskBytes(a.raw, a.sum, a.df, prev.key, prev, true, &ms)
+			if err != nil {
+				continue
+			}
+			updates = append(updates, indexedUpdate{row: row, tasks: tasks})
+			out.Modified = append(out.Modified, ExternalChange{
+				Key:      row.key,
+				RelPath:  row.relPath,
+				FullPath: a.fullPath,
+				Format:   row.format,
+				Summary:  row.summary,
+				Created:  time.UnixMilli(row.createdMS),
+				Updated:  time.UnixMilli(row.updatedMS),
+				Hash:     a.sum,
+			})
+			continue
 		}
+		if !a.df.fid.valid() {
+			a.df.fid = fileIDForPath(a.fullPath)
+		}
+		key := allocKey(a.df.relPath)
+		row, tasks, err := indexDiskBytes(a.raw, a.sum, a.df, key, cachedFileRow{}, false, &ms)
+		if err != nil {
+			continue
+		}
+		updates = append(updates, indexedUpdate{row: row, tasks: tasks})
+		out.Added = append(out.Added, ExternalChange{
+			Key:      row.key,
+			RelPath:  row.relPath,
+			FullPath: a.fullPath,
+			Format:   row.format,
+			Summary:  row.summary,
+			Created:  time.UnixMilli(row.createdMS),
+			Updated:  time.UnixMilli(row.updatedMS),
+			Hash:     a.sum,
+		})
+	}
+
+	var staleKeys []PageKey
+	for _, prev := range staleByRel {
+		staleKeys = append(staleKeys, prev.key)
+	}
+
+	if rewriteWorkspaceMetaRenames(meta, renames) {
+		_ = SaveWorkspaceMeta(s.root, meta, s.echo)
 	}
 
 	if len(updates) > 0 || len(staleKeys) > 0 {
@@ -652,14 +1018,19 @@ func (s *Store) SyncExternal(minNextKey PageKey) (*ExternalSync, error) {
 			}
 		}
 		for _, u := range updates {
-			if u.statOnly {
-				if err := refreshCacheFileStatTx(ctx, tx, u.row.key, u.row.mtimeNS, u.row.size); err != nil {
+			switch {
+			case u.moveOnly:
+				if err := moveCacheFileTx(ctx, tx, u.row); err != nil {
 					return nil, err
 				}
-				continue
-			}
-			if err := upsertCachePageTx(ctx, tx, u.row, u.tasks); err != nil {
-				return nil, err
+			case u.statOnly:
+				if err := refreshCacheFileStatTx(ctx, tx, u.row.key, u.row.mtimeNS, u.row.size, u.row.fid); err != nil {
+					return nil, err
+				}
+			default:
+				if err := upsertCachePageTx(ctx, tx, u.row, u.tasks); err != nil {
+					return nil, err
+				}
 			}
 		}
 		if err := tx.Commit(); err != nil {
@@ -683,10 +1054,14 @@ func indexDiskBytes(raw []byte, sum [32]byte, df diskFile, key PageKey, prev cac
 
 	var hdr *syntax.MetaHeader
 	var hasHdr bool
+	var docID string
 	if ms != nil {
 		hdr, hasHdr = ms.Scan(df.format, raw)
 	} else if codec := syntax.CodecFor(df.format); codec != nil {
 		hdr, hasHdr = codec.ScanMeta(raw)
+	}
+	if hasHdr {
+		docID = hdr.ID
 	}
 
 	// Fast path: metadata-only stub file (no body bytes after byte-0 header)
@@ -710,6 +1085,8 @@ func indexDiskBytes(raw []byte, sum [32]byte, df diskFile, key PageKey, prev cac
 			updatedMS: updatedMS,
 			viewedMS:  prev.viewedMS,
 			isStub:    true,
+			docID:     docID,
+			fid:       df.fid,
 			summary:   summary,
 		}
 		return row, nil, nil
@@ -744,6 +1121,8 @@ func indexDiskBytes(raw []byte, sum [32]byte, df diskFile, key PageKey, prev cac
 		updatedMS: updatedMS,
 		viewedMS:  prev.viewedMS,
 		isStub:    false,
+		docID:     docID,
+		fid:       df.fid,
 		summary:   summary,
 		mediaRefs: mediaRefs,
 	}
@@ -779,8 +1158,18 @@ func parseMetaTime(s string) time.Time {
 	return time.Time{}
 }
 
-func refreshCacheFileStatTx(ctx context.Context, tx *sql.Tx, key PageKey, mtimeNS, size int64) error {
-	_, err := tx.ExecContext(ctx, `UPDATE files SET mtime_ns = ?, size = ? WHERE page_key = ?`, mtimeNS, size, key)
+func refreshCacheFileStatTx(ctx context.Context, tx *sql.Tx, key PageKey, mtimeNS, size int64, fid fileID) error {
+	_, err := tx.ExecContext(ctx, `UPDATE files SET mtime_ns = ?, size = ?, dev_id = ?, file_id = ? WHERE page_key = ?`,
+		mtimeNS, size, int64(fid.dev), int64(fid.ino), key)
+	return err
+}
+
+func moveCacheFileTx(ctx context.Context, tx *sql.Tx, r cachedFileRow) error {
+	_, err := tx.ExecContext(ctx, `
+		UPDATE files
+		SET rel_path = ?, mtime_ns = ?, size = ?, doc_id = ?, dev_id = ?, file_id = ?
+		WHERE page_key = ?`,
+		r.relPath, r.mtimeNS, r.size, r.docID, int64(r.fid.dev), int64(r.fid.ino), r.key)
 	return err
 }
 
@@ -812,8 +1201,8 @@ func upsertCachePageTx(ctx context.Context, tx *sql.Tx, r cachedFileRow, tasks [
 		hash = []byte{}
 	}
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO files (page_key, rel_path, format, mtime_ns, size, sha256, created, updated, viewed, meta_only, is_stub, seed)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO files (page_key, rel_path, format, mtime_ns, size, sha256, created, updated, viewed, meta_only, is_stub, seed, doc_id, dev_id, file_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (page_key) DO UPDATE SET
 			rel_path = excluded.rel_path,
 			format = excluded.format,
@@ -824,9 +1213,13 @@ func upsertCachePageTx(ctx context.Context, tx *sql.Tx, r cachedFileRow, tasks [
 			viewed = COALESCE(excluded.viewed, files.viewed),
 			meta_only = excluded.meta_only,
 			is_stub = excluded.is_stub,
-			seed = excluded.seed`,
+			seed = excluded.seed,
+			doc_id = excluded.doc_id,
+			dev_id = excluded.dev_id,
+			file_id = excluded.file_id`,
 		r.key, r.relPath, int(r.format), r.mtimeNS, r.size, hash,
 		r.createdMS, r.updatedMS, r.viewedMS, metaOnly, isStub, int64(r.seed),
+		r.docID, int64(r.fid.dev), int64(r.fid.ino),
 	); err != nil {
 		return err
 	}
@@ -1395,6 +1788,8 @@ func (s *Store) write(ctx context.Context, ch change, now time.Time) (map[PageKe
 				viewedMS:  row.viewedMS,
 				isStub:    false,
 				seed:      page.snap.Seed(),
+				docID:     scanDocID(nil, format, saved.Bytes),
+				fid:       saved.fid,
 				summary:   summary,
 				mediaRefs: mediaRefs,
 			}
@@ -1407,6 +1802,8 @@ func (s *Store) write(ctx context.Context, ch change, now time.Time) (map[PageKe
 			isStub := !hadRow || row.isStub
 			var mtimeNS, size int64
 			var hashBytes []byte
+			var fid fileID
+			var docID string
 			if isStub {
 				stubBytes := formatStubIn(page.summary.Title, createdMS, nowMS)
 				sum := sha256.Sum256(stubBytes)
@@ -1436,9 +1833,13 @@ func (s *Store) write(ctx context.Context, ch change, now time.Time) (map[PageKe
 				if info, serr := os.Stat(fullPath); serr == nil {
 					size = info.Size()
 					mtimeNS = info.ModTime().UnixNano()
+					fid = fileIDFromInfo(fullPath, info)
+				}
+				if !fid.valid() {
+					fid = fileIDForPath(fullPath)
 				}
 			} else {
-				mtimeNS, size, hashBytes = row.mtimeNS, row.size, row.hash
+				mtimeNS, size, hashBytes, fid, docID = row.mtimeNS, row.size, row.hash, row.fid, row.docID
 			}
 			newRow := cachedFileRow{
 				key:       page.key,
@@ -1452,6 +1853,8 @@ func (s *Store) write(ctx context.Context, ch change, now time.Time) (map[PageKe
 				viewedMS:  row.viewedMS,
 				isStub:    isStub,
 				seed:      row.seed,
+				docID:     docID,
+				fid:       fid,
 				summary:   page.summary,
 				mediaRefs: row.mediaRefs,
 			}
@@ -1621,6 +2024,8 @@ func (s *Store) UpgradeMarkdownToIn(key PageKey, snap *doc.Snapshot) (*doc.Snaps
 		viewedMS:  row.viewedMS,
 		isStub:    false,
 		seed:      saved.Compacted.Seed(),
+		docID:     scanDocID(nil, FormatIn, saved.Bytes),
+		fid:       saved.fid,
 		summary:   summary,
 		mediaRefs: mediaRefs,
 	}
